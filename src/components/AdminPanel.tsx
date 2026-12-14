@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ethers } from 'ethers';
 import { useWallet } from '../context/WalletContext';
-import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge, P2POffer, P2POrder, SlotEngineConfig, PulseIndexConfig, LimboConfig, CustomerSupportConfig, SupportTicket, FuturesConfig, EarnAssetSymbol, EarnGlobalConfig, LoanGlobalConfig, LoanBorrowSymbol, LoanCollateralSymbol } from '../types';
+import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge, P2POffer, P2POrder, RekberEscrowConfig, DEFAULT_REKBER_ESCROW_CONFIG, SlotEngineConfig, PulseIndexConfig, LimboConfig, CustomerSupportConfig, SupportTicket, FuturesConfig, EarnAssetSymbol, EarnGlobalConfig, LoanGlobalConfig, LoanBorrowSymbol, LoanCollateralSymbol } from '../types';
 import { NativeBridge } from '../services/nativeBridge';
 import { SUPPORTED_NETWORKS, getAllNetworks } from '../services/networks';
 import { formatAddress, deriveSolanaAddress, isValidSolanaAddress } from '../services/crypto';
@@ -562,17 +562,37 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [isPurgingSimulation, setIsPurgingSimulation] = useState<boolean>(false);
   const [activeMarketOffers, setActiveMarketOffers] = useState<P2POffer[]>([]);
   const [rekberOrders, setRekberOrders] = useState<P2POrder[]>([]);
-  const [rekberFeeInput, setRekberFeeInput] = useState<string>(() => String(featureFlags.rekberFeePercent ?? 0));
+  const [rekberFeeInput, setRekberFeeInput] = useState<string>(() => {
+    const storedFee = featureFlags.rekberFeePercent ?? p2pService.getRekberFeePercent() ?? 0;
+    return String(storedFee);
+  });
   const [isSavingRekberFee, setIsSavingRekberFee] = useState<boolean>(false);
+  const [rekberFeeSaved, setRekberFeeSaved] = useState<boolean>(false);
+  const [rekberEscrowForm, setRekberEscrowForm] = useState<RekberEscrowConfig>(() => {
+    const srcCfg = featureFlags.rekberEscrowConfig || p2pService.getRekberEscrowConfig();
+    return {
+      ...DEFAULT_REKBER_ESCROW_CONFIG,
+      ...(srcCfg || {}),
+      escrowWalletAddress:
+        srcCfg?.escrowWalletAddress ||
+        settings.protocolFee?.feeRecipientAddress ||
+        DEFAULT_REKBER_ESCROW_CONFIG.escrowWalletAddress
+    };
+  });
+  const [isSavingRekberEscrow, setIsSavingRekberEscrow] = useState<boolean>(false);
+  const [rekberEscrowSaved, setRekberEscrowSaved] = useState<boolean>(false);
+  const [isUploadingEscrowQris, setIsUploadingEscrowQris] = useState<boolean>(false);
   const [resolvingOrderId, setResolvingOrderId] = useState<string | null>(null);
   const [resolutionNotes, setResolutionNotes] = useState<Record<string, string>>({});
   const lastUserToggleTimeRef = useRef<number>(0);
+  const lastEscrowEditTimeRef = useRef<number>(0);
 
   useEffect(() => {
     // Prevent external sync/polling from reverting recently toggled switches (2-minute protective lock)
     const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
     const isRecentLocal = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 120000);
     const isRecentUserToggle = lastUserToggleTimeRef.current > 0 && (Date.now() - lastUserToggleTimeRef.current < 120000);
+    const isRecentEscrowEdit = lastEscrowEditTimeRef.current > 0 && (Date.now() - lastEscrowEditTimeRef.current < 120000);
     if (isRecentLocal || isRecentUserToggle) return;
     if (settings.systemFeatures && !isSavingFeatures) {
       setFeatureFlags(prev => ({
@@ -582,8 +602,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       if (typeof settings.systemFeatures.rekberFeePercent === 'number' && !isSavingRekberFee) {
         setRekberFeeInput(String(settings.systemFeatures.rekberFeePercent));
       }
+      if (settings.systemFeatures.rekberEscrowConfig && !isSavingRekberEscrow && !isRecentEscrowEdit) {
+        setRekberEscrowForm(prev => ({
+          ...DEFAULT_REKBER_ESCROW_CONFIG,
+          ...prev,
+          ...settings.systemFeatures?.rekberEscrowConfig
+        }));
+      }
     }
-  }, [settings.systemFeatures, isSavingFeatures, isSavingRekberFee]);
+  }, [settings.systemFeatures, isSavingFeatures, isSavingRekberFee, isSavingRekberEscrow]);
 
   const handleSaveFeatureFlags = async () => {
     NativeBridge.hapticFeedback('success');
@@ -763,7 +790,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       await p2pService.syncWithServer(activeAccount?.address);
       const liveOffers = p2pService.getOffers();
       setActiveMarketOffers(liveOffers);
-      setRekberFeeInput(String(p2pService.getRekberFeePercent()));
+
+      const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+      const isRecentLocal =
+        (lastLocalDevChange > 0 && Date.now() - lastLocalDevChange < 120000) ||
+        (lastUserToggleTimeRef.current > 0 && Date.now() - lastUserToggleTimeRef.current < 120000);
+      const isRecentEscrow = lastEscrowEditTimeRef.current > 0 && Date.now() - lastEscrowEditTimeRef.current < 120000;
+
+      if (!isRecentLocal && !isSavingRekberFee) {
+        const syncedFee = p2pService.getRekberFeePercent();
+        setRekberFeeInput(String(syncedFee));
+        setFeatureFlags(prev => ({ ...prev, rekberFeePercent: syncedFee }));
+      }
+      if (!isRecentLocal && !isRecentEscrow && !isSavingRekberEscrow) {
+        const syncedEscrow = p2pService.getRekberEscrowConfig();
+        if (syncedEscrow) {
+          setRekberEscrowForm(prev => ({
+            ...DEFAULT_REKBER_ESCROW_CONFIG,
+            ...prev,
+            ...syncedEscrow
+          }));
+        }
+      }
     } catch (err) {
       console.warn('[AdminPanel] Error loading active P2P offers:', err);
     }
@@ -799,67 +847,243 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   }, [activeTab]);
 
   const handleSaveRekberFee = async () => {
-    const parsed = Number(rekberFeeInput);
+    const parsed = parseLocaleNumber(rekberFeeInput);
     if (!Number.isFinite(parsed) || parsed < 0 || parsed > 10) {
       showToast({
         type: 'error',
         title: 'Biaya Rekber Tidak Valid',
-        message: 'Masukkan persentase biaya antara 0% sampai 10%.'
+        message: 'Masukkan persentase biaya antara 0% sampai 10% (contoh: 1.5 atau 2).'
       });
       return;
     }
+    const cleanFee = Math.round(parsed * 100) / 100;
     setIsSavingRekberFee(true);
     const nowTs = Date.now();
     lastUserToggleTimeRef.current = nowTs;
     try {
       localStorage.setItem('baserocky_dev_control_local_timestamp_v1', String(nowTs));
     } catch {}
-    try {
-      const res = await adminFetch('/api/admin/p2p/fee', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rekberFeePercent: parsed })
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.success) {
-        throw new Error(data?.error || 'Gagal menyimpan biaya Rekber');
-      }
-      const savedFee = Number(data.rekberFeePercent ?? parsed);
-      p2pService.setRekberFeePercent(savedFee);
-      const updated: SystemFeatureFlags = {
-        ...featureFlags,
-        rekberFeePercent: savedFee
-      };
-      setRekberFeeInput(String(savedFee));
-      setFeatureFlags(updated);
-      updateSettings({ systemFeatures: updated });
-      try {
-        localStorage.setItem('baserocky_system_features_v1', JSON.stringify(updated));
-        window.dispatchEvent(new CustomEvent('system-features-updated', { detail: updated }));
-      } catch {}
 
-      // Persist to Firestore / atomic sync layer as well so Firestore snapshots never revert it back to 0
+    const updated: SystemFeatureFlags = {
+      ...featureFlags,
+      rekberFeePercent: cleanFee
+    };
+
+    // Optimistically apply locally & dispatch system event immediately
+    p2pService.setRekberFeePercent(cleanFee);
+    setRekberFeeInput(String(cleanFee));
+    setFeatureFlags(updated);
+    updateSettings({ systemFeatures: updated });
+    try {
+      localStorage.setItem('baserocky_system_features_v1', JSON.stringify(updated));
+      window.dispatchEvent(new CustomEvent('system-features-updated', { detail: updated }));
+    } catch {}
+
+    try {
+      let serverOk = false;
+      let serverErrMsg = '';
+      try {
+        const res = await adminFetch('/api/admin/p2p/fee', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ rekberFeePercent: cleanFee })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data?.success) {
+          serverOk = true;
+        } else {
+          serverErrMsg = data?.error || data?.message || `HTTP ${res.status}`;
+        }
+      } catch (e: any) {
+        serverErrMsg = e?.message || 'Server tidak terjangkau';
+      }
+
+      let cloudOk = false;
       try {
         if (atomicController) {
           await atomicController.updateFeaturesAtomic(updated);
         } else {
           await atomicUpdateFeatureFlags(updated);
         }
+        cloudOk = true;
       } catch {}
 
-      showToast({
-        type: 'success',
-        title: 'Biaya Rekber Diperbarui',
-        message: `Biaya admin Rekber global kini ${savedFee}% per transaksi selesai.`
-      });
-    } catch (err: any) {
-      showToast({
-        type: 'error',
-        title: 'Gagal Menyimpan Biaya',
-        message: err?.message || 'Tidak dapat menghubungi server.'
-      });
+      try {
+        await globalDeveloperSyncService.broadcastUpdate({ systemFeatures: updated });
+      } catch {}
+
+      if (serverOk || cloudOk || isCloudAdminConnected) {
+        setRekberFeeSaved(true);
+        setTimeout(() => setRekberFeeSaved(false), 3000);
+        NativeBridge.hapticFeedback('success');
+        showToast({
+          type: 'success',
+          title: 'Biaya Rekber Diperbarui',
+          message: `Biaya admin Rekber global kini ${cleanFee}% per transaksi selesai.`
+        });
+      } else {
+        showToast({
+          type: 'info',
+          title: 'Tersimpan Lokal (Perlu Sinkron Server)',
+          message: `Biaya diset ke ${cleanFee}% di perangkat ini. ${serverErrMsg ? `Catatan server: ${serverErrMsg}` : ''}`
+        });
+      }
     } finally {
       setIsSavingRekberFee(false);
+    }
+  };
+
+  const handleEscrowQrisImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      setIsUploadingEscrowQris(true);
+      lastEscrowEditTimeRef.current = Date.now();
+      const compressed = await compressImageFile(file, 512, 512, 0.85);
+      setRekberEscrowForm(prev => ({ ...prev, qrisImageUrl: compressed }));
+      NativeBridge.hapticFeedback('success');
+      showToast({
+        type: 'success',
+        title: 'Gambar QRIS Escrow Siap',
+        message: 'Klik "Simpan Pengaturan Escrow" untuk menerapkan ke seluruh pembeli.'
+      });
+    } catch {
+      showToast({
+        type: 'error',
+        title: 'Gagal Memproses Gambar',
+        message: 'Pilih file gambar PNG/JPG yang valid.'
+      });
+    } finally {
+      setIsUploadingEscrowQris(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSaveRekberEscrowConfig = async () => {
+    const cleanCfg: RekberEscrowConfig = {
+      escrowWalletAddress: (rekberEscrowForm.escrowWalletAddress || '').trim(),
+      escrowWalletNetwork: (rekberEscrowForm.escrowWalletNetwork || 'Base / BSC / ETH (USDT / ETH / USDC)').trim(),
+      escrowSolanaAddress: (rekberEscrowForm.escrowSolanaAddress || '').trim(),
+      bankName: (rekberEscrowForm.bankName || '').trim(),
+      bankAccountNumber: (rekberEscrowForm.bankAccountNumber || '').trim(),
+      bankAccountHolder: (rekberEscrowForm.bankAccountHolder || '').trim(),
+      ewalletProvider: (rekberEscrowForm.ewalletProvider || '').trim(),
+      ewalletNumber: (rekberEscrowForm.ewalletNumber || '').trim(),
+      ewalletHolder: (rekberEscrowForm.ewalletHolder || '').trim(),
+      qrisMerchantName: (rekberEscrowForm.qrisMerchantName || 'BaseRocky Escrow Official').trim(),
+      qrisImageUrl: (rekberEscrowForm.qrisImageUrl || '').trim(),
+      qrisPayload: (rekberEscrowForm.qrisPayload || '').trim()
+        ? buildValidQrisPayload(
+            (rekberEscrowForm.qrisPayload || '').trim(),
+            0,
+            (rekberEscrowForm.qrisMerchantName || 'BaseRocky Escrow Official').trim()
+          )
+        : '',
+      paymentInstructions: (rekberEscrowForm.paymentInstructions || '').trim(),
+      updatedAt: Date.now()
+    };
+
+    const hasAnyDestination = Boolean(
+      cleanCfg.escrowWalletAddress ||
+      cleanCfg.escrowSolanaAddress ||
+      (cleanCfg.bankName && cleanCfg.bankAccountNumber) ||
+      (cleanCfg.ewalletProvider && cleanCfg.ewalletNumber) ||
+      cleanCfg.qrisImageUrl ||
+      cleanCfg.qrisPayload
+    );
+
+    if (!hasAnyDestination) {
+      showToast({
+        type: 'error',
+        title: 'Data Escrow Kosong',
+        message: 'Isi minimal satu alamat dompet Escrow, rekening Bank, E-Wallet, atau QRIS.'
+      });
+      return;
+    }
+
+    setIsSavingRekberEscrow(true);
+    const nowTs = Date.now();
+    lastUserToggleTimeRef.current = nowTs;
+    lastEscrowEditTimeRef.current = nowTs;
+    try {
+      localStorage.setItem('baserocky_dev_control_local_timestamp_v1', String(nowTs));
+    } catch {}
+
+    const updated: SystemFeatureFlags = {
+      ...featureFlags,
+      rekberEscrowConfig: cleanCfg
+    };
+
+    p2pService.setRekberEscrowConfig(cleanCfg);
+    setRekberEscrowForm(cleanCfg);
+    setFeatureFlags(updated);
+    updateSettings({
+      systemFeatures: updated,
+      ...(cleanCfg.escrowWalletAddress && settings.protocolFee
+        ? {
+            protocolFee: {
+              ...settings.protocolFee,
+              feeRecipientAddress: cleanCfg.escrowWalletAddress
+            }
+          }
+        : {})
+    });
+    try {
+      localStorage.setItem('baserocky_system_features_v1', JSON.stringify(updated));
+      window.dispatchEvent(new CustomEvent('system-features-updated', { detail: updated }));
+    } catch {}
+
+    try {
+      let serverOk = false;
+      let serverErrMsg = '';
+      try {
+        const res = await adminFetch('/api/admin/p2p/escrow-config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ rekberEscrowConfig: cleanCfg })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data?.success) {
+          serverOk = true;
+        } else {
+          serverErrMsg = data?.error || data?.message || `HTTP ${res.status}`;
+        }
+      } catch (e: any) {
+        serverErrMsg = e?.message || 'Server tidak terjangkau';
+      }
+
+      let cloudOk = false;
+      try {
+        if (atomicController) {
+          await atomicController.updateFeaturesAtomic(updated);
+        } else {
+          await atomicUpdateFeatureFlags(updated);
+        }
+        cloudOk = true;
+      } catch {}
+
+      try {
+        await globalDeveloperSyncService.broadcastUpdate({ systemFeatures: updated });
+      } catch {}
+
+      if (serverOk || cloudOk || isCloudAdminConnected) {
+        setRekberEscrowSaved(true);
+        setTimeout(() => setRekberEscrowSaved(false), 3000);
+        NativeBridge.hapticFeedback('success');
+        showToast({
+          type: 'success',
+          title: 'Pengaturan Escrow & Rekening Tersimpan!',
+          message: 'Alamat wallet, bank, e-wallet, dan QRIS Escrow kini otomatis tampil saat pembeli membayar.'
+        });
+      } else {
+        showToast({
+          type: 'info',
+          title: 'Tersimpan Lokal (Perlu Sinkron Server)',
+          message: serverErrMsg || 'Pengaturan disimpan di perangkat ini.'
+        });
+      }
+    } finally {
+      setIsSavingRekberEscrow(false);
     }
   };
 
@@ -5171,19 +5395,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     <p className="text-[11px] text-slate-400 mt-0.5">
                       Otomatis dipotong saat dana Escrow dicairkan ke penjual (0% = Gratis, maks 10%). Saat ini: <strong className="text-emerald-400">{featureFlags.rekberFeePercent ?? 0}%</strong>
                     </p>
-                    <p className="text-[10px] text-cyan-300/80 mt-1 font-mono">
-                      Dompet Penerima Fee Escrow: {settings.protocolFee?.feeRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435'}
+                    <p className="text-[10px] text-cyan-300/80 mt-1 font-mono break-all">
+                      Dompet Penerima Fee Escrow: {rekberEscrowForm.escrowWalletAddress || featureFlags.rekberEscrowConfig?.escrowWalletAddress || settings.protocolFee?.feeRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435'}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <div className="relative w-28">
                       <input
-                        type="number"
-                        min={0}
-                        max={10}
-                        step={0.1}
+                        type="text"
+                        inputMode="decimal"
                         value={rekberFeeInput}
-                        onChange={(e) => setRekberFeeInput(e.target.value)}
+                        onChange={(e) => {
+                          lastUserToggleTimeRef.current = Date.now();
+                          setRekberFeeInput(e.target.value);
+                        }}
+                        placeholder="0 - 10"
                         className="w-full bg-[#16212e] border border-[#28384d] rounded-xl pl-3 pr-7 py-2 text-xs text-white font-mono outline-none focus:border-cyan-400"
                       />
                       <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400">%</span>
@@ -5194,9 +5420,277 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                       disabled={isSavingRekberFee}
                       className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-extrabold transition-all active:scale-95 disabled:opacity-50 cursor-pointer"
                     >
-                      {isSavingRekberFee ? 'Menyimpan...' : 'Simpan Fee'}
+                      {isSavingRekberFee ? 'Menyimpan...' : rekberFeeSaved ? '✓ Tersimpan' : 'Simpan Fee'}
                     </button>
                   </div>
+                </div>
+
+                {/* Admin Escrow Payment Destinations (Wallet, Bank, E-Wallet & QRIS) */}
+                <div className="p-4 bg-[#0e1923] border border-emerald-500/25 rounded-2xl space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#1c2b3c] pb-2.5">
+                    <div>
+                      <div className="text-xs font-bold text-white flex items-center gap-2">
+                        <Landmark className="w-4 h-4 text-cyan-400" />
+                        <span>Pengaturan Alamat Escrow, Bank, E-Wallet & QRIS</span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Tujuan pembayaran resmi yang ditampilkan ke Pembeli saat melakukan pembayaran di Room Rekber & Checkout.
+                      </p>
+                    </div>
+                    {(qrisConfig.qrisImageUrl || qrisConfig.qrisRawPayload || qrisConfig.qrisPayload) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          lastEscrowEditTimeRef.current = Date.now();
+                          setRekberEscrowForm(prev => ({
+                            ...prev,
+                            qrisMerchantName: qrisConfig.merchantName || prev.qrisMerchantName,
+                            qrisImageUrl: qrisConfig.qrisImageUrl || prev.qrisImageUrl,
+                            qrisPayload: qrisConfig.qrisPayload || qrisConfig.qrisRawPayload || prev.qrisPayload
+                          }));
+                          showToast({
+                            type: 'info',
+                            title: 'QRIS Gateway Disalin',
+                            message: 'Klik Simpan Pengaturan Escrow untuk menerapkan QRIS ke Room Pembayaran.'
+                          });
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl bg-[#162334] hover:bg-[#1f3148] border border-cyan-500/30 text-[10px] font-bold text-cyan-300 shrink-0 cursor-pointer"
+                      >
+                        Salin QRIS dari Tab QRIS
+                      </button>
+                    )}
+                  </div>
+
+                  {/* 1. Alamat Dompet Kripto Escrow */}
+                  <div className="p-3 rounded-xl bg-[#121c29] border border-[#223144] space-y-2.5">
+                    <div className="text-[11px] font-extrabold text-cyan-300 flex items-center gap-1.5">
+                      <Wallet className="w-3.5 h-3.5" />
+                      <span>1. Alamat Dompet Kripto Escrow (On-Chain & Fee Treasury)</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-semibold text-slate-300 block">Alamat Wallet EVM (Base / BSC / ETH / USDT)</label>
+                        <input
+                          type="text"
+                          value={rekberEscrowForm.escrowWalletAddress}
+                          onChange={e => {
+                            lastEscrowEditTimeRef.current = Date.now();
+                            setRekberEscrowForm(prev => ({ ...prev, escrowWalletAddress: e.target.value }));
+                          }}
+                          placeholder="0x..."
+                          className="w-full bg-[#0b121b] border border-[#26364a] rounded-xl px-3 py-2 text-xs font-mono text-white outline-none focus:border-cyan-400"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-semibold text-slate-300 block">Label Jaringan / Aset Diterima</label>
+                        <input
+                          type="text"
+                          value={rekberEscrowForm.escrowWalletNetwork || ''}
+                          onChange={e => {
+                            lastEscrowEditTimeRef.current = Date.now();
+                            setRekberEscrowForm(prev => ({ ...prev, escrowWalletNetwork: e.target.value }));
+                          }}
+                          placeholder="Base / BSC / ETH (USDT / ETH / USDC)"
+                          className="w-full bg-[#0b121b] border border-[#26364a] rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                        />
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-semibold text-slate-300 block">Alamat Dompet Solana Escrow (Opsional)</label>
+                      <input
+                        type="text"
+                        value={rekberEscrowForm.escrowSolanaAddress || ''}
+                        onChange={e => {
+                          lastEscrowEditTimeRef.current = Date.now();
+                          setRekberEscrowForm(prev => ({ ...prev, escrowSolanaAddress: e.target.value }));
+                        }}
+                        placeholder="Alamat SPL / Solana Escrow (jika menerima transfer Solana)"
+                        className="w-full bg-[#0b121b] border border-[#26364a] rounded-xl px-3 py-2 text-xs font-mono text-white outline-none focus:border-cyan-400"
+                      />
+                    </div>
+                  </div>
+
+                  {/* 2. Rekening Bank & 3. E-Wallet Escrow */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="p-3 rounded-xl bg-[#121c29] border border-[#223144] space-y-2">
+                      <div className="text-[11px] font-extrabold text-emerald-300 flex items-center gap-1.5">
+                        <Banknote className="w-3.5 h-3.5" />
+                        <span>2. Rekening Bank Escrow</span>
+                      </div>
+                      <input
+                        type="text"
+                        value={rekberEscrowForm.bankName || ''}
+                        onChange={e => {
+                          lastEscrowEditTimeRef.current = Date.now();
+                          setRekberEscrowForm(prev => ({ ...prev, bankName: e.target.value }));
+                        }}
+                        placeholder="Nama Bank (cth: BCA / Mandiri / BRI / SeaBank)"
+                        className="w-full bg-[#0b121b] border border-[#26364a] rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-emerald-400"
+                      />
+                      <input
+                        type="text"
+                        value={rekberEscrowForm.bankAccountNumber || ''}
+                        onChange={e => {
+                          lastEscrowEditTimeRef.current = Date.now();
+                          setRekberEscrowForm(prev => ({ ...prev, bankAccountNumber: e.target.value }));
+                        }}
+                        placeholder="Nomor Rekening"
+                        className="w-full bg-[#0b121b] border border-[#26364a] rounded-xl px-3 py-2 text-xs font-mono text-white outline-none focus:border-emerald-400"
+                      />
+                      <input
+                        type="text"
+                        value={rekberEscrowForm.bankAccountHolder || ''}
+                        onChange={e => {
+                          lastEscrowEditTimeRef.current = Date.now();
+                          setRekberEscrowForm(prev => ({ ...prev, bankAccountHolder: e.target.value }));
+                        }}
+                        placeholder="Atas Nama Pemilik Rekening"
+                        className="w-full bg-[#0b121b] border border-[#26364a] rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-emerald-400"
+                      />
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-[#121c29] border border-[#223144] space-y-2">
+                      <div className="text-[11px] font-extrabold text-amber-300 flex items-center gap-1.5">
+                        <CreditCard className="w-3.5 h-3.5" />
+                        <span>3. E-Wallet Escrow</span>
+                      </div>
+                      <input
+                        type="text"
+                        value={rekberEscrowForm.ewalletProvider || ''}
+                        onChange={e => {
+                          lastEscrowEditTimeRef.current = Date.now();
+                          setRekberEscrowForm(prev => ({ ...prev, ewalletProvider: e.target.value }));
+                        }}
+                        placeholder="E-Wallet (cth: DANA / GoPay / OVO / ShopeePay)"
+                        className="w-full bg-[#0b121b] border border-[#26364a] rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-amber-400"
+                      />
+                      <input
+                        type="text"
+                        value={rekberEscrowForm.ewalletNumber || ''}
+                        onChange={e => {
+                          lastEscrowEditTimeRef.current = Date.now();
+                          setRekberEscrowForm(prev => ({ ...prev, ewalletNumber: e.target.value }));
+                        }}
+                        placeholder="Nomor HP / ID E-Wallet"
+                        className="w-full bg-[#0b121b] border border-[#26364a] rounded-xl px-3 py-2 text-xs font-mono text-white outline-none focus:border-amber-400"
+                      />
+                      <input
+                        type="text"
+                        value={rekberEscrowForm.ewalletHolder || ''}
+                        onChange={e => {
+                          lastEscrowEditTimeRef.current = Date.now();
+                          setRekberEscrowForm(prev => ({ ...prev, ewalletHolder: e.target.value }));
+                        }}
+                        placeholder="Atas Nama Akun E-Wallet"
+                        className="w-full bg-[#0b121b] border border-[#26364a] rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-amber-400"
+                      />
+                    </div>
+                  </div>
+
+                  {/* 4. QRIS Escrow Resmi */}
+                  <div className="p-3 rounded-xl bg-[#121c29] border border-[#223144] space-y-2.5">
+                    <div className="text-[11px] font-extrabold text-purple-300 flex items-center gap-1.5">
+                      <QrCode className="w-3.5 h-3.5" />
+                      <span>4. QRIS Resmi Escrow</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <input
+                        type="text"
+                        value={rekberEscrowForm.qrisMerchantName || ''}
+                        onChange={e => {
+                          lastEscrowEditTimeRef.current = Date.now();
+                          setRekberEscrowForm(prev => ({ ...prev, qrisMerchantName: e.target.value }));
+                        }}
+                        placeholder="Nama Merchant QRIS (cth: BaseRocky Escrow Official)"
+                        className="w-full bg-[#0b121b] border border-[#26364a] rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-purple-400"
+                      />
+                      <div className="flex items-center gap-2">
+                        <label className="flex-1 px-3 py-2 bg-[#1a2638] hover:bg-[#23334c] border border-[#2d3e56] rounded-xl text-xs font-bold text-cyan-300 flex items-center justify-center gap-1.5 cursor-pointer">
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>{isUploadingEscrowQris ? 'Mengompres...' : 'Unggah Gambar QRIS'}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={handleEscrowQrisImageUpload}
+                            disabled={isUploadingEscrowQris}
+                            className="hidden"
+                          />
+                        </label>
+                        {rekberEscrowForm.qrisImageUrl && (
+                          <>
+                            <img
+                              src={rekberEscrowForm.qrisImageUrl}
+                              alt="QRIS Escrow"
+                              className="w-9 h-9 object-contain rounded-lg bg-white p-0.5 border border-[#2d3e56]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                lastEscrowEditTimeRef.current = Date.now();
+                                setRekberEscrowForm(prev => ({ ...prev, qrisImageUrl: '' }));
+                              }}
+                              className="text-[10px] text-rose-400 font-bold hover:underline cursor-pointer"
+                            >
+                              Hapus
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <input
+                      type="text"
+                      value={rekberEscrowForm.qrisImageUrl || ''}
+                      onChange={e => {
+                        lastEscrowEditTimeRef.current = Date.now();
+                        setRekberEscrowForm(prev => ({ ...prev, qrisImageUrl: e.target.value }));
+                      }}
+                      placeholder="Atau tempel URL Gambar QRIS (https://...)"
+                      className="w-full bg-[#0b121b] border border-[#26364a] rounded-xl px-3 py-2 text-[11px] font-mono text-white outline-none focus:border-purple-400"
+                    />
+                    <input
+                      type="text"
+                      value={rekberEscrowForm.qrisPayload || ''}
+                      onChange={e => {
+                        lastEscrowEditTimeRef.current = Date.now();
+                        setRekberEscrowForm(prev => ({ ...prev, qrisPayload: e.target.value }));
+                      }}
+                      placeholder="Opsional: QRIS Raw Payload EMVCo (000201...) untuk render QR otomatis"
+                      className="w-full bg-[#0b121b] border border-[#26364a] rounded-xl px-3 py-2 text-[11px] font-mono text-white outline-none focus:border-purple-400"
+                    />
+                  </div>
+
+                  {/* 5. Catatan Pembayaran Pembeli */}
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-semibold text-slate-300 block">
+                      Instruksi Pembayaran Pembeli (Tampil di Room Escrow)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={rekberEscrowForm.paymentInstructions || ''}
+                      onChange={e => {
+                        lastEscrowEditTimeRef.current = Date.now();
+                        setRekberEscrowForm(prev => ({ ...prev, paymentInstructions: e.target.value }));
+                      }}
+                      placeholder="Transfer tepat sesuai nominal tagihan, lalu unggah bukti transfer di Room Escrow..."
+                      className="w-full bg-[#0b121b] border border-[#26364a] rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleSaveRekberEscrowConfig}
+                    disabled={isSavingRekberEscrow}
+                    className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#00f0ff] to-emerald-400 hover:from-cyan-300 hover:to-emerald-300 text-black font-black text-xs shadow-lg transition-all active:scale-98 disabled:opacity-50 cursor-pointer flex items-center justify-center gap-2"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>
+                      {isSavingRekberEscrow
+                        ? 'Menyimpan Pengaturan Escrow...'
+                        : rekberEscrowSaved
+                        ? '✓ Alamat Escrow, Bank, E-Wallet & QRIS Tersimpan!'
+                        : 'Simpan Pengaturan Escrow & Rekening Pembayaran'}
+                    </span>
+                  </button>
                 </div>
 
                 <div className="p-3 bg-cyan-950/40 border border-cyan-500/20 rounded-2xl text-xs text-cyan-200/90 leading-relaxed flex items-start gap-2.5">

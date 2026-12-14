@@ -8,6 +8,8 @@ import {
   P2PPaymentMethod,
   RekberCategory,
   RekberSettlementOption,
+  RekberEscrowConfig,
+  DEFAULT_REKBER_ESCROW_CONFIG,
   SystemFeatureFlags,
   P2PVerifiedMerchant,
   P2PVerificationBadge,
@@ -23,6 +25,7 @@ import {
   getConfiguredBackendUrl,
   isNativeLocalhostOrigin
 } from '../services/adminAuthService';
+import { QRCodeSVG } from 'qrcode.react';
 import confetti from 'canvas-confetti';
 import {
   X,
@@ -328,6 +331,35 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     }
   }, [settings?.systemFeatures]);
 
+  const [liveP2PConfigTick, setLiveP2PConfigTick] = useState<number>(0);
+
+  const escrowPaymentConfig = useMemo<RekberEscrowConfig>(() => {
+    const fromService = p2pService.getRekberEscrowConfig();
+    const fromFeatures = liveFeatures?.rekberEscrowConfig || settings?.systemFeatures?.rekberEscrowConfig;
+    const svcTs = Number(fromService?.updatedAt || 0);
+    const featTs = Number(fromFeatures?.updatedAt || 0);
+    const primary = featTs >= svcTs && fromFeatures ? fromFeatures : fromService;
+    const secondary = primary === fromFeatures ? fromService : fromFeatures;
+    return {
+      ...DEFAULT_REKBER_ESCROW_CONFIG,
+      ...(secondary || {}),
+      ...(primary || {}),
+      escrowWalletAddress:
+        primary?.escrowWalletAddress ||
+        secondary?.escrowWalletAddress ||
+        settings?.protocolFee?.feeRecipientAddress ||
+        DEFAULT_REKBER_ESCROW_CONFIG.escrowWalletAddress
+    };
+  }, [liveFeatures, settings?.systemFeatures, settings?.protocolFee?.feeRecipientAddress, liveP2PConfigTick]);
+
+  const activeRekberFeePercent = useMemo<number>(() => {
+    const fromSvc = p2pService.getRekberFeePercent();
+    const fromFeat = liveFeatures?.rekberFeePercent ?? settings?.systemFeatures?.rekberFeePercent;
+    if (typeof fromSvc === 'number' && Number.isFinite(fromSvc) && fromSvc > 0) return fromSvc;
+    if (typeof fromFeat === 'number' && Number.isFinite(fromFeat)) return fromFeat;
+    return Number(fromSvc || 0);
+  }, [liveFeatures?.rekberFeePercent, settings?.systemFeatures?.rekberFeePercent, liveP2PConfigTick]);
+
   // Inline backend connection helper for Capacitor APK / static origins
   const [backendMissingWarning, setBackendMissingWarning] = useState<boolean>(
     () => isNativeLocalhostOrigin() && !getConfiguredBackendUrl()
@@ -622,25 +654,45 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     const handleUpdate = (e: Event) => {
       const detail = (e as CustomEvent).detail;
       if (detail) setLiveFeatures(detail);
+      setLiveP2PConfigTick(t => t + 1);
+    };
+    const handleP2PConfigUpdate = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      if (detail) {
+        setLiveFeatures(prev => ({
+          ...prev,
+          ...(typeof detail.rekberFeePercent === 'number' ? { rekberFeePercent: detail.rekberFeePercent } : {}),
+          ...(detail.rekberEscrowConfig ? { rekberEscrowConfig: detail.rekberEscrowConfig } : {})
+        }));
+      }
+      setLiveP2PConfigTick(t => t + 1);
     };
     const handleOffersOrOrders = () => loadData();
 
     window.addEventListener('system-features-updated', handleUpdate);
+    window.addEventListener('p2p-config-updated', handleP2PConfigUpdate);
     window.addEventListener('p2p-offers-updated', handleOffersOrOrders);
     window.addEventListener('p2p-orders-updated', handleOffersOrOrders);
     window.addEventListener('p2p-merchants-updated', handleUpdate);
 
     p2pService.startRealtimeSync(currentCleanAddress);
-    p2pService.syncWithServer(currentCleanAddress).then(() => loadData());
+    p2pService.syncWithServer(currentCleanAddress).then(() => {
+      setLiveP2PConfigTick(t => t + 1);
+      loadData();
+    });
 
     const interval = setInterval(() => {
-      p2pService.syncWithServer(currentCleanAddress).then(() => loadData());
+      p2pService.syncWithServer(currentCleanAddress).then(() => {
+        setLiveP2PConfigTick(t => t + 1);
+        loadData();
+      });
     }, 5000);
 
     return () => {
       clearInterval(interval);
       p2pService.stopRealtimeSync();
       window.removeEventListener('system-features-updated', handleUpdate);
+      window.removeEventListener('p2p-config-updated', handleP2PConfigUpdate);
       window.removeEventListener('p2p-offers-updated', handleOffersOrOrders);
       window.removeEventListener('p2p-orders-updated', handleOffersOrOrders);
       window.removeEventListener('p2p-merchants-updated', handleUpdate);
@@ -750,18 +802,34 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       setTradeCryptoInput('1');
       const prefersWallet = offer.settlementMode === 'wallet_escrow' || offer.settlementMode === 'both' || offer.paymentMethods.length === 0;
       setCheckoutSettlementMode(prefersWallet ? 'wallet_escrow' : 'manual_transfer');
-      setSelectedPaymentMethod(
-        prefersWallet
+      const escBankMethod: P2PPaymentMethod =
+        escrowPaymentConfig.bankName && escrowPaymentConfig.bankAccountNumber
           ? {
+              id: 'pm-escrow-bank',
+              type: 'bank_transfer',
+              name: escrowPaymentConfig.bankName,
+              accountNumber: escrowPaymentConfig.bankAccountNumber,
+              accountHolder: escrowPaymentConfig.bankAccountHolder || 'BaseRocky Escrow Official'
+            }
+          : escrowPaymentConfig.ewalletProvider && escrowPaymentConfig.ewalletNumber
+          ? {
+              id: 'pm-escrow-ewallet',
+              type: 'e_wallet',
+              name: escrowPaymentConfig.ewalletProvider,
+              accountNumber: escrowPaymentConfig.ewalletNumber,
+              accountHolder: escrowPaymentConfig.ewalletHolder || 'BaseRocky Escrow Official'
+            }
+          : {
               id: 'pm-wallet-escrow',
               type: 'wallet_escrow',
               name: isId
-                ? `Brankas Escrow Dompet (${offer.escrowAsset || 'IDR'})`
-                : `Wallet Escrow Vault (${offer.escrowAsset || 'IDR'})`,
-              accountNumber: 'ESCROW-VAULT',
-              accountHolder: isId ? 'BaseRocky Rekber Aman' : 'BaseRocky Secure Escrow'
-            }
-          : offer.paymentMethods[0] || null
+                ? `Escrow Resmi BaseRocky (${offer.escrowAsset || 'IDR'})`
+                : `BaseRocky Official Escrow (${offer.escrowAsset || 'IDR'})`,
+              accountNumber: escrowPaymentConfig.escrowWalletAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+              accountHolder: escrowPaymentConfig.bankAccountHolder || escrowPaymentConfig.qrisMerchantName || (isId ? 'BaseRocky Escrow Resmi' : 'BaseRocky Official Escrow')
+            };
+      setSelectedPaymentMethod(
+        prefersWallet ? escBankMethod : offer.paymentMethods[0] || escBankMethod
       );
     } else {
       const minFiat = offer.minLimitFiat;
@@ -834,25 +902,53 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       }
     }
 
+    const adminFallbackManualPm: P2PPaymentMethod =
+      escrowPaymentConfig.bankName && escrowPaymentConfig.bankAccountNumber
+        ? {
+            id: 'pm-escrow-bank',
+            type: 'bank_transfer',
+            name: escrowPaymentConfig.bankName,
+            accountNumber: escrowPaymentConfig.bankAccountNumber,
+            accountHolder: escrowPaymentConfig.bankAccountHolder || 'BaseRocky Escrow Official'
+          }
+        : escrowPaymentConfig.ewalletProvider && escrowPaymentConfig.ewalletNumber
+        ? {
+            id: 'pm-escrow-ewallet',
+            type: 'e_wallet',
+            name: escrowPaymentConfig.ewalletProvider,
+            accountNumber: escrowPaymentConfig.ewalletNumber,
+            accountHolder: escrowPaymentConfig.ewalletHolder || 'BaseRocky Escrow Official'
+          }
+        : escrowPaymentConfig.qrisImageUrl || escrowPaymentConfig.qrisPayload
+        ? {
+            id: 'pm-escrow-qris',
+            type: 'qris',
+            name: 'QRIS Resmi Escrow',
+            accountNumber: escrowPaymentConfig.qrisMerchantName || 'BaseRocky Escrow Official',
+            accountHolder: escrowPaymentConfig.qrisMerchantName || 'BaseRocky Escrow Official'
+          }
+        : {
+            id: 'pm-escrow-crypto',
+            type: 'wallet_escrow',
+            name: escrowPaymentConfig.escrowWalletNetwork || 'Dompet Escrow BaseRocky',
+            accountNumber: escrowPaymentConfig.escrowWalletAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+            accountHolder: escrowPaymentConfig.qrisMerchantName || 'BaseRocky Escrow Official'
+          };
+
     const chosenMethod: P2PPaymentMethod =
       checkoutSettlementMode === 'wallet_escrow'
         ? {
             id: 'pm-wallet-escrow',
             type: 'wallet_escrow',
             name: isId
-              ? `Brankas Escrow Dompet (${activeOfferForTrade.escrowAsset || 'IDR'})`
-              : `Wallet Escrow Vault (${activeOfferForTrade.escrowAsset || 'IDR'})`,
-            accountNumber: 'ESCROW-VAULT',
-            accountHolder: isId ? 'BaseRocky Rekber Aman' : 'BaseRocky Secure Escrow'
+              ? `Escrow Resmi BaseRocky (${activeOfferForTrade.escrowAsset || 'IDR'})`
+              : `BaseRocky Official Escrow (${activeOfferForTrade.escrowAsset || 'IDR'})`,
+            accountNumber: escrowPaymentConfig.escrowWalletAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+            accountHolder: escrowPaymentConfig.bankAccountHolder || escrowPaymentConfig.qrisMerchantName || (isId ? 'BaseRocky Escrow Resmi' : 'BaseRocky Official Escrow')
           }
         : selectedPaymentMethod ||
-          activeOfferForTrade.paymentMethods[0] || {
-            id: 'pm-manual',
-            type: 'bank_transfer',
-            name: isId ? 'Transfer Manual' : 'Manual Transfer',
-            accountNumber: '-',
-            accountHolder: activeOfferForTrade.creatorName
-          };
+          activeOfferForTrade.paymentMethods[0] ||
+          adminFallbackManualPm;
 
     try {
       setIsSubmitting(true);
@@ -938,14 +1034,40 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
 
     let chosenPayment: P2PPaymentMethod | undefined;
     if (rekberForm.settlementMode === 'manual_transfer') {
-      const saved = loadPaymentMethodsForWallet(currentCleanAddress);
-      chosenPayment = saved[0] || {
-        id: 'pm-rekber-direct',
-        type: 'bank_transfer',
-        name: isId ? 'Rekening Penjual (Isi di Chat)' : 'Seller Account (Provide in Chat)',
-        accountNumber: isId ? 'Konfirmasi di Chat Room' : 'Confirm in Chat Room',
-        accountHolder: activeAccount?.name || (isId ? 'Penjual' : 'Seller')
-      };
+      if (escrowPaymentConfig.bankName && escrowPaymentConfig.bankAccountNumber) {
+        chosenPayment = {
+          id: 'pm-escrow-bank',
+          type: 'bank_transfer',
+          name: escrowPaymentConfig.bankName,
+          accountNumber: escrowPaymentConfig.bankAccountNumber,
+          accountHolder: escrowPaymentConfig.bankAccountHolder || 'BaseRocky Escrow Official'
+        };
+      } else if (escrowPaymentConfig.ewalletProvider && escrowPaymentConfig.ewalletNumber) {
+        chosenPayment = {
+          id: 'pm-escrow-ewallet',
+          type: 'e_wallet',
+          name: escrowPaymentConfig.ewalletProvider,
+          accountNumber: escrowPaymentConfig.ewalletNumber,
+          accountHolder: escrowPaymentConfig.ewalletHolder || 'BaseRocky Escrow Official'
+        };
+      } else if (escrowPaymentConfig.qrisImageUrl || escrowPaymentConfig.qrisPayload) {
+        chosenPayment = {
+          id: 'pm-escrow-qris',
+          type: 'qris',
+          name: 'QRIS Resmi Escrow',
+          accountNumber: escrowPaymentConfig.qrisMerchantName || 'BaseRocky Escrow Official',
+          accountHolder: escrowPaymentConfig.qrisMerchantName || 'BaseRocky Escrow Official'
+        };
+      } else {
+        const saved = loadPaymentMethodsForWallet(currentCleanAddress);
+        chosenPayment = saved[0] || {
+          id: 'pm-escrow-crypto',
+          type: 'wallet_escrow',
+          name: escrowPaymentConfig.escrowWalletNetwork || 'Dompet Escrow BaseRocky',
+          accountNumber: escrowPaymentConfig.escrowWalletAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+          accountHolder: escrowPaymentConfig.qrisMerchantName || 'BaseRocky Escrow Official'
+        };
+      }
     }
 
     try {
@@ -3077,6 +3199,35 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                     </div>
                   )}
 
+                  {checkoutSettlementMode === 'manual_transfer' && activeOfferForTrade.paymentMethods.length === 0 && (
+                    <div className="p-2.5 rounded-xl bg-[#131d2b] border border-cyan-500/25 text-[11px] text-cyan-200 space-y-1">
+                      <div className="font-bold text-white">
+                        {isId ? 'Tujuan Pembayaran Resmi Escrow Tersedia:' : 'Official Escrow Payment Channels Ready:'}
+                      </div>
+                      <div className="text-slate-300 space-y-0.5 text-[10px]">
+                        {escrowPaymentConfig.bankName && escrowPaymentConfig.bankAccountNumber && (
+                          <div>• Bank: <strong>{escrowPaymentConfig.bankName}</strong> — <span className="font-mono text-cyan-300">{escrowPaymentConfig.bankAccountNumber}</span> ({escrowPaymentConfig.bankAccountHolder})</div>
+                        )}
+                        {escrowPaymentConfig.ewalletProvider && escrowPaymentConfig.ewalletNumber && (
+                          <div>• E-Wallet: <strong>{escrowPaymentConfig.ewalletProvider}</strong> — <span className="font-mono text-cyan-300">{escrowPaymentConfig.ewalletNumber}</span></div>
+                        )}
+                        {(escrowPaymentConfig.qrisImageUrl || escrowPaymentConfig.qrisPayload) && (
+                          <div>• QRIS Resmi: <strong>{escrowPaymentConfig.qrisMerchantName || 'BaseRocky Escrow'}</strong></div>
+                        )}
+                        {escrowPaymentConfig.escrowWalletAddress && (
+                          <div className="truncate">• Wallet Escrow: <span className="font-mono text-emerald-300">{escrowPaymentConfig.escrowWalletAddress}</span></div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#121a26] border border-[#1f2c3f] text-[11px]">
+                    <span className="text-slate-400">{isId ? 'Biaya Layanan Rekber:' : 'Escrow Service Fee:'}</span>
+                    <span className="font-bold text-emerald-400">
+                      {activeRekberFeePercent > 0 ? `${activeRekberFeePercent}%` : isId ? 'Gratis (0%)' : 'Free (0%)'}
+                    </span>
+                  </div>
+
                   <div>
                     <label className="text-[11px] font-bold text-slate-300 block mb-1">
                       {isId ? 'Catatan untuk Penjual (Opsional)' : 'Note for Seller (Optional)'}
@@ -3384,38 +3535,260 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                   )}
                 </div>
 
-                {/* Bank Details if manual transfer */}
-                {selectedOrder.settlementMode !== 'wallet_escrow' && (
-                  <div className="p-3 bg-[#121924] rounded-2xl border border-[#1e2839] space-y-1.5 text-xs shrink-0">
-                    <div className="text-[10px] font-black text-slate-400 uppercase tracking-wider">
-                      {isId ? 'Rekening Tujuan Transfer' : 'Destination Transfer Account'}
+                {/* Official Escrow Payment Destinations & Transfer Details */}
+                {(() => {
+                  const pm = selectedOrder.selectedPaymentMethod;
+                  const pmAcc = String(pm?.accountNumber || '').trim();
+                  const isPlaceholderPm =
+                    !pm ||
+                    !pmAcc ||
+                    pmAcc === '-' ||
+                    pmAcc === 'ESCROW-VAULT' ||
+                    pmAcc.toLowerCase().includes('konfirmasi di chat') ||
+                    pmAcc.toLowerCase().includes('confirm in chat');
+
+                  const hasBankEscrow = Boolean(escrowPaymentConfig.bankName && escrowPaymentConfig.bankAccountNumber);
+                  const hasEwalletEscrow = Boolean(escrowPaymentConfig.ewalletProvider && escrowPaymentConfig.ewalletNumber);
+                  const hasQrisEscrow = Boolean(escrowPaymentConfig.qrisImageUrl || escrowPaymentConfig.qrisPayload);
+                  const hasCryptoEscrow = Boolean(escrowPaymentConfig.escrowWalletAddress);
+                  const hasSolanaEscrow = Boolean(escrowPaymentConfig.escrowSolanaAddress);
+
+                  const showSellerCustomAccount =
+                    !isPlaceholderPm &&
+                    pm.id !== 'pm-wallet-escrow' &&
+                    pm.id !== 'pm-escrow-bank' &&
+                    pm.id !== 'pm-escrow-ewallet' &&
+                    pm.id !== 'pm-escrow-qris' &&
+                    pm.id !== 'pm-escrow-crypto';
+
+                  const orderFeePct =
+                    typeof selectedOrder.rekberFeePercent === 'number'
+                      ? selectedOrder.rekberFeePercent
+                      : activeRekberFeePercent;
+
+                  return (
+                    <div className="p-3.5 bg-[#121924] rounded-2xl border border-cyan-500/25 space-y-3 text-xs shrink-0">
+                      <div className="flex items-center justify-between gap-2 border-b border-[#1d2838] pb-2">
+                        <div className="text-[10px] font-black text-cyan-300 uppercase tracking-wider flex items-center gap-1.5">
+                          <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>
+                            {isId ? 'Tujuan Pembayaran Escrow Resmi' : 'Official Escrow Payment Destinations'}
+                          </span>
+                        </div>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                          {isId ? 'Fee Rekber:' : 'Fee:'}{' '}
+                          {orderFeePct > 0 ? `${orderFeePct}%` : isId ? '0% (Gratis)' : '0% (Free)'}
+                        </span>
+                      </div>
+
+                      {/* Seller-specific payment method (for P2P Crypto / Seller bank ads) */}
+                      {showSellerCustomAccount && (
+                        <div className="p-2.5 rounded-xl bg-[#0d141e] border border-[#223045] space-y-1.5">
+                          <div className="text-[10px] font-bold text-slate-400 uppercase">
+                            {isId ? 'Rekening Tujuan Penjual / Transaksi' : 'Transaction Destination Account'}
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <span className="text-slate-400">{isId ? 'Bank / E-Wallet' : 'Bank / E-Wallet'}</span>
+                            <span className="font-bold text-white">{pm.name}</span>
+                          </div>
+                          <div className="flex justify-between items-center gap-2">
+                            <span className="text-slate-400">{isId ? 'Nomor Rekening' : 'Account Number'}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(pm.accountNumber, isId ? 'No. Rekening' : 'Account No.')}
+                              className="font-mono font-bold text-[#00f0ff] flex items-center gap-1 cursor-pointer"
+                            >
+                              <span>{pm.accountNumber}</span>
+                              <Copy className="w-3 h-3" />
+                            </button>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <span className="text-slate-400">{isId ? 'Atas Nama' : 'Account Holder'}</span>
+                            <span className="font-bold text-white">{pm.accountHolder}</span>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Official Admin Bank Transfer Escrow */}
+                      {hasBankEscrow && (
+                        <div className="p-2.5 rounded-xl bg-[#0d141e] border border-emerald-500/25 space-y-1.5">
+                          <div className="text-[10px] font-extrabold text-emerald-300 uppercase flex items-center gap-1.5">
+                            <Building className="w-3 h-3" />
+                            <span>{isId ? 'Transfer Bank Escrow Admin' : 'Official Escrow Bank Transfer'}</span>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <span className="text-slate-400">{isId ? 'Bank' : 'Bank'}</span>
+                            <span className="font-bold text-white">{escrowPaymentConfig.bankName}</span>
+                          </div>
+                          <div className="flex justify-between items-center gap-2">
+                            <span className="text-slate-400">{isId ? 'No. Rekening' : 'Account No.'}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCopy(
+                                  escrowPaymentConfig.bankAccountNumber || '',
+                                  isId ? 'No. Rekening Escrow' : 'Escrow Bank Account'
+                                )
+                              }
+                              className="font-mono font-bold text-[#00f0ff] flex items-center gap-1 cursor-pointer"
+                            >
+                              <span>{escrowPaymentConfig.bankAccountNumber}</span>
+                              <Copy className="w-3 h-3" />
+                            </button>
+                          </div>
+                          {escrowPaymentConfig.bankAccountHolder && (
+                            <div className="flex justify-between gap-2">
+                              <span className="text-slate-400">{isId ? 'Atas Nama' : 'Account Holder'}</span>
+                              <span className="font-bold text-white">{escrowPaymentConfig.bankAccountHolder}</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Official Admin E-Wallet Escrow */}
+                      {hasEwalletEscrow && (
+                        <div className="p-2.5 rounded-xl bg-[#0d141e] border border-amber-500/25 space-y-1.5">
+                          <div className="text-[10px] font-extrabold text-amber-300 uppercase flex items-center gap-1.5">
+                            <Smartphone className="w-3 h-3" />
+                            <span>{isId ? 'E-Wallet Escrow Admin' : 'Official Escrow E-Wallet'}</span>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <span className="text-slate-400">Provider</span>
+                            <span className="font-bold text-white">{escrowPaymentConfig.ewalletProvider}</span>
+                          </div>
+                          <div className="flex justify-between items-center gap-2">
+                            <span className="text-slate-400">{isId ? 'Nomor E-Wallet' : 'E-Wallet No.'}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCopy(
+                                  escrowPaymentConfig.ewalletNumber || '',
+                                  isId ? 'Nomor E-Wallet Escrow' : 'Escrow E-Wallet'
+                                )
+                              }
+                              className="font-mono font-bold text-[#00f0ff] flex items-center gap-1 cursor-pointer"
+                            >
+                              <span>{escrowPaymentConfig.ewalletNumber}</span>
+                              <Copy className="w-3 h-3" />
+                            </button>
+                          </div>
+                          {escrowPaymentConfig.ewalletHolder && (
+                            <div className="flex justify-between gap-2">
+                              <span className="text-slate-400">{isId ? 'Atas Nama' : 'Account Holder'}</span>
+                              <span className="font-bold text-white">{escrowPaymentConfig.ewalletHolder}</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Official Admin QRIS Escrow */}
+                      {hasQrisEscrow && (
+                        <div className="p-3 rounded-xl bg-[#0d141e] border border-purple-500/30 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] font-extrabold text-purple-300 uppercase flex items-center gap-1.5">
+                              <QrCode className="w-3.5 h-3.5" />
+                              <span>{isId ? 'QRIS Resmi Escrow' : 'Official Escrow QRIS'}</span>
+                            </span>
+                            <span className="text-[10px] font-bold text-white truncate">
+                              {escrowPaymentConfig.qrisMerchantName || 'BaseRocky Escrow Official'}
+                            </span>
+                          </div>
+                          <div className="p-2.5 bg-white rounded-2xl flex flex-col items-center justify-center gap-1.5 max-w-[210px] mx-auto shadow-md">
+                            {escrowPaymentConfig.qrisImageUrl ? (
+                              <img
+                                src={escrowPaymentConfig.qrisImageUrl}
+                                alt="QRIS Escrow Resmi"
+                                className="w-44 h-44 object-contain rounded-lg"
+                              />
+                            ) : escrowPaymentConfig.qrisPayload ? (
+                              <QRCodeSVG value={escrowPaymentConfig.qrisPayload} size={172} level="M" includeMargin={false} />
+                            ) : null}
+                            <span className="text-[10px] font-black text-neutral-900 text-center">
+                              {escrowPaymentConfig.qrisMerchantName || 'BaseRocky Escrow Official'}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Official Escrow Crypto Wallet Address */}
+                      {(hasCryptoEscrow || hasSolanaEscrow) && (
+                        <div className="p-2.5 rounded-xl bg-[#0d141e] border border-cyan-500/25 space-y-1.5">
+                          <div className="text-[10px] font-extrabold text-cyan-300 uppercase flex items-center gap-1.5">
+                            <Wallet className="w-3 h-3" />
+                            <span>
+                              {isId ? 'Alamat Wallet Kripto Escrow' : 'Escrow Crypto Wallet Address'}
+                            </span>
+                          </div>
+                          {escrowPaymentConfig.escrowWalletNetwork && (
+                            <div className="text-[10px] text-slate-400">
+                              {isId ? 'Jaringan:' : 'Network:'}{' '}
+                              <span className="text-slate-200 font-semibold">{escrowPaymentConfig.escrowWalletNetwork}</span>
+                            </div>
+                          )}
+                          {hasCryptoEscrow && (
+                            <div className="flex items-center justify-between gap-2 bg-[#080d14] border border-[#1d2b3e] rounded-lg px-2.5 py-1.5">
+                              <span className="font-mono text-[11px] text-[#00f0ff] break-all">
+                                {escrowPaymentConfig.escrowWalletAddress}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleCopy(
+                                    escrowPaymentConfig.escrowWalletAddress || '',
+                                    isId ? 'Alamat Wallet Escrow' : 'Escrow Wallet Address'
+                                  )
+                                }
+                                className="p-1 text-cyan-300 hover:text-white shrink-0 cursor-pointer"
+                                title={isId ? 'Salin Alamat' : 'Copy Address'}
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+                          {hasSolanaEscrow && (
+                            <div className="space-y-1 pt-1">
+                              <span className="text-[10px] text-slate-400 block">Solana (SOL / SPL):</span>
+                              <div className="flex items-center justify-between gap-2 bg-[#080d14] border border-[#1d2b3e] rounded-lg px-2.5 py-1.5">
+                                <span className="font-mono text-[11px] text-emerald-300 break-all">
+                                  {escrowPaymentConfig.escrowSolanaAddress}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleCopy(
+                                      escrowPaymentConfig.escrowSolanaAddress || '',
+                                      isId ? 'Alamat Solana Escrow' : 'Escrow Solana Address'
+                                    )
+                                  }
+                                  className="p-1 text-emerald-300 hover:text-white shrink-0 cursor-pointer"
+                                >
+                                  <Copy className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {!hasBankEscrow && !hasEwalletEscrow && !hasQrisEscrow && !showSellerCustomAccount && (
+                        <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[10px] text-amber-200 leading-relaxed">
+                          {isId
+                            ? 'Pembayaran Fiat (Bank / E-Wallet / QRIS) belum diisi Admin. Anda dapat membayar via Saldo Dompet BaseRocky atau transfer crypto ke Alamat Wallet Escrow di atas.'
+                            : 'Fiat Escrow Bank / E-Wallet / QRIS is not configured by Admin yet. You may pay via BaseRocky Wallet Balance or send crypto to the Escrow Wallet Address above.'}
+                        </div>
+                      )}
+
+                      {escrowPaymentConfig.paymentInstructions && (
+                        <div className="text-[10px] text-slate-400 leading-relaxed pt-0.5">
+                          <span className="text-slate-300 font-semibold">
+                            {isId ? 'Catatan Escrow:' : 'Escrow Note:'}
+                          </span>{' '}
+                          {escrowPaymentConfig.paymentInstructions}
+                        </div>
+                      )}
                     </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-slate-400">{isId ? 'Bank / E-Wallet' : 'Bank / E-Wallet'}</span>
-                      <span className="font-bold text-white">{selectedOrder.selectedPaymentMethod.name}</span>
-                    </div>
-                    <div className="flex justify-between items-center gap-2">
-                      <span className="text-slate-400">{isId ? 'Nomor Rekening' : 'Account Number'}</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleCopy(
-                            selectedOrder.selectedPaymentMethod.accountNumber,
-                            isId ? 'No. Rekening' : 'Account No.'
-                          )
-                        }
-                        className="font-mono font-bold text-[#00f0ff] flex items-center gap-1 cursor-pointer"
-                      >
-                        <span>{selectedOrder.selectedPaymentMethod.accountNumber}</span>
-                        <Copy className="w-3 h-3" />
-                      </button>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-slate-400">{isId ? 'Atas Nama' : 'Account Holder'}</span>
-                      <span className="font-bold text-white">{selectedOrder.selectedPaymentMethod.accountHolder}</span>
-                    </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* DELIVERED ACCOUNT / ITEM BOX (Visible after Seller delivers) */}
                 {(selectedOrder.deliveryPayloadText || selectedOrder.deliveryProofImageUrl) && (

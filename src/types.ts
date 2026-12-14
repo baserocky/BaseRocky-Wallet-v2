@@ -705,6 +705,23 @@ export interface AppNotificationItem {
   signalData?: any;
 }
 
+export interface RekberEscrowConfig {
+  escrowWalletAddress: string;
+  escrowWalletNetwork?: string;
+  escrowSolanaAddress?: string;
+  bankName?: string;
+  bankAccountNumber?: string;
+  bankAccountHolder?: string;
+  ewalletProvider?: string;
+  ewalletNumber?: string;
+  ewalletHolder?: string;
+  qrisMerchantName?: string;
+  qrisImageUrl?: string;
+  qrisPayload?: string;
+  paymentInstructions?: string;
+  updatedAt?: number;
+}
+
 export interface SystemFeatureFlags {
   depositEnabled: boolean;
   withdrawEnabled: boolean;
@@ -732,6 +749,7 @@ export interface SystemFeatureFlags {
   p2pWhitelistedWallets?: string[];
   p2pVerifiedMerchants?: P2PVerifiedMerchant[];
   rekberFeePercent?: number;
+  rekberEscrowConfig?: RekberEscrowConfig;
   slotEngineEnabled?: boolean;
   slotEngineConfig?: SlotEngineConfig;
   pulseIndexConfig?: PulseIndexConfig;
@@ -740,6 +758,22 @@ export interface SystemFeatureFlags {
   stocksEnabled?: boolean;
   [key: string]: any;
 }
+
+export const DEFAULT_REKBER_ESCROW_CONFIG: RekberEscrowConfig = {
+  escrowWalletAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+  escrowWalletNetwork: 'Base / BSC / ETH (USDT / ETH / USDC)',
+  escrowSolanaAddress: '',
+  bankName: '',
+  bankAccountNumber: '',
+  bankAccountHolder: '',
+  ewalletProvider: '',
+  ewalletNumber: '',
+  ewalletHolder: '',
+  qrisMerchantName: 'BaseRocky Escrow Official',
+  qrisImageUrl: '',
+  qrisPayload: '',
+  paymentInstructions: 'Transfer tepat sesuai nominal tagihan Rekber, lalu unggah bukti transfer di Room Escrow agar dana segera diamankan.'
+};
 
 export const DEFAULT_SYSTEM_FEATURES: SystemFeatureFlags = {
   depositEnabled: true,
@@ -766,6 +800,7 @@ export const DEFAULT_SYSTEM_FEATURES: SystemFeatureFlags = {
   p2pEnabled: true,
   p2pWhitelistOnly: false,
   rekberFeePercent: 0,
+  rekberEscrowConfig: { ...DEFAULT_REKBER_ESCROW_CONFIG },
   p2pWhitelistedWallets: ['0xd6192B52cFdFD3774027f88F2dd6a729800bB435', '0x395b00F298F2fA982C944c688c2227d8961726aA'],
   p2pVerifiedMerchants: [
     {

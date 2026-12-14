@@ -4,6 +4,8 @@ import {
   P2PChatMessage,
   P2PPaymentMethod,
   RekberCategory,
+  RekberEscrowConfig,
+  DEFAULT_REKBER_ESCROW_CONFIG,
   NetworkId
 } from '../types';
 import {
@@ -47,6 +49,7 @@ class P2PService {
   private offers: P2POffer[] = [];
   private orders: P2POrder[] = [];
   private rekberFeePercent = 0;
+  private rekberEscrowConfig: RekberEscrowConfig = { ...DEFAULT_REKBER_ESCROW_CONFIG };
   private isInitialized = false;
   private eventSource: EventSource | null = null;
   private activeStreamAddress = '';
@@ -197,6 +200,12 @@ class P2PService {
         if (typeof parsedFeatures?.rekberFeePercent === 'number' && Number.isFinite(parsedFeatures.rekberFeePercent)) {
           this.rekberFeePercent = Math.max(0, Math.min(10, parsedFeatures.rekberFeePercent));
         }
+        if (parsedFeatures?.rekberEscrowConfig && typeof parsedFeatures.rekberEscrowConfig === 'object') {
+          this.rekberEscrowConfig = {
+            ...DEFAULT_REKBER_ESCROW_CONFIG,
+            ...parsedFeatures.rekberEscrowConfig
+          };
+        }
       }
     } catch {
       this.offers = [];
@@ -272,6 +281,38 @@ class P2PService {
           window.dispatchEvent(new CustomEvent('system-features-updated', { detail: features }));
         }
       }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('p2p-config-updated', {
+            detail: { rekberFeePercent: cleanFee, rekberEscrowConfig: this.rekberEscrowConfig }
+          })
+        );
+      }
+    } catch {}
+  }
+
+  private applyRekberEscrowConfigFromServer(rawConfig: Partial<RekberEscrowConfig> | null | undefined): void {
+    if (!rawConfig || typeof rawConfig !== 'object') return;
+    if (this.isRecentLocalAdminConfigEdit()) return;
+    const merged: RekberEscrowConfig = {
+      ...DEFAULT_REKBER_ESCROW_CONFIG,
+      ...this.rekberEscrowConfig,
+      ...rawConfig
+    };
+    this.rekberEscrowConfig = merged;
+    try {
+      const rawFeatures = localStorage.getItem('baserocky_system_features_v1');
+      const features: any = rawFeatures ? JSON.parse(rawFeatures) : {};
+      features.rekberEscrowConfig = merged;
+      localStorage.setItem('baserocky_system_features_v1', JSON.stringify(features));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('system-features-updated', { detail: features }));
+        window.dispatchEvent(
+          new CustomEvent('p2p-config-updated', {
+            detail: { rekberFeePercent: this.rekberFeePercent, rekberEscrowConfig: merged }
+          })
+        );
+      }
     } catch {}
   }
 
@@ -330,6 +371,31 @@ class P2PService {
   public setRekberFeePercent(fee: number): void {
     const clean = Math.max(0, Math.min(10, Math.round((Number(fee) || 0) * 100) / 100));
     this.rekberFeePercent = clean;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('p2p-config-updated', {
+          detail: { rekberFeePercent: clean, rekberEscrowConfig: this.rekberEscrowConfig }
+        })
+      );
+    }
+  }
+
+  public getRekberEscrowConfig(): RekberEscrowConfig {
+    return this.rekberEscrowConfig;
+  }
+
+  public setRekberEscrowConfig(config: RekberEscrowConfig): void {
+    this.rekberEscrowConfig = {
+      ...DEFAULT_REKBER_ESCROW_CONFIG,
+      ...config
+    };
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('p2p-config-updated', {
+          detail: { rekberFeePercent: this.rekberFeePercent, rekberEscrowConfig: this.rekberEscrowConfig }
+        })
+      );
+    }
   }
 
   // Real-time SSE subscription so all stores/services & Rekber orders update instantly across phones
@@ -351,6 +417,9 @@ class P2PService {
           const data = JSON.parse(rawData);
           if (typeof data.rekberFeePercent === 'number') {
             this.applyRekberFeeFromServer(data.rekberFeePercent);
+          }
+          if (data.rekberEscrowConfig && typeof data.rekberEscrowConfig === 'object') {
+            this.applyRekberEscrowConfigFromServer(data.rekberEscrowConfig);
           }
           if (Array.isArray(data.offers)) {
             this.offers = data.offers.filter((o: any) => !isSimulatedP2POffer(o));
@@ -428,6 +497,9 @@ class P2PService {
       if (data) {
         if (typeof data.rekberFeePercent === 'number') {
           this.applyRekberFeeFromServer(data.rekberFeePercent);
+        }
+        if (data.rekberEscrowConfig && typeof data.rekberEscrowConfig === 'object') {
+          this.applyRekberEscrowConfigFromServer(data.rekberEscrowConfig);
         }
 
         // 1. Server offers are global across all user devices
@@ -853,14 +925,42 @@ class P2PService {
         ? params.counterpartyName || `${isId ? 'Penjual' : 'Seller'} (${cleanCounterparty.slice(0, 8)}...)`
         : isId ? 'Menunggu Penjual (Via Kode Rekber)' : 'Awaiting Seller (Via Escrow Code)';
 
+    const escCfg = this.rekberEscrowConfig || DEFAULT_REKBER_ESCROW_CONFIG;
     const defaultPm: P2PPaymentMethod =
-      params.paymentMethod || {
-        id: 'pm-wallet-escrow',
-        type: 'wallet_escrow',
-        name: isId ? `Brankas Escrow BaseRocky (${params.currency})` : `BaseRocky Escrow Vault (${params.currency})`,
-        accountNumber: 'ESCROW-VAULT',
-        accountHolder: isId ? 'BaseRocky Rekber Aman' : 'BaseRocky Secure Escrow'
-      };
+      params.paymentMethod ||
+      (params.settlementMode === 'manual_transfer' && escCfg.bankName && escCfg.bankAccountNumber
+        ? {
+            id: 'pm-escrow-bank',
+            type: 'bank_transfer',
+            name: escCfg.bankName,
+            accountNumber: escCfg.bankAccountNumber,
+            accountHolder: escCfg.bankAccountHolder || 'BaseRocky Escrow Official'
+          }
+        : params.settlementMode === 'manual_transfer' && escCfg.ewalletProvider && escCfg.ewalletNumber
+        ? {
+            id: 'pm-escrow-ewallet',
+            type: 'e_wallet',
+            name: escCfg.ewalletProvider,
+            accountNumber: escCfg.ewalletNumber,
+            accountHolder: escCfg.ewalletHolder || 'BaseRocky Escrow Official'
+          }
+        : params.settlementMode === 'manual_transfer' && (escCfg.qrisImageUrl || escCfg.qrisPayload)
+        ? {
+            id: 'pm-escrow-qris',
+            type: 'qris',
+            name: 'QRIS Resmi Escrow',
+            accountNumber: escCfg.qrisMerchantName || 'BaseRocky Escrow Official',
+            accountHolder: escCfg.qrisMerchantName || 'BaseRocky Escrow Official'
+          }
+        : {
+            id: 'pm-wallet-escrow',
+            type: 'wallet_escrow',
+            name: isId
+              ? `Escrow Resmi BaseRocky (${params.currency})`
+              : `BaseRocky Official Escrow (${params.currency})`,
+            accountNumber: escCfg.escrowWalletAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+            accountHolder: escCfg.bankAccountHolder || escCfg.qrisMerchantName || (isId ? 'BaseRocky Escrow Resmi' : 'BaseRocky Official Escrow')
+          });
 
     const isUsdt = params.currency === 'USDT';
     const order: P2POrder = {

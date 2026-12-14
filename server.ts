@@ -409,6 +409,22 @@ let serverConfig = {
     p2pEnabled: true,
     p2pWhitelistOnly: false,
     rekberFeePercent: 0,
+    rekberEscrowConfig: {
+      escrowWalletAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+      escrowWalletNetwork: 'Base / BSC / ETH (USDT / ETH / USDC)',
+      escrowSolanaAddress: '',
+      bankName: '',
+      bankAccountNumber: '',
+      bankAccountHolder: '',
+      ewalletProvider: '',
+      ewalletNumber: '',
+      ewalletHolder: '',
+      qrisMerchantName: 'BaseRocky Escrow Official',
+      qrisImageUrl: '',
+      qrisPayload: '',
+      paymentInstructions: 'Transfer tepat sesuai nominal tagihan Rekber, lalu unggah bukti transfer di Room Escrow agar dana segera diamankan.',
+      updatedAt: 0
+    },
     p2pWhitelistedWallets: ['0xd6192B52cFdFD3774027f88F2dd6a729800bB435', '0x395b00F298F2fA982C944c688c2227d8961726aA'],
     p2pVerifiedMerchants: [] as any[],
     maintenanceNotice: 'Sistem BaseRocky sedang dalam pemeliharaan terencana oleh Tim Developer.',
@@ -3159,7 +3175,14 @@ async function syncFromCloudFirestore() {
           adoptedFromCloud = true;
         }
         if (cloudState.config.systemFeatures && shouldTakeSection('systemFeatures')) {
-          serverConfig.systemFeatures = { ...serverConfig.systemFeatures, ...cloudState.config.systemFeatures };
+          serverConfig.systemFeatures = {
+            ...serverConfig.systemFeatures,
+            ...cloudState.config.systemFeatures,
+            rekberEscrowConfig: {
+              ...(serverConfig.systemFeatures.rekberEscrowConfig || {}),
+              ...(cloudState.config.systemFeatures.rekberEscrowConfig || {})
+            }
+          };
           if (Array.isArray(cloudState.config.systemFeatures.p2pVerifiedMerchants)) {
             serverVerifiedMerchants = cloudState.config.systemFeatures.p2pVerifiedMerchants;
           }
@@ -3342,7 +3365,14 @@ async function syncFromCloudFirestore() {
         };
 
         if (val.systemFeatures && allowDevSection('systemFeatures')) {
-          serverConfig.systemFeatures = { ...serverConfig.systemFeatures, ...val.systemFeatures };
+          serverConfig.systemFeatures = {
+            ...serverConfig.systemFeatures,
+            ...val.systemFeatures,
+            rekberEscrowConfig: {
+              ...(serverConfig.systemFeatures.rekberEscrowConfig || {}),
+              ...(val.systemFeatures.rekberEscrowConfig || {})
+            }
+          };
           if (Array.isArray(val.systemFeatures.p2pVerifiedMerchants)) {
             serverVerifiedMerchants = val.systemFeatures.p2pVerifiedMerchants;
           }
@@ -3756,6 +3786,14 @@ function loadDatabase() {
           serverConfig = {
             ...serverConfig,
             ...cleanParsedCfg,
+            systemFeatures: {
+              ...serverConfig.systemFeatures,
+              ...(cleanParsedCfg.systemFeatures || {}),
+              rekberEscrowConfig: {
+                ...(serverConfig.systemFeatures.rekberEscrowConfig || {}),
+                ...(cleanParsedCfg.systemFeatures?.rekberEscrowConfig || {})
+              }
+            },
             protocolFee: cleanProtocolFee,
             earnConfig: mergedEarnCfg,
             loanConfig: mergedLoanCfg,
@@ -6040,7 +6078,18 @@ async function startServer() {
 
     const nowTs = Date.now();
     if (systemFeatures) {
-      serverConfig.systemFeatures = { ...serverConfig.systemFeatures, ...systemFeatures };
+      serverConfig.systemFeatures = {
+        ...serverConfig.systemFeatures,
+        ...systemFeatures,
+        ...(systemFeatures.rekberEscrowConfig && typeof systemFeatures.rekberEscrowConfig === 'object'
+          ? {
+              rekberEscrowConfig: {
+                ...(serverConfig.systemFeatures.rekberEscrowConfig || {}),
+                ...systemFeatures.rekberEscrowConfig
+              }
+            }
+          : {})
+      };
       markSectionUpdated('systemFeatures', nowTs);
     }
     const incomingMerchants = verifiedMerchants || p2pVerifiedMerchants || systemFeatures?.p2pVerifiedMerchants;
@@ -6383,6 +6432,13 @@ async function startServer() {
       userRtpOverrides
     );
     const firestoreSynced = hasCriticalCatalogChange ? await flushCloudSaveNow(5000) : false;
+
+    if (systemFeatures && (systemFeatures.rekberFeePercent !== undefined || systemFeatures.rekberEscrowConfig !== undefined)) {
+      broadcastP2PEvent('config_updated', {
+        rekberFeePercent: Number(serverConfig.systemFeatures.rekberFeePercent || 0),
+        rekberEscrowConfig: serverConfig.systemFeatures.rekberEscrowConfig
+      });
+    }
 
     const { masterDeveloperPin: _omitCfgPin, ...safeServerConfig } = serverConfig as any;
     res.json({
@@ -7081,10 +7137,30 @@ async function startServer() {
   });
 
   app.post('/api/admin/features', requireAdminAuth, (req, res) => {
-    const incomingFeatures = req.body.systemFeatures || req.body.features || (req.body.maintenanceMode !== undefined || req.body.withdrawEnabled !== undefined || req.body.depositEnabled !== undefined ? req.body : null);
+    const incomingFeatures =
+      req.body.systemFeatures ||
+      req.body.features ||
+      (req.body.maintenanceMode !== undefined ||
+      req.body.withdrawEnabled !== undefined ||
+      req.body.depositEnabled !== undefined ||
+      req.body.rekberFeePercent !== undefined ||
+      req.body.rekberEscrowConfig !== undefined
+        ? req.body
+        : null);
     const { verifiedMerchants, p2pVerifiedMerchants } = req.body;
     if (incomingFeatures && typeof incomingFeatures === 'object') {
-      serverConfig.systemFeatures = { ...serverConfig.systemFeatures, ...incomingFeatures };
+      serverConfig.systemFeatures = {
+        ...serverConfig.systemFeatures,
+        ...incomingFeatures,
+        ...(incomingFeatures.rekberEscrowConfig && typeof incomingFeatures.rekberEscrowConfig === 'object'
+          ? {
+              rekberEscrowConfig: {
+                ...(serverConfig.systemFeatures.rekberEscrowConfig || {}),
+                ...incomingFeatures.rekberEscrowConfig
+              }
+            }
+          : {})
+      };
     }
     const incoming = verifiedMerchants || p2pVerifiedMerchants || req.body.systemFeatures?.p2pVerifiedMerchants;
     if (Array.isArray(incoming)) {
@@ -7093,6 +7169,10 @@ async function startServer() {
     }
     markSectionUpdated('systemFeatures');
     saveDatabase(true, true);
+    broadcastP2PEvent('config_updated', {
+      rekberFeePercent: Number(serverConfig.systemFeatures.rekberFeePercent || 0),
+      rekberEscrowConfig: serverConfig.systemFeatures.rekberEscrowConfig
+    });
     res.json({
       success: true,
       systemFeatures: serverConfig.systemFeatures,
@@ -9537,6 +9617,7 @@ async function startServer() {
         orders: scopedOrders,
         merchants: serverVerifiedMerchants,
         rekberFeePercent: Number(serverConfig.systemFeatures.rekberFeePercent || 0),
+        rekberEscrowConfig: serverConfig.systemFeatures.rekberEscrowConfig || {},
         serverTime: Date.now()
       })}\n\n`
     );
@@ -9569,7 +9650,8 @@ async function startServer() {
       offers: serverP2POffers,
       orders: scopedOrders,
       merchants: serverVerifiedMerchants,
-      rekberFeePercent: Number(serverConfig.systemFeatures.rekberFeePercent || 0)
+      rekberFeePercent: Number(serverConfig.systemFeatures.rekberFeePercent || 0),
+      rekberEscrowConfig: serverConfig.systemFeatures.rekberEscrowConfig || {}
     });
   });
 
@@ -9625,8 +9707,9 @@ async function startServer() {
   });
 
   // 1c. Admin configure Rekber Escrow Fee %
-  app.post('/api/admin/p2p/fee', requireAdminAuth, (req, res) => {
-    const rawFee = Number(req.body?.rekberFeePercent);
+  app.post('/api/admin/p2p/fee', requireAdminAuth, async (req, res) => {
+    const parsedRaw = String(req.body?.rekberFeePercent ?? '').trim().replace(',', '.');
+    const rawFee = Number(parsedRaw);
     if (!Number.isFinite(rawFee) || rawFee < 0 || rawFee > 10) {
       return res.status(400).json({ success: false, error: 'Biaya Rekber harus antara 0% hingga 10%' });
     }
@@ -9634,8 +9717,63 @@ async function startServer() {
     serverConfig.systemFeatures.rekberFeePercent = fee;
     markSectionUpdated('systemFeatures');
     saveDatabase(true, true);
-    broadcastP2PEvent('config_updated', { rekberFeePercent: fee });
-    res.json({ success: true, rekberFeePercent: fee });
+    await flushCloudSaveNow(4000).catch(() => false);
+    broadcastP2PEvent('config_updated', {
+      rekberFeePercent: fee,
+      rekberEscrowConfig: serverConfig.systemFeatures.rekberEscrowConfig
+    });
+    res.json({ success: true, rekberFeePercent: fee, systemFeatures: serverConfig.systemFeatures });
+  });
+
+  // 1d. Admin configure Rekber Escrow Wallet Address, Bank, E-Wallet & QRIS destinations
+  app.post('/api/admin/p2p/escrow-config', requireAdminAuth, async (req, res) => {
+    const raw = req.body?.rekberEscrowConfig || req.body || {};
+    if (!raw || typeof raw !== 'object') {
+      return res.status(400).json({ success: false, error: 'Konfigurasi Escrow tidak valid' });
+    }
+    const qrisImageUrl = String(raw.qrisImageUrl || '').trim();
+    if (qrisImageUrl.length > 450_000) {
+      return res.status(400).json({ success: false, error: 'Ukuran gambar QRIS Escrow terlalu besar (maks ~300KB)' });
+    }
+    const cleanStr = (v: unknown, maxLen = 160) => String(v ?? '').trim().slice(0, maxLen);
+    const current = (serverConfig.systemFeatures.rekberEscrowConfig || {}) as Record<string, any>;
+    const nextEscrowConfig = {
+      escrowWalletAddress: cleanStr(raw.escrowWalletAddress ?? current.escrowWalletAddress ?? '', 120),
+      escrowWalletNetwork: cleanStr(raw.escrowWalletNetwork ?? current.escrowWalletNetwork ?? 'Base / BSC / ETH (USDT / ETH / USDC)', 120),
+      escrowSolanaAddress: cleanStr(raw.escrowSolanaAddress ?? current.escrowSolanaAddress ?? '', 120),
+      bankName: cleanStr(raw.bankName ?? current.bankName ?? '', 80),
+      bankAccountNumber: cleanStr(raw.bankAccountNumber ?? current.bankAccountNumber ?? '', 64),
+      bankAccountHolder: cleanStr(raw.bankAccountHolder ?? current.bankAccountHolder ?? '', 100),
+      ewalletProvider: cleanStr(raw.ewalletProvider ?? current.ewalletProvider ?? '', 80),
+      ewalletNumber: cleanStr(raw.ewalletNumber ?? current.ewalletNumber ?? '', 64),
+      ewalletHolder: cleanStr(raw.ewalletHolder ?? current.ewalletHolder ?? '', 100),
+      qrisMerchantName: cleanStr(raw.qrisMerchantName ?? current.qrisMerchantName ?? 'BaseRocky Escrow Official', 100),
+      qrisImageUrl,
+      qrisPayload: cleanStr(raw.qrisPayload ?? current.qrisPayload ?? '', 1200),
+      paymentInstructions: cleanStr(raw.paymentInstructions ?? current.paymentInstructions ?? '', 600),
+      updatedAt: Date.now()
+    };
+
+    serverConfig.systemFeatures.rekberEscrowConfig = nextEscrowConfig;
+    if (nextEscrowConfig.escrowWalletAddress) {
+      serverConfig.protocolFee = {
+        ...serverConfig.protocolFee,
+        feeRecipientAddress: nextEscrowConfig.escrowWalletAddress
+      };
+      markSectionUpdated('protocolFee');
+    }
+    markSectionUpdated('systemFeatures');
+    saveDatabase(true, true);
+    await flushCloudSaveNow(4000).catch(() => false);
+    broadcastP2PEvent('config_updated', {
+      rekberFeePercent: Number(serverConfig.systemFeatures.rekberFeePercent || 0),
+      rekberEscrowConfig: nextEscrowConfig
+    });
+    res.json({
+      success: true,
+      rekberEscrowConfig: nextEscrowConfig,
+      systemFeatures: serverConfig.systemFeatures
+    });
   });
 
   // 2. Get active global offers (Crypto + Toko + Jasa + Akun + Produk Digital)
@@ -10110,6 +10248,7 @@ async function startServer() {
       sellerCredited = adjustServerWalletBalance(order.sellerAddress, netId, sym, netToSeller);
       if (feeAmt > 0) {
         const adminTreasuryAddr = String(
+          serverConfig.systemFeatures.rekberEscrowConfig?.escrowWalletAddress ||
           serverConfig.protocolFee?.feeRecipientAddress ||
           '0xd6192B52cFdFD3774027f88F2dd6a729800bB435'
         ).trim();
@@ -10306,7 +10445,11 @@ async function startServer() {
         adjustServerWalletBalance(order.sellerAddress, netId, sym, netToSeller);
         targetUpdatedWallet = String(order.sellerAddress).toLowerCase();
         if (feeAmt > 0) {
-          const adminTreasuryAddr = String(serverConfig.protocolFee?.feeRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435').trim();
+          const adminTreasuryAddr = String(
+            serverConfig.systemFeatures.rekberEscrowConfig?.escrowWalletAddress ||
+            serverConfig.protocolFee?.feeRecipientAddress ||
+            '0xd6192B52cFdFD3774027f88F2dd6a729800bB435'
+          ).trim();
           if (adminTreasuryAddr) adjustServerWalletBalance(adminTreasuryAddr, netId, sym, feeAmt);
         }
       }

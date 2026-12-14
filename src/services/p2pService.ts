@@ -1211,12 +1211,14 @@ class P2PService {
     senderAddress: string,
     senderName: string,
     text: string,
-    proofImageUrl?: string
+    proofImageUrl?: string,
+    useAdminAuth: boolean = false
   ): Promise<P2PChatMessage> {
     const isId = getStoredAppLanguage() === 'id';
+    const isAdminSender = Boolean(useAdminAuth || senderAddress.trim().toLowerCase() === 'admin');
     const msg: P2PChatMessage = {
       id: `msg-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      senderAddress,
+      senderAddress: isAdminSender ? 'admin' : senderAddress,
       senderName,
       text,
       proofImageUrl,
@@ -1231,13 +1233,21 @@ class P2PService {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(msg)
         },
-        isId ? 'Gagal mengirim pesan chat Rekber' : 'Failed to send Escrow chat message'
+        isId ? 'Gagal mengirim pesan chat Rekber' : 'Failed to send Escrow chat message',
+        isAdminSender
       );
       if (data?.order) {
         this.upsertLocalOrder(data.order);
         return data.message || msg;
       }
-    } catch {}
+      if (isAdminSender) {
+        throw new Error(data?.error || (isId ? 'Gagal mengirim balasan Admin ke server' : 'Failed to send Admin reply to server'));
+      }
+    } catch (err) {
+      if (isAdminSender) {
+        throw err;
+      }
+    }
 
     const order = this.orders.find(o => o.id === orderId);
     if (order) {

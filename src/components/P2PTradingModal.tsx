@@ -4173,7 +4173,9 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
 
                 <div className="flex-1 min-h-0 p-3.5 overflow-y-auto space-y-2.5 text-xs">
                   {(selectedOrder.messages || []).map(msg => {
-                    const isMe = msg.senderAddress.toLowerCase() === currentCleanAddress;
+                    const senderLow = String(msg.senderAddress || '').toLowerCase();
+                    const isMe = senderLow === currentCleanAddress;
+                    const isAdminMediator = senderLow === 'admin';
                     if (msg.isSystem) {
                       return (
                         <div
@@ -4185,6 +4187,29 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                             <span>{localizeSystemSender(msg.senderName, isId)}</span>
                           </span>
                           <p className="text-slate-200">{localizeSystemText(msg.text, isId)}</p>
+                        </div>
+                      );
+                    }
+                    if (isAdminMediator) {
+                      return (
+                        <div key={msg.id} className="flex flex-col items-start">
+                          <span className="text-[10px] font-bold text-amber-300 mb-0.5 flex items-center gap-1">
+                            <ShieldCheck className="w-3 h-3 text-amber-400 shrink-0" />
+                            <span>{isId ? 'Admin / Mediator Rekber' : 'Escrow Admin / Mediator'}</span>
+                            <span className="text-[9px] font-normal text-slate-500 font-mono">
+                              {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            </span>
+                          </span>
+                          <div className="max-w-[90%] p-2.5 rounded-2xl rounded-bl-none bg-amber-950/30 border border-amber-500/45 text-amber-50">
+                            <p className="whitespace-pre-wrap break-words">{msg.text}</p>
+                            {msg.proofImageUrl && (
+                              <img
+                                src={msg.proofImageUrl}
+                                alt={isId ? 'Lampiran Admin' : 'Admin Attachment'}
+                                className="mt-1.5 rounded-lg max-h-36 object-contain"
+                              />
+                            )}
+                          </div>
                         </div>
                       );
                     }

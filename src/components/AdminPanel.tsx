@@ -137,7 +137,10 @@ import {
   ArrowUpDown,
   ShieldAlert,
   Gift,
-  RotateCcw
+  RotateCcw,
+  MessageCircle,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import {
   getBotDevFeeConfig,
@@ -584,6 +587,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [isUploadingEscrowQris, setIsUploadingEscrowQris] = useState<boolean>(false);
   const [resolvingOrderId, setResolvingOrderId] = useState<string | null>(null);
   const [resolutionNotes, setResolutionNotes] = useState<Record<string, string>>({});
+  const [expandedRekberChatIds, setExpandedRekberChatIds] = useState<Record<string, boolean>>({});
+  const [rekberChatInputs, setRekberChatInputs] = useState<Record<string, string>>({});
+  const [sendingRekberChatOrderId, setSendingRekberChatOrderId] = useState<string | null>(null);
   const lastUserToggleTimeRef = useRef<number>(0);
   const lastEscrowEditTimeRef = useRef<number>(0);
 
@@ -827,8 +833,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   };
 
   useEffect(() => {
+    let ordersPollTimer: ReturnType<typeof setInterval> | null = null;
     if (activeTab === 'p2p_whitelist') {
       refreshActiveP2POffers();
+      ordersPollTimer = setInterval(async () => {
+        try {
+          const res = await adminFetch('/api/p2p/orders', { cache: 'no-store' });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data?.success && Array.isArray(data.orders)) {
+            setRekberOrders(data.orders);
+          }
+        } catch {}
+      }, 4000);
     }
     const handleOffersChanged = () => {
       setActiveMarketOffers(p2pService.getOffers());
@@ -841,6 +857,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     window.addEventListener('p2p-offers-updated', handleOffersChanged);
     window.addEventListener('p2p-orders-updated', handleOrdersChanged);
     return () => {
+      if (ordersPollTimer) clearInterval(ordersPollTimer);
       window.removeEventListener('p2p-offers-updated', handleOffersChanged);
       window.removeEventListener('p2p-orders-updated', handleOrdersChanged);
     };
@@ -1120,6 +1137,82 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       });
     } finally {
       setResolvingOrderId(null);
+    }
+  };
+
+  const handleAdminSendRekberChat = async (orderId: string, overrideText?: string) => {
+    const rawText = overrideText !== undefined ? overrideText : (rekberChatInputs[orderId] || '');
+    const text = rawText.trim();
+    if (!text || sendingRekberChatOrderId) return;
+
+    setSendingRekberChatOrderId(orderId);
+    NativeBridge.hapticFeedback('light');
+    try {
+      await p2pService.sendChatMessage(
+        orderId,
+        'admin',
+        'Admin Rekber BaseRocky',
+        text,
+        undefined,
+        true
+      );
+      if (overrideText === undefined) {
+        setRekberChatInputs((prev) => ({ ...prev, [orderId]: '' }));
+      }
+      const updatedOrder = p2pService.getOrderById(orderId);
+      if (updatedOrder) {
+        setRekberOrders((prev) => prev.map((o) => (o.id === orderId ? updatedOrder : o)));
+      } else {
+        await refreshActiveP2POffers();
+      }
+      NativeBridge.hapticFeedback('success');
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Gagal Mengirim Balasan Chat',
+        message: err?.message || 'Pastikan sesi login Admin aktif lalu coba lagi.'
+      });
+    } finally {
+      setSendingRekberChatOrderId(null);
+    }
+  };
+
+  const handleAdminSendRekberChatImage = async (
+    orderId: string,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file || sendingRekberChatOrderId) {
+      e.target.value = '';
+      return;
+    }
+    setSendingRekberChatOrderId(orderId);
+    try {
+      const compressed = await compressImageFile(file, 720, 720, 0.72);
+      await p2pService.sendChatMessage(
+        orderId,
+        'admin',
+        'Admin Rekber BaseRocky',
+        'Lampiran konfirmasi dari Admin Rekber',
+        compressed,
+        true
+      );
+      const updatedOrder = p2pService.getOrderById(orderId);
+      if (updatedOrder) {
+        setRekberOrders((prev) => prev.map((o) => (o.id === orderId ? updatedOrder : o)));
+      } else {
+        await refreshActiveP2POffers();
+      }
+      NativeBridge.hapticFeedback('success');
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Gagal Mengirim Gambar',
+        message: err?.message || 'Ukuran gambar terlalu besar atau sesi Admin berakhir.'
+      });
+    } finally {
+      setSendingRekberChatOrderId(null);
+      e.target.value = '';
     }
   };
 
@@ -5734,7 +5827,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     </p>
                   </div>
                 ) : (
-                  <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
+                  <div className="space-y-3 max-h-[760px] overflow-y-auto pr-1">
                     {[...rekberOrders]
                       .sort((a, b) => {
                         const rank = (s: string) =>
@@ -5814,7 +5907,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                               </div>
                             </div>
 
-                            {(ord.deliverables || ord.deliveryPayloadText || ord.disputeReason) && (
+                            {(ord.deliverables || ord.deliveryPayloadText || ord.disputeReason || ord.paymentProofImageUrl || ord.deliveryProofImageUrl) && (
                               <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px]">
                                 {ord.deliverables && (
                                   <div className="p-2.5 rounded-xl bg-[#101721] border border-[#223042]">
@@ -5834,8 +5927,234 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                                     <span className="text-rose-100">{ord.disputeReason}</span>
                                   </div>
                                 )}
+                                {ord.paymentProofImageUrl && (
+                                  <div className="p-2.5 rounded-xl bg-[#101721] border border-[#223042]">
+                                    <span className="font-bold text-cyan-300 block mb-1">Bukti Bayar Pembeli:</span>
+                                    <img
+                                      src={ord.paymentProofImageUrl}
+                                      alt="Bukti bayar"
+                                      className="rounded-lg max-h-32 object-contain border border-[#223042]"
+                                    />
+                                  </div>
+                                )}
+                                {ord.deliveryProofImageUrl && (
+                                  <div className="p-2.5 rounded-xl bg-[#101721] border border-[#223042]">
+                                    <span className="font-bold text-amber-300 block mb-1">Bukti Serah Terima Penjual:</span>
+                                    <img
+                                      src={ord.deliveryProofImageUrl}
+                                      alt="Bukti serah terima"
+                                      className="rounded-lg max-h-32 object-contain border border-[#223042]"
+                                    />
+                                  </div>
+                                )}
                               </div>
                             )}
+
+                            {/* Live Chat Thread & Balasan Konfirmasi Deal Admin */}
+                            {(() => {
+                              const messages = Array.isArray(ord.messages) ? ord.messages : [];
+                              const isChatOpen = Boolean(expandedRekberChatIds[ord.id]);
+                              const lastMsg = messages.length > 0 ? messages[messages.length - 1] : null;
+                              const isSendingThis = sendingRekberChatOrderId === ord.id;
+                              return (
+                                <div className="rounded-2xl border border-[#223042] bg-[#101721] overflow-hidden">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedRekberChatIds((prev) => ({
+                                        ...prev,
+                                        [ord.id]: !prev[ord.id]
+                                      }))
+                                    }
+                                    className="w-full px-3 py-2.5 flex items-center justify-between gap-2 bg-[#121c29] hover:bg-[#162232] transition-colors cursor-pointer text-left"
+                                  >
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <MessageCircle className="w-4 h-4 text-cyan-400 shrink-0" />
+                                      <div className="min-w-0">
+                                        <div className="text-xs font-extrabold text-cyan-300 flex items-center gap-1.5 flex-wrap">
+                                          <span>Obrolan Live & Konfirmasi Deal ({messages.length})</span>
+                                          {!isChatOpen && lastMsg && (
+                                            <span className="text-[10px] font-normal text-slate-400 truncate max-w-[220px] sm:max-w-[340px]">
+                                              — {lastMsg.senderName}: {lastMsg.text}
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 shrink-0 text-[11px] font-bold text-cyan-300">
+                                      <span>{isChatOpen ? 'Tutup Chat' : 'Buka & Balas'}</span>
+                                      {isChatOpen ? (
+                                        <ChevronUp className="w-4 h-4" />
+                                      ) : (
+                                        <ChevronDown className="w-4 h-4" />
+                                      )}
+                                    </div>
+                                  </button>
+
+                                  {isChatOpen && (
+                                    <div className="p-3 space-y-2.5 border-t border-[#1e2a3c]">
+                                      {/* Message History */}
+                                      <div className="max-h-60 overflow-y-auto space-y-2 pr-1">
+                                        {messages.length === 0 ? (
+                                          <div className="p-3 text-center text-[11px] text-slate-500 bg-[#0b1018] rounded-xl border border-dashed border-[#1e293b]">
+                                            Belum ada pesan di room Rekber ini. Kirim pesan di bawah untuk konfirmasi deal ke Pembeli & Penjual.
+                                          </div>
+                                        ) : (
+                                          messages.map((msg) => {
+                                            const senderLow = String(msg.senderAddress || '').toLowerCase();
+                                            const isAdminMsg = senderLow === 'admin';
+                                            const isBuyerMsg =
+                                              !msg.isSystem &&
+                                              !isAdminMsg &&
+                                              ord.buyerAddress &&
+                                              senderLow === String(ord.buyerAddress).toLowerCase();
+                                            const isSellerMsg =
+                                              !msg.isSystem &&
+                                              !isAdminMsg &&
+                                              ord.sellerAddress &&
+                                              senderLow === String(ord.sellerAddress).toLowerCase();
+
+                                            if (msg.isSystem) {
+                                              return (
+                                                <div
+                                                  key={msg.id}
+                                                  className="p-2.5 rounded-xl bg-[#0c141f] border border-[#1d2b3f] text-[11px] text-slate-300"
+                                                >
+                                                  <div className="flex items-center justify-between gap-2 mb-0.5">
+                                                    <span className="font-bold text-cyan-400 flex items-center gap-1">
+                                                      <ShieldCheck className="w-3 h-3 shrink-0" />
+                                                      <span>{msg.senderName || 'Sistem Rekber'}</span>
+                                                    </span>
+                                                    <span className="text-[10px] text-slate-500 font-mono">
+                                                      {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                                    </span>
+                                                  </div>
+                                                  <p className="text-slate-300 whitespace-pre-wrap break-words leading-relaxed">{msg.text}</p>
+                                                </div>
+                                              );
+                                            }
+
+                                            return (
+                                              <div
+                                                key={msg.id}
+                                                className={`flex flex-col ${isAdminMsg ? 'items-end' : 'items-start'}`}
+                                              >
+                                                <div className="flex items-center gap-1.5 text-[10px] text-slate-400 mb-0.5 px-1">
+                                                  <span
+                                                    className={`font-bold ${
+                                                      isAdminMsg
+                                                        ? 'text-cyan-300'
+                                                        : isBuyerMsg
+                                                        ? 'text-emerald-300'
+                                                        : isSellerMsg
+                                                        ? 'text-amber-300'
+                                                        : 'text-slate-300'
+                                                    }`}
+                                                  >
+                                                    {isAdminMsg
+                                                      ? 'Admin Rekber (Anda)'
+                                                      : `${isBuyerMsg ? 'Pembeli' : isSellerMsg ? 'Penjual' : 'Peserta'} · ${msg.senderName}`}
+                                                  </span>
+                                                  <span className="font-mono text-slate-500">
+                                                    {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                                  </span>
+                                                </div>
+                                                <div
+                                                  className={`max-w-[88%] p-2.5 rounded-2xl text-xs leading-relaxed ${
+                                                    isAdminMsg
+                                                      ? 'bg-cyan-500/15 border border-cyan-500/40 text-cyan-50 rounded-br-none'
+                                                      : 'bg-[#172130] border border-[#243247] text-slate-100 rounded-bl-none'
+                                                  }`}
+                                                >
+                                                  <p className="whitespace-pre-wrap break-words">{msg.text}</p>
+                                                  {msg.proofImageUrl && (
+                                                    <img
+                                                      src={msg.proofImageUrl}
+                                                      alt="Lampiran chat"
+                                                      className="mt-1.5 rounded-lg max-h-36 object-contain border border-white/10"
+                                                    />
+                                                  )}
+                                                </div>
+                                              </div>
+                                            );
+                                          })
+                                        )}
+                                      </div>
+
+                                      {/* Quick Deal Confirmation Templates */}
+                                      <div className="space-y-1 pt-1 border-t border-[#1b2638]">
+                                        <span className="text-[10px] font-bold text-slate-400 block">
+                                          Template Cepat Konfirmasi Deal Admin:
+                                        </span>
+                                        <div className="flex flex-wrap gap-1.5">
+                                          {[
+                                            'Halo Pembeli & Penjual, apakah transaksi ini sudah DEAL dan item sesuai? Mohon konfirmasinya di chat.',
+                                            'Konfirmasi Pembeli: Apakah item/jasa sudah diterima sesuai kesepakatan agar dana Escrow bisa dicairkan?',
+                                            'Konfirmasi Penjual: Mohon pastikan data/item sudah dikirim lengkap ke Pembeli di room ini.',
+                                            'Kedua pihak sudah konfirmasi DEAL. Admin siap memproses pencairan dana Escrow.'
+                                          ].map((tpl) => (
+                                            <button
+                                              key={tpl}
+                                              type="button"
+                                              onClick={() =>
+                                                setRekberChatInputs((prev) => ({ ...prev, [ord.id]: tpl }))
+                                              }
+                                              className="text-[10px] text-left px-2.5 py-1 rounded-lg bg-[#162130] hover:bg-[#1f2d42] text-cyan-300 border border-cyan-500/25 transition-colors cursor-pointer"
+                                            >
+                                              {tpl.length > 52 ? `${tpl.slice(0, 52)}...` : tpl}
+                                            </button>
+                                          ))}
+                                        </div>
+                                      </div>
+
+                                      {/* Admin Reply Composer */}
+                                      <div className="flex items-center gap-2 pt-1">
+                                        <label
+                                          title="Lampirkan Gambar"
+                                          className="p-2 min-h-[38px] min-w-[38px] flex items-center justify-center bg-[#162130] hover:bg-[#1f2d42] border border-[#243247] text-slate-300 rounded-xl cursor-pointer shrink-0"
+                                        >
+                                          <ImageIcon className="w-4 h-4" />
+                                          <input
+                                            type="file"
+                                            accept="image/*"
+                                            disabled={isSendingThis}
+                                            onChange={(e) => handleAdminSendRekberChatImage(ord.id, e)}
+                                            className="hidden"
+                                          />
+                                        </label>
+                                        <input
+                                          type="text"
+                                          value={rekberChatInputs[ord.id] || ''}
+                                          onChange={(e) =>
+                                            setRekberChatInputs((prev) => ({
+                                              ...prev,
+                                              [ord.id]: e.target.value
+                                            }))
+                                          }
+                                          onKeyDown={(e) => {
+                                            if (e.key === 'Enter' && !e.shiftKey) {
+                                              e.preventDefault();
+                                              handleAdminSendRekberChat(ord.id);
+                                            }
+                                          }}
+                                          placeholder="Balas chat ke Pembeli & Penjual (konfirmasi deal/belum)..."
+                                          className="flex-1 min-h-[38px] bg-[#162130] border border-[#243247] rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-cyan-400"
+                                        />
+                                        <button
+                                          type="button"
+                                          disabled={isSendingThis || !(rekberChatInputs[ord.id] || '').trim()}
+                                          onClick={() => handleAdminSendRekberChat(ord.id)}
+                                          className="px-3 min-h-[38px] bg-cyan-400 hover:bg-cyan-300 text-black text-xs font-extrabold rounded-xl flex items-center gap-1.5 transition-all active:scale-95 disabled:opacity-45 cursor-pointer shrink-0"
+                                        >
+                                          <Send className="w-3.5 h-3.5" />
+                                          <span>{isSendingThis ? 'Mengirim...' : 'Kirim'}</span>
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
 
                             {canArbitrate && (
                               <div className="pt-2 border-t border-[#223042] flex flex-col lg:flex-row lg:items-center gap-2">

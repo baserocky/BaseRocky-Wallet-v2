@@ -26,7 +26,7 @@ export const BaseRockyLogo: React.FC<BaseRockyLogoProps> = ({
       style={{ width: dimension, height: dimension }}
     >
       <img
-        src="/baserocky.png"
+        src="/baserocky.png?v=17"
         alt="BaseRocky Wallet"
         className={`w-full h-full object-cover ${isCircle ? 'rounded-full' : 'rounded-2xl'} pointer-events-none`}
         loading="eager"

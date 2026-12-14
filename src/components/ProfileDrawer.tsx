@@ -250,7 +250,7 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
         <div className="p-4 bg-gradient-to-r from-[#0d1f2d] via-[#102a3a] to-[#0d1829] border border-cyan-500/40 rounded-3xl flex items-center justify-between gap-3 shadow-lg">
           <div className="flex items-center gap-3 min-w-0">
             <img
-              src="/baserocky-192.png?v=15"
+              src="/baserocky-192.png?v=17"
               alt="BaseRocky Logo"
               className="w-12 h-12 rounded-2xl border border-cyan-500/50 object-cover shrink-0 shadow-md bg-[#0a101d]"
             />
@@ -490,7 +490,7 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
 
             <div className="flex items-center gap-3.5 pt-1">
               <img
-                src="/baserocky-192.png"
+                src="/baserocky-192.png?v=17"
                 alt="BaseRocky Official Mascot"
                 className="w-14 h-14 rounded-2xl border-2 border-cyan-400 object-cover shadow-lg shadow-cyan-500/20"
               />

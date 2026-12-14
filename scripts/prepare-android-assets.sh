@@ -11,13 +11,20 @@ if [ ! -d "$RES_DIR" ]; then
   exit 0
 fi
 
-# 2. Copy pre-scaled launcher icons dan splash dari android-assets/ jika tersedia
+# 2. Hapus default Capacitor foreground/background XML yang bertentangan agar Adaptive Icon menggunakan aset BaseRocky
+rm -f "$RES_DIR/drawable/ic_launcher_foreground.xml" \
+      "$RES_DIR/drawable-v24/ic_launcher_foreground.xml" \
+      "$RES_DIR/drawable/ic_launcher_background.xml" \
+      "$RES_DIR/mipmap-anydpi-v26/ic_launcher.xml" \
+      "$RES_DIR/mipmap-anydpi-v26/ic_launcher_round.xml"
+
+# 3. Copy pre-scaled launcher icons, adaptive XML (mipmap-anydpi-v26), background (drawable-nodpi), dan splash dari android-assets/
 if [ -d "android-assets" ]; then
-  echo "📦 Copying pre-rendered BaseRocky Rocky Mountain icons from android-assets/..."
-  cp -r android-assets/* "$RES_DIR/"
+  echo "📦 Copying pre-rendered BaseRocky Rocky Mountain icons & adaptive XMLs from android-assets/..."
+  cp -rf android-assets/* "$RES_DIR/"
 fi
 
-# 3. Pastikan Splash Screen juga disalin ke seluruh folder drawable-port
+# 4. Pastikan Splash Screen juga disalin ke seluruh folder drawable-port/land
 if [ -f "public/splash.png" ]; then
   DRAWABLE_DIRS=(
     "drawable"
@@ -40,10 +47,16 @@ if [ -f "public/splash.png" ]; then
   done
 fi
 
-# 4. Ganti Background, Status Bar, & Navigation Bar Color di Android Values menjadi Hitam #0d1117 agar menyatu dengan UI aplikasi
+# 5. Ganti Background, Status Bar, Navigation Bar, & fallback ic_launcher_background color menjadi tema BaseRocky
 VALUES_DIR="$RES_DIR/values"
-if [ -d "$VALUES_DIR" ]; then
-  mkdir -p "$VALUES_DIR"
+if [ -d "$VALUES_DIR" ] || mkdir -p "$VALUES_DIR"; then
+  cat << 'EOF' > "$VALUES_DIR/ic_launcher_background.xml"
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#0038C8</color>
+</resources>
+EOF
+
   cat << 'EOF' > "$VALUES_DIR/colors.xml"
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
@@ -89,4 +102,4 @@ EOF
 EOF
 fi
 
-echo "✅ [BaseRocky] Android assets, status bar, & navigation bar successfully set to dark #0d1117!"
+echo "✅ [BaseRocky] Android adaptive icons, legacy mipmaps, splash, status bar, & navigation bar configured!"

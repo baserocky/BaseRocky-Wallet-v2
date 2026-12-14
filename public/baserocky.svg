@@ -1,53 +1,28 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="100%" height="100%">
   <defs>
-    <!-- Base Electric Blue Brand Gradient -->
-    <linearGradient id="br-blue-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0066ff" />
-      <stop offset="50%" stop-color="#0052fe" />
-      <stop offset="100%" stop-color="#003cd6" />
-    </linearGradient>
-
-    <!-- Subtle Ambient Glow -->
-    <filter id="br-glow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="6" stdDeviation="14" flood-color="#0052fe" flood-opacity="0.45" />
+    <radialGradient id="br-bg-radial" cx="50%" cy="44%" r="65%" fx="50%" fy="36%">
+      <stop offset="0%" stop-color="#0073ff" />
+      <stop offset="52%" stop-color="#0052fe" />
+      <stop offset="100%" stop-color="#002387" />
+    </radialGradient>
+    <filter id="br-emblem-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#00103d" flood-opacity="0.38" />
     </filter>
   </defs>
 
-  <!-- Background Base Blue Canvas -->
-  <circle cx="256" cy="256" r="248" fill="url(#br-blue-gradient)" filter="url(#br-glow)" />
+  <!-- Full-bleed Base Blue Gradient Canvas -->
+  <rect width="512" height="512" rx="116" fill="url(#br-bg-radial)" />
 
-  <!-- Mountain Silhouette & Circular Orbit Ring -->
-  <g fill="#ffffff" fill-rule="evenodd">
-    <!-- Outer Ring with clean 3 o'clock notch opening -->
-    <!-- Arc from bottom-left through top to right notch (y=244) -->
-    <path d="M 162 418 A 184 184 0 1 1 440 244 L 412 244 A 156 156 0 1 0 186 394 Z" />
-    <!-- Lower-right arc below notch (y=268) down to mountain base -->
-    <path d="M 440 268 A 184 184 0 0 1 350 422 L 332 400 A 156 156 0 0 0 412 268 Z" />
-
-    <!-- Mountain Peaks Main White Body -->
-    <polygon points="
-      162,418 
-      198,345 
-      222,376 
-      256,256 
-      294,374 
-      314,332 
-      350,422 
-      310,436 
-      256,440 
-      202,436
-    " />
-  </g>
-
-  <!-- Negative Space Ridges & Facets (Base Blue) giving the 3D Rocky mountain look -->
-  <g fill="#0052fe">
-    <!-- Center Peak Shadow Ridge -->
-    <polygon points="256,256 256,410 278,370" />
-    <!-- Left Peak Shadow Ridge -->
-    <polygon points="198,345 204,400 216,368" />
-    <!-- Right Peak Shadow Ridge -->
-    <polygon points="314,332 308,396 298,368" />
-    <!-- Center Left Valley Cut -->
-    <polygon points="222,376 256,256 238,395" opacity="0.35" />
+  <!-- Centered Safe-Zone Rocky Mountain + Orbit Ring Emblem (~72% diameter) -->
+  <g transform="translate(256, 256) scale(0.184) translate(-1000, -1000)" filter="url(#br-emblem-shadow)">
+    <path
+      fill="#ffffff"
+      fill-rule="evenodd"
+      d="M 358,1594 A 880,880 0 1 1 1879.4,968 L 1735.3,968 A 736,736 0 1 0 462,1492 Z
+         M 1879.4,1032 A 880,880 0 0 1 428.5,1669.2 L 704,1244 L 810,1370 L 1000,990 L 1176,1316 L 1256,1216 L 1435,1592 A 736,736 0 0 0 1735.3,1032 Z
+         M 704,1328 L 658,1628 L 776,1430 Z
+         M 1000,1084 L 1000,1608 L 1094,1486 L 1192,1508 Z
+         M 1256,1300 L 1200,1392 L 1306,1620 Z"
+    />
   </g>
 </svg>

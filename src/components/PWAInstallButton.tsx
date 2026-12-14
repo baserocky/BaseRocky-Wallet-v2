@@ -71,7 +71,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 
             <div className="flex items-center gap-3 pr-8">
               <img
-                src="/baserocky-192.png?v=15"
+                src="/baserocky-192.png?v=17"
                 alt="BaseRocky"
                 className="w-11 h-11 rounded-2xl border border-[#0052fe] object-cover shrink-0"
               />

@@ -1700,3 +1700,123 @@ export interface LoanPositionRecord {
   explorerUrl?: string;
   note?: string;
 }
+
+// ==========================================
+// AI SECURITY GUARDIAN TYPES
+// ==========================================
+
+export type AiGuardianRiskLevel = 'safe' | 'caution' | 'high' | 'critical';
+
+export interface AiGuardianGlobalConfig {
+  enabled: boolean;
+  proUpgradeFeeUsd: number;
+  deepAuditFeeUsd: number;
+  revokeServiceFeeUsd: number;
+  rescueFeePercent: number;
+  feeRecipientAddress: string;
+  swapFeeDiscountPercent: number;
+  proSwapFeeDiscountPercent: number;
+  rekberFeeDiscountPercent: number;
+  rewardBrockPerRevoke: number;
+  rewardBrockPerReport: number;
+  rewardBrockHealthBonus: number;
+  shieldPointsPerScan: number;
+  totalFeesCollectedUsd: number;
+  totalRewardsDistributedBrock: number;
+  updatedAt?: number;
+}
+
+export const DEFAULT_AI_GUARDIAN_GLOBAL_CONFIG: AiGuardianGlobalConfig = {
+  enabled: true,
+  proUpgradeFeeUsd: 2.5,
+  deepAuditFeeUsd: 0.25,
+  revokeServiceFeeUsd: 0.15,
+  rescueFeePercent: 0.5,
+  feeRecipientAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+  swapFeeDiscountPercent: 25,
+  proSwapFeeDiscountPercent: 45,
+  rekberFeeDiscountPercent: 20,
+  rewardBrockPerRevoke: 15,
+  rewardBrockPerReport: 25,
+  rewardBrockHealthBonus: 50,
+  shieldPointsPerScan: 10,
+  totalFeesCollectedUsd: 0,
+  totalRewardsDistributedBrock: 0,
+  updatedAt: 0
+};
+
+export interface AiGuardianUserPolicy {
+  enabled: boolean;
+  tier: 'basic' | 'pro';
+  proActivatedAt?: number;
+  panicLock: boolean;
+  blockSilentTransfers: boolean;
+  blockUnlimitedApprovals: boolean;
+  maxSingleTxUsd: number;
+  dailyLimitUsd: number;
+  dailySpentUsd: number;
+  dailySpentDate: string;
+  requireWhitelistOnly: boolean;
+  whitelistedAddresses: string[];
+  rescueVaultAddress: string;
+  shieldPoints: number;
+  claimedHealthBonusAt?: number;
+  totalRevokesCount: number;
+  totalAuditsCount: number;
+  totalBlockedThreats: number;
+  totalBrockEarned: number;
+}
+
+export interface AiGuardianThreatEntry {
+  address: string;
+  label: string;
+  category: 'drainer' | 'phishing' | 'honeypot' | 'malicious_spender';
+  severity: 'critical' | 'high' | 'medium';
+  source: 'builtin' | 'admin' | 'community';
+  reportedBy?: string;
+  createdAt: number;
+}
+
+export interface AiGuardianRiskAnalysis {
+  riskScore: number;
+  riskLevel: AiGuardianRiskLevel;
+  verdict: string;
+  summary: string;
+  threats: string[];
+  recommendedAction: 'allow' | 'warn' | 'block';
+  blockedByPolicy: boolean;
+  policyReason?: string;
+  analyzedBy: 'gemini-4-hydrogen' | 'local-heuristic';
+  aiError?: string;
+  timestamp: number;
+}
+
+export interface AiGuardianApprovalItem {
+  id: string;
+  networkId: NetworkId;
+  networkName: string;
+  tokenSymbol: string;
+  tokenAddress: string;
+  tokenDecimals: number;
+  spenderAddress: string;
+  spenderName: string;
+  allowanceRaw: string;
+  allowanceFormatted: string;
+  isUnlimited: boolean;
+  riskLevel: AiGuardianRiskLevel;
+  type: 'erc20_allowance' | 'spl_delegate';
+}
+
+export interface AiGuardianActivityLog {
+  id: string;
+  kind: 'audit' | 'revoke' | 'blocked_tx' | 'rescue' | 'pro_upgrade' | 'reward_claim' | 'report_threat';
+  title: string;
+  detail: string;
+  feeUsd: number;
+  brockReward: number;
+  shieldPoints: number;
+  txHash?: string;
+  timestamp: number;
+  userAddress: string;
+}
+

@@ -46,6 +46,7 @@ import { ExitAppModal } from './components/ExitAppModal';
 import { EarnStakingModal } from './components/EarnStakingModal';
 import { LoanModal } from './components/LoanModal';
 import { WhitepaperModal } from './components/WhitepaperModal';
+import { AiGuardianModal } from './components/AiGuardianModal';
 import { initTradingBotEngines } from './services/tradingBotService';
 import { ToastContainer } from './components/ToastContainer';
 import { Token } from './types';
@@ -116,6 +117,8 @@ const WalletAppContent: React.FC = () => {
   const [supportInitialData, setSupportInitialData] = useState<{ category?: any; subject?: string }>({});
   const [showExitAppModal, setShowExitAppModal] = useState<boolean>(false);
   const [showWhitepaperModal, setShowWhitepaperModal] = useState<boolean>(false);
+  const [showAiGuardianModal, setShowAiGuardianModal] = useState<boolean>(false);
+  const [aiGuardianTab, setAiGuardianTab] = useState<'radar' | 'scanner' | 'approvals' | 'rewards'>('radar');
 
   // FOMO Real-time Chart state
   const [fomoChartTarget, setFomoChartTarget] = useState<FomoTokenTarget | null>(null);
@@ -148,11 +151,23 @@ const WalletAppContent: React.FC = () => {
     const handleOpenWhitepaperEvent = () => setShowWhitepaperModal(true);
     window.addEventListener('open-whitepaper-modal', handleOpenWhitepaperEvent);
 
+    const handleOpenAiGuardianEvent = (e: any) => {
+      const tab = e?.detail?.tab;
+      if (tab === 'radar' || tab === 'scanner' || tab === 'approvals' || tab === 'rewards') {
+        setAiGuardianTab(tab);
+      } else {
+        setAiGuardianTab('radar');
+      }
+      setShowAiGuardianModal(true);
+    };
+    window.addEventListener('open_ai_guardian', handleOpenAiGuardianEvent);
+
     return () => {
       window.removeEventListener('open-slot-machine', handleOpenSlotEvent);
       window.removeEventListener('open_customer_support', handleOpenSupport);
       window.removeEventListener('open-exit-app-modal', handleOpenExitModalEvent);
       window.removeEventListener('open-whitepaper-modal', handleOpenWhitepaperEvent);
+      window.removeEventListener('open_ai_guardian', handleOpenAiGuardianEvent);
     };
   }, []);
 
@@ -340,6 +355,11 @@ const WalletAppContent: React.FC = () => {
               NativeBridge.hapticFeedback('medium');
               setShowLoanModal(true);
             }}
+            onOpenAiGuardian={() => {
+              NativeBridge.hapticFeedback('medium');
+              setAiGuardianTab('radar');
+              setShowAiGuardianModal(true);
+            }}
           />
         )}
 
@@ -379,6 +399,11 @@ const WalletAppContent: React.FC = () => {
               setShowP2PModal(true);
             }}
             onOpenSlot={handleOpenSlot}
+            onOpenAiGuardian={() => {
+              NativeBridge.hapticFeedback('medium');
+              setAiGuardianTab('radar');
+              setShowAiGuardianModal(true);
+            }}
           />
         )}
       </main>
@@ -793,6 +818,14 @@ const WalletAppContent: React.FC = () => {
         isOpen={showWhitepaperModal}
         onClose={() => setShowWhitepaperModal(false)}
       />
+
+      {/* AI Security Guardian Modal */}
+      {showAiGuardianModal && (
+        <AiGuardianModal
+          initialTab={aiGuardianTab}
+          onClose={() => setShowAiGuardianModal(false)}
+        />
+      )}
     </div>
   );
 };

@@ -44,6 +44,13 @@ import {
 } from '../types';
 import { applyStockMarketAdminConfig } from '../services/stockMarketService';
 import { applyFuturesMarketAdminConfig, initFuturesMarketControlService } from '../services/futuresMarketControlService';
+import {
+  evaluateLocalFirewallPolicy,
+  getActiveSwapDiscountPercent,
+  recordDailySpendingUsd,
+  recordGuardianLedgerEvent,
+  syncAiGuardianStateFromServer
+} from '../services/aiGuardianService';
 
 const readClampedLocalDevTs = (key: string): number => {
   try {
@@ -861,6 +868,12 @@ interface WalletContextType {
     action: 'approve' | 'reject' | 'liquidate' | 'delete',
     note?: string
   ) => Promise<void>;
+  processGuardianSettlement: (params: {
+    feeUsd?: number;
+    rewardBrock?: number;
+    feeRecipientAddress?: string;
+    reason: string;
+  }) => Promise<void>;
 }
 
 const WalletContext = createContext<WalletContextType | null>(null);
@@ -5213,8 +5226,35 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return val.toFixed(safeDec).replace(/\.?0+$/, '') || '0';
     };
 
-    // Global real-time pending toast
+    // Enforce AI Security Guardian Firewall Policy on every outgoing transfer
+    const tokenPriceUsd = livePrices[token.symbol]?.priceUsd || token.priceUsd || 0;
+    const estUsdVal = (parseFloat(amount || '0') || 0) * tokenPriceUsd;
     const isId = getStoredAppLanguage() === 'id';
+    const firewallCheck = evaluateLocalFirewallPolicy({
+      intentType: 'transaction',
+      userAddress: currentAcc.address,
+      networkId: targetNetworkId,
+      toAddress: trimmedTo,
+      amount,
+      tokenSymbol: token.symbol,
+      usdValue: estUsdVal,
+      language: isId ? 'id' : 'en'
+    });
+    if (firewallCheck.blockedByPolicy) {
+      recordGuardianLedgerEvent({
+        userAddress: currentAcc.address,
+        kind: 'blocked_tx',
+        title: isId ? `Transfer ${token.symbol} Diblokir AI Guardian` : `${token.symbol} Transfer Blocked by AI Guardian`,
+        detail: firewallCheck.policyReason || 'Security policy violation',
+        shieldPoints: 5
+      });
+      throw new Error(
+        firewallCheck.policyReason ||
+          (isId ? 'Transaksi diblokir oleh kebijakan AI Security Guardian.' : 'Transaction blocked by AI Security Guardian policy.')
+      );
+    }
+
+    // Global real-time pending toast
     const toastId = showToast({
       type: 'pending',
       title: isId ? 'Mengirim Transaksi On-Chain...' : 'Sending On-Chain Transaction...',
@@ -5415,6 +5455,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           })
         );
 
+        recordDailySpendingUsd(currentAcc.address, (parseFloat(finalSolAmountStr || '0') || 0) * tokenPriceUsd);
         confetti({ particleCount: 60, spread: 60, origin: { y: 0.7 } });
         return solTxRecord;
       } catch (err: any) {
@@ -5886,6 +5927,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       })
     );
 
+    recordDailySpendingUsd(currentAcc.address, (parseFloat(actualSentAmountStr || '0') || 0) * tokenPriceUsd);
     confetti({ particleCount: 60, spread: 60, origin: { y: 0.7 } });
     return newTxRecord;
   };
@@ -5946,6 +5988,30 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       throw new Error(`Insufficient ${fromToken.symbol} balance for swap`);
     }
 
+    // Enforce AI Security Guardian Firewall Policy before DEX Swap
+    const estFromPrice = livePrices[fromToken.symbol]?.priceUsd || fromToken.priceUsd || 1;
+    const estSwapUsd = requiredFromAmt * estFromPrice;
+    const swapFirewall = evaluateLocalFirewallPolicy({
+      intentType: 'swap',
+      userAddress: userAccAddr,
+      networkId: targetNetId,
+      toAddress: dexInfo.address,
+      amount: fromAmount,
+      tokenSymbol: fromToken.symbol,
+      usdValue: estSwapUsd,
+      language: settings.language === 'id' ? 'id' : 'en'
+    });
+    if (swapFirewall.blockedByPolicy) {
+      recordGuardianLedgerEvent({
+        userAddress: userAccAddr,
+        kind: 'blocked_tx',
+        title: settings.language === 'id' ? `Swap ${fromToken.symbol} Diblokir AI Guardian` : `${fromToken.symbol} Swap Blocked by AI Guardian`,
+        detail: swapFirewall.policyReason || 'Guardian swap block',
+        shieldPoints: 5
+      });
+      throw new Error(swapFirewall.policyReason || 'Swap blocked by AI Security Guardian.');
+    }
+
     // Global real-time pending toast
     const toastId = showToast({
       type: 'pending',
@@ -5972,13 +6038,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const txHash = swapExecRes.txHash;
       const explorerUrl = swapExecRes.explorerUrl || getExplorerTxUrl(targetNetId, txHash);
 
-      // Calculate Platform / Protocol Fee Earnings for Wallet Owner
+      // Calculate Platform / Protocol Fee Earnings for Wallet Owner (applying AI Guardian discount if active)
       const isFeeEnabled = settings.protocolFee?.enabled !== false;
-      const feeRate = isFeeEnabled ? (settings.protocolFee?.feePercent || 0.35) : 0;
+      const baseFeeRate = isFeeEnabled ? (settings.protocolFee?.feePercent || 0.35) : 0;
+      const guardianSwapDiscount = getActiveSwapDiscountPercent(userAccAddr);
+      const feeRate = Number((baseFeeRate * Math.max(0, 1 - guardianSwapDiscount / 100)).toFixed(4));
       const fromPriceUsd = livePrices[fromToken.symbol]?.priceUsd || fromToken.priceUsd || 1;
       const tradeVolumeUsd = parseFloat(fromAmount || '0') * fromPriceUsd;
       const feeAmountUsd = tradeVolumeUsd * (feeRate / 100);
       const feeTokenAmount = (parseFloat(fromAmount || '0') * (feeRate / 100)).toFixed(8);
+      recordDailySpendingUsd(userAccAddr, tradeVolumeUsd);
 
       const newTxRecord: TransactionRecord = {
         id: `swap_${Date.now()}`,
@@ -6440,6 +6509,23 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     const currentAcc = memoryVaultRef.current.accounts.find(a => a.id === activeAccountId);
     if (!currentAcc) throw new Error('Account not found');
+
+    const sigFirewall = evaluateLocalFirewallPolicy({
+      intentType: 'signature',
+      userAddress: currentAcc.address,
+      messagePayload: message,
+      language: getStoredAppLanguage() === 'id' ? 'id' : 'en'
+    });
+    if (sigFirewall.blockedByPolicy) {
+      recordGuardianLedgerEvent({
+        userAddress: currentAcc.address,
+        kind: 'blocked_tx',
+        title: getStoredAppLanguage() === 'id' ? 'Tanda Tangan Diblokir AI Guardian' : 'Signature Blocked by AI Guardian',
+        detail: sigFirewall.policyReason || 'High-risk signature blocked',
+        shieldPoints: 5
+      });
+      throw new Error(sigFirewall.policyReason || 'Signature blocked by AI Security Guardian.');
+    }
 
     const wallet = new ethers.Wallet(currentAcc.privateKey);
     return await wallet.signMessage(message);
@@ -12568,6 +12654,140 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return { totalAddedUsd: totalPortfolioUsd, txCount: transactions.length };
   };
 
+  useEffect(() => {
+    if (!isLocked && activeAccount?.address) {
+      syncAiGuardianStateFromServer(activeAccount.address).catch(() => {});
+    }
+  }, [isLocked, activeAccount?.address]);
+
+  const processGuardianSettlement = async (params: {
+    feeUsd?: number;
+    rewardBrock?: number;
+    feeRecipientAddress?: string;
+    reason: string;
+  }): Promise<void> => {
+    const isIdLang = getStoredAppLanguage() === 'id';
+    const accountsList = encryptedVault?.accounts || [];
+    const currentAcc = accountsList.find(a => a.id === activeAccountId) || accountsList[0];
+    const userAddr = currentAcc?.address
+      ? (ethers.isAddress(currentAcc.address) ? ethers.getAddress(currentAcc.address) : currentAcc.address)
+      : (activeAccountId || 'default_account');
+
+    const feeUsd = Math.max(0, Number(params.feeUsd || 0));
+    if (feeUsd > 0) {
+      const candidateNets: NetworkId[] = ['base-mainnet', 'bsc', 'ethereum', 'polygon', 'arbitrum', 'optimism', 'solana'];
+      const candidateSymbols = ['USDT', 'USDC', 'BROCK', 'ETH', 'BNB', 'SOL'];
+      let paid = false;
+      let paidSymbol = 'USDT';
+      let paidNetwork: NetworkId = 'base-mainnet';
+      let paidTokenAmt = feeUsd;
+
+      for (const sym of candidateSymbols) {
+        if (paid) break;
+        const unitPrice = sym === 'USDT' || sym === 'USDC'
+          ? 1
+          : (livePrices[sym]?.priceUsd || tokens.find(t => t.symbol.toUpperCase() === sym)?.priceUsd || 0);
+        if (!unitPrice || unitPrice <= 0) continue;
+        const neededAmt = feeUsd / unitPrice;
+        for (const net of candidateNets) {
+          const bal = getTokenBalance(sym, net, userAddr);
+          if (bal >= neededAmt) {
+            const nextBalNum = Math.max(0, bal - neededAmt);
+            const nextBalStr = nextBalNum.toFixed(sym === 'USDT' || sym === 'USDC' ? 2 : 6).replace(/\.?0+$/, '') || '0';
+            saveAccountTokenBalance(userAddr, net, sym, nextBalStr, true);
+            setTokens(prev =>
+              prev.map(t => {
+                const tNet = normalizeNetworkId(t.networkId || net);
+                if (t.symbol.toUpperCase() === sym && tNet === net) {
+                  return { ...t, balance: nextBalStr };
+                }
+                return t;
+              })
+            );
+            paid = true;
+            paidSymbol = sym;
+            paidNetwork = net;
+            paidTokenAmt = neededAmt;
+            break;
+          }
+        }
+      }
+
+      if (!paid) {
+        throw new Error(
+          isIdLang
+            ? `Saldo tidak cukup untuk biaya layanan AI Guardian ($${feeUsd.toFixed(2)}). Top-up USDT/ETH/BROCK terlebih dahulu.`
+            : `Insufficient balance for AI Guardian service fee ($${feeUsd.toFixed(2)}).`
+        );
+      }
+
+      const treasuryAddr = params.feeRecipientAddress || settings.protocolFee?.feeRecipientAddress || '0x691BE2f9bb5EA30a41eEA23259e48efF75f6390';
+      const treasBals = getAccountBalances(treasuryAddr, paidNetwork);
+      const prevTreas = parseFloat(treasBals[paidSymbol] || '0') || 0;
+      const nextTreasStr = (prevTreas + paidTokenAmt).toFixed(paidSymbol === 'USDT' || paidSymbol === 'USDC' ? 2 : 6);
+      saveAccountTokenBalance(treasuryAddr, paidNetwork, paidSymbol, nextTreasStr, false);
+
+      const newRev: TradeRevenueRecord = {
+        id: `ag_rev_${Date.now()}`,
+        txHash: `AG-${Date.now().toString(36).toUpperCase()}`,
+        fromSymbol: paidSymbol,
+        toSymbol: 'GUARDIAN',
+        tradeVolumeUsd: feeUsd,
+        feeAmountUsd: feeUsd,
+        feeTokenAmount: paidTokenAmt.toFixed(6),
+        feeTokenSymbol: paidSymbol,
+        networkId: paidNetwork,
+        timestamp: Date.now()
+      };
+      const updatedRevs = [newRev, ...tradeRevenues];
+      setTradeRevenues(updatedRevs);
+      try {
+        localStorage.setItem(STORAGE_REVENUES_KEY, JSON.stringify(updatedRevs));
+      } catch {}
+    }
+
+    const rewardBrock = Math.max(0, Number(params.rewardBrock || 0));
+    if (rewardBrock > 0) {
+      const brockNet: NetworkId = 'base-mainnet';
+      const currentBrock = getTokenBalance('BROCK', brockNet, userAddr);
+      const nextBrockStr = (currentBrock + rewardBrock).toFixed(4).replace(/\.?0+$/, '') || '0';
+      saveAccountTokenBalance(userAddr, brockNet, 'BROCK', nextBrockStr, true);
+      setTokens(prev =>
+        prev.map(t => {
+          const tNet = normalizeNetworkId(t.networkId || brockNet);
+          if (t.symbol.toUpperCase() === 'BROCK' && tNet === brockNet) {
+            return { ...t, balance: nextBrockStr };
+          }
+          return t;
+        })
+      );
+      const rewardTx: TransactionRecord = {
+        id: `ag_rwd_${Date.now()}`,
+        hash: `AG-RWD-${Date.now().toString(36).toUpperCase()}`,
+        from: 'AI Security Guardian Rewards',
+        to: userAddr,
+        amount: `+${rewardBrock}`,
+        symbol: 'BROCK',
+        type: 'receive',
+        status: 'confirmed',
+        timestamp: Date.now(),
+        networkId: brockNet,
+        isOnChain: false,
+        settlementType: 'manual_adjust',
+        settlementNote: params.reason,
+        accountAddress: userAddr,
+        accountId: activeAccountId
+      };
+      setTransactions(prev => {
+        const next = [rewardTx, ...prev];
+        try {
+          localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+    }
+  };
+
   return (
     <WalletContext.Provider
       value={{
@@ -12719,7 +12939,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         borrowCryptoLoan,
         repayCryptoLoan,
         addLoanCollateral,
-        adminProcessLoanAction
+        adminProcessLoanAction,
+        processGuardianSettlement
       }}
     >
       {children}

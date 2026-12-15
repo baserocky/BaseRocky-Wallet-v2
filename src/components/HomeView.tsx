@@ -22,6 +22,7 @@ import {
   Landmark,
   Rocket,
   Scan,
+  ShieldCheck,
   Sparkles,
   TrendingUp,
   X
@@ -49,6 +50,7 @@ interface HomeViewProps {
   onOpenChicken?: () => void;
   onOpenEarn?: () => void;
   onOpenLoan?: () => void;
+  onOpenAiGuardian?: () => void;
 }
 
 type FeedCategory = 'all' | 'stocks' | 'crypto' | 'whale';
@@ -81,7 +83,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenLimbo,
   onOpenChicken,
   onOpenEarn,
-  onOpenLoan
+  onOpenLoan,
+  onOpenAiGuardian
 }) => {
   const {
     totalPortfolioUsd,
@@ -887,6 +890,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </div>
                 <span className="text-[11px] font-medium text-slate-200 leading-tight">
                   Swap
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMoreSheet(false);
+                  if (onOpenAiGuardian) onOpenAiGuardian();
+                  else window.dispatchEvent(new CustomEvent('open_ai_guardian'));
+                }}
+                className="flex flex-col items-center gap-2 text-center cursor-pointer active:scale-95 transition-transform"
+              >
+                <div className="w-12 h-12 rounded-full bg-[#00f0ff]/15 hover:bg-[#00f0ff]/25 border border-[#00f0ff]/35 flex items-center justify-center text-[#00f0ff]">
+                  <ShieldCheck className="w-5 h-5" />
+                </div>
+                <span className="text-[11px] font-bold text-[#00f0ff] leading-tight">
+                  AI Guardian
                 </span>
               </button>
             </div>

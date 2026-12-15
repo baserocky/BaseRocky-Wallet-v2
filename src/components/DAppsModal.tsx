@@ -9,9 +9,10 @@ import {
   Search,
   ExternalLink,
   ShieldCheck,
-  Sparkles,
+  AlertTriangle,
   Link2
 } from 'lucide-react';
+import { evaluateLocalFirewallPolicy } from '../services/aiGuardianService';
 
 interface DAppsModalProps {
   onClose: () => void;
@@ -19,13 +20,22 @@ interface DAppsModalProps {
 }
 
 export const DAppsModal: React.FC<DAppsModalProps> = ({ onClose, onOpenWeb3Connect }) => {
-  const { language } = useWallet();
+  const { language, activeAddress, showToast } = useWallet();
   const isId = language === 'id';
 
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
 
   const categories = ['All', 'DeFi', 'DEX', 'NFT', 'Tools'];
+
+  const searchUrlRisk = search.includes('.') || search.startsWith('http')
+    ? evaluateLocalFirewallPolicy({
+        intentType: 'dapp',
+        userAddress: activeAddress || '',
+        dappUrl: search.trim(),
+        language: isId ? 'id' : 'en'
+      })
+    : null;
 
   const filteredDApps = BASE_DAPPS.filter(app => {
     const matchesSearch = !search ||
@@ -36,8 +46,28 @@ export const DAppsModal: React.FC<DAppsModalProps> = ({ onClose, onOpenWeb3Conne
   });
 
   const handleOpenDApp = (dapp: DAppItem) => {
+    const check = evaluateLocalFirewallPolicy({
+      intentType: 'dapp',
+      userAddress: activeAddress || '',
+      dappUrl: dapp.url,
+      language: isId ? 'id' : 'en'
+    });
+    if (check.blockedByPolicy) {
+      NativeBridge.hapticFeedback('error');
+      showToast({
+        type: 'error',
+        title: isId ? 'dApp Diblokir AI Guardian!' : 'dApp Blocked by AI Guardian!',
+        message: check.policyReason || 'Suspicious dApp URL'
+      });
+      return;
+    }
     NativeBridge.hapticFeedback('medium');
     NativeBridge.copyToClipboard(dapp.url);
+    showToast({
+      type: 'success',
+      title: isId ? 'URL dApp Aman & Disalin' : 'Safe dApp URL Copied',
+      message: `${dapp.name} lolos verifikasi AI Security Guardian.`
+    });
   };
 
   return (
@@ -94,6 +124,18 @@ export const DAppsModal: React.FC<DAppsModalProps> = ({ onClose, onOpenWeb3Conne
               className="w-full pl-9 pr-3.5 py-2.5 bg-[#121924] border border-[#212c3d] rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-purple-400"
             />
           </div>
+
+          {searchUrlRisk?.blockedByPolicy ? (
+            <div className="p-2.5 rounded-xl bg-rose-950/40 border border-rose-500/40 text-rose-200 text-[11px] flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+              <span>{searchUrlRisk.policyReason}</span>
+            </div>
+          ) : (
+            <div className="px-2.5 py-1.5 rounded-xl bg-emerald-950/25 border border-emerald-500/25 text-emerald-300 text-[11px] flex items-center gap-1.5">
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>{isId ? 'AI Guardian Phishing Shield Aktif memindai URL dApp' : 'AI Guardian Phishing Shield Active'}</span>
+            </div>
+          )}
 
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 custom-scrollbar">
             {categories.map(cat => (

@@ -16,11 +16,13 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   ArrowUpDown,
-  Server
+  Server,
+  ShieldCheck
 } from 'lucide-react';
 import { SolanaNodeModal } from './SolanaNodeModal';
 import { getActiveSolanaNode, getAllSolanaNodes } from '../services/solana';
 import { LivePriceFlash } from './LivePriceFlash';
+import { calculateSecurityHealthScore, getAiGuardianUserPolicy } from '../services/aiGuardianService';
 
 interface WalletDashboardProps {
   onOpenSend: (token?: Token) => void;
@@ -35,6 +37,7 @@ interface WalletDashboardProps {
   onSelectTokenDetail?: (token: Token) => void;
   onOpenP2P?: () => void;
   onOpenSlot?: () => void;
+  onOpenAiGuardian?: () => void;
 }
 
 export const WalletDashboard: React.FC<WalletDashboardProps> = ({
@@ -48,7 +51,8 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
   onOpenAccountModal,
   onSelectTokenDetail,
   onOpenP2P,
-  onOpenSlot
+  onOpenSlot,
+  onOpenAiGuardian
 }) => {
   const {
     activeAccount,
@@ -272,6 +276,59 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
           <span className="text-[11px] font-bold text-slate-200 group-hover:text-white">{isId ? 'Rekber' : 'P2P'}</span>
         </button>
       </div>
+
+      {/* 3b. AI Security Guardian Status Strip */}
+      {(() => {
+        const gPolicy = getAiGuardianUserPolicy(activeAccount?.address);
+        const gScore = calculateSecurityHealthScore(gPolicy, 0);
+        return (
+          <button
+            type="button"
+            onClick={() => {
+              NativeBridge.hapticFeedback('medium');
+              if (onOpenAiGuardian) onOpenAiGuardian();
+              else window.dispatchEvent(new CustomEvent('open_ai_guardian'));
+            }}
+            className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-2xl border flex items-center justify-between gap-2 transition-all active:scale-[0.99] text-left ${
+              gPolicy.panicLock
+                ? 'bg-rose-950/35 border-rose-500/45 hover:border-rose-400'
+                : 'bg-[#121924] border-[#212c3d] hover:border-[#00f0ff]/45'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div
+                className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                  gPolicy.panicLock
+                    ? 'bg-rose-500/20 text-rose-400'
+                    : 'bg-[#00f0ff]/12 text-[#00f0ff]'
+                }`}
+              >
+                <ShieldCheck className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-bold text-white truncate">AI Security Guardian</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase ${
+                      gPolicy.panicLock
+                        ? 'bg-rose-500/25 text-rose-300'
+                        : 'bg-emerald-500/20 text-emerald-300'
+                    }`}
+                  >
+                    {gPolicy.panicLock ? 'LOCKED' : `${gScore}%`}
+                  </span>
+                </div>
+                <p className="text-[10px] text-slate-400 truncate">
+                  {gPolicy.panicLock
+                    ? isId ? 'Panic Lock aktif • Transaksi keluar diblokir' : 'Panic Lock active • Outgoing blocked'
+                    : isId ? 'Anti-Drainer • Audit AI • Revoke & Bonus BROCK' : 'Anti-Drainer • AI Audit • Revoke & BROCK Rewards'}
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+          </button>
+        );
+      })()}
 
       {/* 3. Section: Tokens Total & Filter */}
       <div className="pt-2">

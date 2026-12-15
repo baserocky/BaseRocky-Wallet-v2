@@ -1,7 +1,16 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ethers } from 'ethers';
 import { useWallet } from '../context/WalletContext';
-import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge, P2POffer, P2POrder, RekberEscrowConfig, DEFAULT_REKBER_ESCROW_CONFIG, SlotEngineConfig, PulseIndexConfig, LimboConfig, CustomerSupportConfig, SupportTicket, FuturesConfig, EarnAssetSymbol, EarnGlobalConfig, LoanGlobalConfig, LoanBorrowSymbol, LoanCollateralSymbol } from '../types';
+import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge, P2POffer, P2POrder, RekberEscrowConfig, DEFAULT_REKBER_ESCROW_CONFIG, SlotEngineConfig, PulseIndexConfig, LimboConfig, CustomerSupportConfig, SupportTicket, FuturesConfig, EarnAssetSymbol, EarnGlobalConfig, LoanGlobalConfig, LoanBorrowSymbol, LoanCollateralSymbol, AiGuardianGlobalConfig, AiGuardianThreatEntry } from '../types';
+import {
+  getAiGuardianGlobalConfig,
+  saveAiGuardianGlobalConfig,
+  syncAiGuardianStateFromServer,
+  getThreatRegistry,
+  reportThreatToServer,
+  deleteThreatFromServer,
+  normalizeAiGuardianConfig
+} from '../services/aiGuardianService';
 import { NativeBridge } from '../services/nativeBridge';
 import { SUPPORTED_NETWORKS, getAllNetworks } from '../services/networks';
 import { formatAddress, deriveSolanaAddress, isValidSolanaAddress } from '../services/crypto';
@@ -289,7 +298,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
   const allNetworks = getAllNetworks();
 
-  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'earn_staking' | 'pinjaman_loan' | 'stock_market' | 'futures_market' | 'p2p_whitelist' | 'presale' | 'airdrop_control' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance' | 'slot_engine' | 'pulse_index' | 'limbo_game' | 'customer_support'>('feature_toggles');
+  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'earn_staking' | 'pinjaman_loan' | 'stock_market' | 'futures_market' | 'p2p_whitelist' | 'presale' | 'airdrop_control' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'ai_guardian' | 'qris' | 'manual_balance' | 'slot_engine' | 'pulse_index' | 'limbo_game' | 'customer_support'>('feature_toggles');
+  const [guardianForm, setGuardianForm] = useState<AiGuardianGlobalConfig>(() => getAiGuardianGlobalConfig());
+  const [guardianThreats, setGuardianThreats] = useState<AiGuardianThreatEntry[]>(() => getThreatRegistry());
+  const [isSavingGuardian, setIsSavingGuardian] = useState<boolean>(false);
+  const [guardianSavedOk, setGuardianSavedOk] = useState<boolean>(false);
+  const [newThreatAddr, setNewThreatAddr] = useState<string>('');
+  const [newThreatLabel, setNewThreatLabel] = useState<string>('');
+  const [newThreatCategory, setNewThreatCategory] = useState<AiGuardianThreatEntry['category']>('drainer');
   const [earnConfigForm, setEarnConfigForm] = useState<EarnGlobalConfig>(() => normalizeEarnConfig(earnConfig));
   const [isSavingEarnConfig, setIsSavingEarnConfig] = useState<boolean>(false);
   const [earnSavedSuccess, setEarnSavedSuccess] = useState<boolean>(false);
@@ -408,6 +424,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     }
     if (activeTab === 'pinjaman_loan') {
       fetchServerLoanData?.();
+    }
+    if (activeTab === 'ai_guardian') {
+      syncAiGuardianStateFromServer().then(res => {
+        setGuardianForm(normalizeAiGuardianConfig(res.config));
+        setGuardianThreats(res.threats);
+      }).catch(() => {});
     }
   }, [activeTab]);
 
@@ -4241,6 +4263,49 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     setTimeout(() => setSavedSuccess(false), 3000);
   };
 
+  const handleSaveAiGuardian = async () => {
+    setIsSavingGuardian(true);
+    try {
+      const normalized = normalizeAiGuardianConfig(guardianForm);
+      const res = await saveAiGuardianGlobalConfig(normalized);
+      setGuardianForm(res.config);
+      await broadcastDeveloperControlGlobally({ aiGuardianConfig: res.config });
+      setGuardianSavedOk(true);
+      setTimeout(() => setGuardianSavedOk(false), 3000);
+      showToast({
+        type: res.ok ? 'success' : 'warning',
+        title: res.ok ? 'AI Guardian Tersimpan Global!' : 'Tersimpan Lokal',
+        message: res.ok
+          ? 'Tarif fee pengelola, diskon swap/rekber & reward BROCK telah disinkronkan ke seluruh perangkat.'
+          : (res.error || 'Tersimpan lokal, gagal sinkron server.')
+      });
+    } finally {
+      setIsSavingGuardian(false);
+    }
+  };
+
+  const handleAddGuardianThreat = async () => {
+    if (!newThreatAddr.trim() || !newThreatLabel.trim()) return;
+    const res = await reportThreatToServer({
+      address: newThreatAddr.trim(),
+      label: newThreatLabel.trim(),
+      category: newThreatCategory,
+      severity: 'critical',
+      reportedBy: 'admin'
+    });
+    setGuardianThreats(res.threats);
+    if (res.ok) {
+      setNewThreatAddr('');
+      setNewThreatLabel('');
+      showToast({ type: 'success', title: 'Drainer Ditambahkan ke Blacklist Global', message: newThreatAddr.trim() });
+    }
+  };
+
+  const handleRemoveGuardianThreat = async (address: string) => {
+    const res = await deleteThreatFromServer(address);
+    setGuardianThreats(res.threats);
+  };
+
   const handleSaveQRIS = async () => {
     NativeBridge.hapticFeedback('success');
     lastQrisEditTimeRef.current = Date.now();
@@ -4882,6 +4947,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
           >
             <DollarSign className="w-3.5 h-3.5" />
             <span>Trade Fee</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('ai_guardian')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all shrink-0 ${
+              activeTab === 'ai_guardian'
+                ? 'bg-[#00f0ff] text-black font-extrabold shadow-md shadow-[#00f0ff]/20'
+                : 'text-slate-400 hover:text-white hover:bg-[#161d28]'
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>AI Guardian</span>
           </button>
 
           <button
@@ -11193,6 +11270,261 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                 >
                   {savedSuccess ? '✓ Pengaturan Fee Tersimpan!' : 'Simpan Pengaturan Fee'}
                 </button>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3b: AI SECURITY GUARDIAN (FEE PENGELOLA + DISKON & REWARD PENGGUNA) */}
+          {activeTab === 'ai_guardian' && (
+            <div className="space-y-4">
+              <div className="p-4 bg-[#141b26] border border-[#222c3c] rounded-2xl space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#212c3d] pb-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4 text-[#00f0ff]" />
+                      <span>Pengaturan AI Security Guardian (Kombinasi Fee & Reward)</span>
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      Atur fee layanan untuk Treasury Pengelola sekaligus diskon fee Swap/Rekber & reward BROCK untuk pengguna aktif.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-mono font-bold">
+                      Fee Masuk: ${guardianForm.totalFeesCollectedUsd.toFixed(2)}
+                    </span>
+                    <span className="px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-mono font-bold">
+                      Reward: {guardianForm.totalRewardsDistributedBrock.toLocaleString('en-US', { maximumFractionDigits: 2 })} BROCK
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-slate-300">Status Sistem Global</label>
+                    <select
+                      value={guardianForm.enabled ? 'enabled' : 'disabled'}
+                      onChange={e => setGuardianForm(prev => ({ ...prev, enabled: e.target.value === 'enabled' }))}
+                      className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2.5 px-3 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
+                    >
+                      <option value="enabled">Aktif (Proteksi & Fee/Reward Berjalan)</option>
+                      <option value="disabled">Dijeda Sementara</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-slate-300">Dompet Treasury Penerima Fee Guardian</label>
+                    <input
+                      type="text"
+                      value={guardianForm.feeRecipientAddress}
+                      onChange={e => setGuardianForm(prev => ({ ...prev, feeRecipientAddress: e.target.value }))}
+                      placeholder="0x..."
+                      className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2.5 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
+                    />
+                  </div>
+                </div>
+
+                {/* Sisi Pengelola / Developer Revenue */}
+                <div className="pt-2 border-t border-[#212c3d] space-y-2.5">
+                  <h4 className="text-xs font-bold text-[#00f0ff] uppercase tracking-wider">
+                    1. Tarif Layanan (Pemasukan Fee Pengelola)
+                  </h4>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-slate-300">Upgrade PRO (USD)</label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        value={guardianForm.proUpgradeFeeUsd}
+                        onChange={e => setGuardianForm(prev => ({ ...prev, proUpgradeFeeUsd: Math.max(0, parseFloat(e.target.value) || 0) }))}
+                        className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-slate-300">AI Deep Audit (USD)</label>
+                      <input
+                        type="number"
+                        step="0.05"
+                        min="0"
+                        value={guardianForm.deepAuditFeeUsd}
+                        onChange={e => setGuardianForm(prev => ({ ...prev, deepAuditFeeUsd: Math.max(0, parseFloat(e.target.value) || 0) }))}
+                        className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-slate-300">Layanan Revoke (USD)</label>
+                      <input
+                        type="number"
+                        step="0.05"
+                        min="0"
+                        value={guardianForm.revokeServiceFeeUsd}
+                        onChange={e => setGuardianForm(prev => ({ ...prev, revokeServiceFeeUsd: Math.max(0, parseFloat(e.target.value) || 0) }))}
+                        className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-slate-300">Panic Rescue Fee (%)</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        max="10"
+                        value={guardianForm.rescueFeePercent}
+                        onChange={e => setGuardianForm(prev => ({ ...prev, rescueFeePercent: Math.max(0, parseFloat(e.target.value) || 0) }))}
+                        className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Sisi Pengguna: Diskon & Reward BROCK */}
+                <div className="pt-2 border-t border-[#212c3d] space-y-2.5">
+                  <h4 className="text-xs font-bold text-amber-300 uppercase tracking-wider">
+                    2. Keuntungan Pengguna (Diskon Fee & Reward BROCK)
+                  </h4>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-slate-300">Diskon Swap Basic (%)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="90"
+                        value={guardianForm.swapFeeDiscountPercent}
+                        onChange={e => setGuardianForm(prev => ({ ...prev, swapFeeDiscountPercent: Math.max(0, parseFloat(e.target.value) || 0) }))}
+                        className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-slate-300">Diskon Swap PRO (%)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="95"
+                        value={guardianForm.proSwapFeeDiscountPercent}
+                        onChange={e => setGuardianForm(prev => ({ ...prev, proSwapFeeDiscountPercent: Math.max(0, parseFloat(e.target.value) || 0) }))}
+                        className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-slate-300">Diskon Fee Rekber (%)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="90"
+                        value={guardianForm.rekberFeeDiscountPercent}
+                        onChange={e => setGuardianForm(prev => ({ ...prev, rekberFeeDiscountPercent: Math.max(0, parseFloat(e.target.value) || 0) }))}
+                        className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-slate-300">Reward BROCK / Revoke</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={guardianForm.rewardBrockPerRevoke}
+                        onChange={e => setGuardianForm(prev => ({ ...prev, rewardBrockPerRevoke: Math.max(0, parseFloat(e.target.value) || 0) }))}
+                        className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-slate-300">Reward BROCK / Lapor</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={guardianForm.rewardBrockPerReport}
+                        onChange={e => setGuardianForm(prev => ({ ...prev, rewardBrockPerReport: Math.max(0, parseFloat(e.target.value) || 0) }))}
+                        className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-slate-300">Bonus Skor 100% (BROCK)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={guardianForm.rewardBrockHealthBonus}
+                        onChange={e => setGuardianForm(prev => ({ ...prev, rewardBrockHealthBonus: Math.max(0, parseFloat(e.target.value) || 0) }))}
+                        className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isSavingGuardian}
+                  onClick={handleSaveAiGuardian}
+                  className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-xl shadow-lg shadow-[#00f0ff]/20 transition-all"
+                >
+                  {isSavingGuardian
+                    ? 'Menyimpan...'
+                    : guardianSavedOk
+                    ? '✓ Konfigurasi AI Guardian Tersimpan Global!'
+                    : 'Simpan Pengaturan AI Guardian'}
+                </button>
+              </div>
+
+              {/* Global Drainer Blacklist Registry */}
+              <div className="p-4 bg-[#141b26] border border-[#222c3c] rounded-2xl space-y-3">
+                <h4 className="text-xs font-bold text-rose-300 uppercase tracking-wider">
+                  Blacklist Kontrak Drainer & Phishing Global ({guardianThreats.length})
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    value={newThreatAddr}
+                    onChange={e => setNewThreatAddr(e.target.value)}
+                    placeholder="0x... / domain-phishing.com"
+                    className="bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white"
+                  />
+                  <input
+                    type="text"
+                    value={newThreatLabel}
+                    onChange={e => setNewThreatLabel(e.target.value)}
+                    placeholder="Label ancaman (misal: Inferno Drainer)"
+                    className="bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs text-white"
+                  />
+                  <div className="flex gap-2">
+                    <select
+                      value={newThreatCategory}
+                      onChange={e => setNewThreatCategory(e.target.value as any)}
+                      className="flex-1 bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-2 text-xs text-white"
+                    >
+                      <option value="drainer">Drainer</option>
+                      <option value="phishing">Phishing</option>
+                      <option value="honeypot">Honeypot</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={handleAddGuardianThreat}
+                      className="px-3 py-2 bg-rose-500 hover:bg-rose-400 text-white font-bold text-xs rounded-xl"
+                    >
+                      Blokir
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                  {guardianThreats.map(th => (
+                    <div
+                      key={th.address}
+                      className="p-2.5 bg-[#0d121a] border border-[#212c3d] rounded-xl flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-mono text-rose-300 truncate">{th.address}</div>
+                        <div className="text-[11px] text-slate-400 truncate">
+                          {th.label} • [{th.category}]
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveGuardianThreat(th.address)}
+                        className="p-1.5 text-slate-400 hover:text-rose-400 rounded-lg"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
           )}

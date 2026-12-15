@@ -19,6 +19,8 @@ import {
 } from '../services/solana';
 import { ethers } from 'ethers';
 import confetti from 'canvas-confetti';
+import { AiGuardianRiskAnalysis } from '../types';
+import { analyzeIntentWithGuardian, evaluateLocalFirewallPolicy } from '../services/aiGuardianService';
 import {
   ArrowLeft,
   Scan,
@@ -120,6 +122,7 @@ export const SendModal: React.FC<SendModalProps> = ({
     verifyWalletPin,
     formatCurrency,
     getTokenBalance,
+    livePrices,
     settings,
     t,
     language
@@ -171,6 +174,8 @@ export const SendModal: React.FC<SendModalProps> = ({
   const [realOnChainSplBalance, setRealOnChainSplBalance] = useState<number | null>(null);
   const [realOnChainEvmNativeBalance, setRealOnChainEvmNativeBalance] = useState<number | null>(null);
   const [estimatedFeeNative, setEstimatedFeeNative] = useState<number>(0);
+  const [guardianReview, setGuardianReview] = useState<AiGuardianRiskAnalysis | null>(null);
+  const [guardianChecking, setGuardianChecking] = useState<boolean>(false);
 
   useEffect(() => {
     const syncBalances = async () => {
@@ -225,6 +230,38 @@ export const SendModal: React.FC<SendModalProps> = ({
       (selectedToken.symbol.toUpperCase() === 'SOL' &&
         (!selectedToken.address || !selectedToken.address.startsWith('0x'))));
   const effectiveSenderAddress = isSolana ? deriveSolanaAddress(userAddress) : userAddress;
+
+  useEffect(() => {
+    if (step !== 3 || !toAddress.trim()) {
+      setGuardianReview(null);
+      return;
+    }
+    let mounted = true;
+    const price = livePrices[selectedToken.symbol]?.priceUsd || selectedToken.priceUsd || 0;
+    const usdValue = (parseFloat(amount || '0') || 0) * price;
+    setGuardianChecking(true);
+    analyzeIntentWithGuardian({
+      intentType: 'transaction',
+      userAddress,
+      networkId: normalizedModalNetId,
+      toAddress: toAddress.trim(),
+      amount,
+      tokenSymbol: selectedToken.symbol,
+      usdValue,
+      language: isId ? 'id' : 'en',
+      useServerAi: true
+    })
+      .then(res => {
+        if (mounted) setGuardianReview(res);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (mounted) setGuardianChecking(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [step, toAddress, amount, selectedToken.symbol, normalizedModalNetId, userAddress, isId]);
 
   // Fetch live on-chain balance & live gas fee for accurate MAX sweep & fee readout
   useEffect(() => {
@@ -536,6 +573,22 @@ export const SendModal: React.FC<SendModalProps> = ({
           .replace('{balance}', formattedAvailableBalance)
           .replace('{symbol}', selectedToken.symbol)
       );
+      return;
+    }
+    const price = livePrices[selectedToken.symbol]?.priceUsd || selectedToken.priceUsd || 0;
+    const usdValue = sendNum * price;
+    const localPolicy = evaluateLocalFirewallPolicy({
+      intentType: 'transaction',
+      userAddress,
+      networkId: normalizedModalNetId,
+      toAddress: toAddress.trim(),
+      amount,
+      tokenSymbol: selectedToken.symbol,
+      usdValue,
+      language: isId ? 'id' : 'en'
+    });
+    if (localPolicy.blockedByPolicy) {
+      setError(localPolicy.policyReason || (isId ? 'Transaksi diblokir AI Security Guardian.' : 'Blocked by AI Security Guardian.'));
       return;
     }
     setError('');
@@ -1399,6 +1452,48 @@ export const SendModal: React.FC<SendModalProps> = ({
                     <span>{t('pinRequired')}</span>
                   </div>
                 </div>
+              </div>
+
+              {/* AI Security Guardian Pre-Transfer Check */}
+              <div
+                className={`p-3 rounded-2xl border text-xs space-y-1.5 ${
+                  guardianReview?.blockedByPolicy || guardianReview?.riskLevel === 'critical' || guardianReview?.riskLevel === 'high'
+                    ? 'bg-rose-950/35 border-rose-500/40 text-rose-200'
+                    : guardianReview?.riskLevel === 'caution'
+                    ? 'bg-amber-950/30 border-amber-500/35 text-amber-200'
+                    : 'bg-emerald-950/25 border-emerald-500/30 text-emerald-200'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 shrink-0" />
+                    <span>
+                      {guardianChecking
+                        ? isId ? 'AI Guardian Memeriksa Transaksi...' : 'AI Guardian Inspecting...'
+                        : guardianReview?.verdict || (isId ? 'AI Security Guardian Aktif' : 'AI Security Guardian Active')}
+                    </span>
+                  </span>
+                  {guardianReview && (
+                    <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-black/30">
+                      Risk {guardianReview.riskScore}/100
+                    </span>
+                  )}
+                </div>
+                {guardianReview && (
+                  <p className="text-[11px] opacity-90 leading-relaxed">{guardianReview.summary}</p>
+                )}
+                {guardianReview?.blockedByPolicy && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      window.dispatchEvent(new CustomEvent('open_ai_guardian', { detail: { tab: 'radar' } }));
+                    }}
+                    className="text-[11px] font-extrabold text-[#00f0ff] underline pt-0.5"
+                  >
+                    {isId ? 'Kelola Kunci / Whitelist di AI Guardian →' : 'Manage Lock / Whitelist in AI Guardian →'}
+                  </button>
+                )}
               </div>
 
               {error && (

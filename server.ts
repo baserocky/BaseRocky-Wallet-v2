@@ -4,6 +4,7 @@ import fs from 'fs';
 import { randomBytes, createHash, scryptSync, timingSafeEqual } from 'crypto';
 import webpush from 'web-push';
 import { ethers } from 'ethers';
+import { GoogleGenAI } from '@google/genai';
 
 // Prevent uncaught errors or rejections from terminating the dev server process
 process.on('uncaughtException', (err) => {
@@ -539,6 +540,24 @@ let serverConfig = {
     autoCreditEnabled: true,
     enabled: true
   },
+  aiGuardianConfig: {
+    enabled: true,
+    proUpgradeFeeUsd: 2.5,
+    deepAuditFeeUsd: 0.25,
+    revokeServiceFeeUsd: 0.15,
+    rescueFeePercent: 0.5,
+    feeRecipientAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+    swapFeeDiscountPercent: 25,
+    proSwapFeeDiscountPercent: 45,
+    rekberFeeDiscountPercent: 20,
+    rewardBrockPerRevoke: 15,
+    rewardBrockPerReport: 25,
+    rewardBrockHealthBonus: 50,
+    shieldPointsPerScan: 10,
+    totalFeesCollectedUsd: 0,
+    totalRewardsDistributedBrock: 0,
+    updatedAt: 0
+  },
   tokenCreationFees: {
     'ethereum': { feeAmount: 0.008, currencySymbol: 'ETH', isEnabled: true },
     'base-mainnet': { feeAmount: 0.002, currencySymbol: 'ETH', isEnabled: true },
@@ -695,6 +714,45 @@ let serverConfig = {
   hideDeveloperMode: false,
   updatedAt: 0
 };
+
+const DEFAULT_AI_GUARDIAN_THREATS = [
+  {
+    address: '0x0000db5c8b030ae20308ac975898e09741e70000',
+    label: 'Known Inferno/Pink Drainer Relay',
+    category: 'drainer',
+    severity: 'critical',
+    source: 'builtin',
+    createdAt: 1730000000000
+  },
+  {
+    address: '0x000000003b367d4c05e8d95b5930e8a6b0360000',
+    label: 'MS Drainer Permit2 Harvester',
+    category: 'drainer',
+    severity: 'critical',
+    source: 'builtin',
+    createdAt: 1730000000000
+  },
+  {
+    address: '0x000000000022d473030f116ddee9f6b43ac78ba3',
+    label: 'Uniswap Permit2 Canonical (Verify Spender!)',
+    category: 'malicious_spender',
+    severity: 'medium',
+    source: 'builtin',
+    createdAt: 1730000000000
+  }
+];
+
+let serverAiGuardianThreats: any[] = [...DEFAULT_AI_GUARDIAN_THREATS];
+let serverAiGuardianEvents: any[] = [];
+
+function getGeminiClient(): GoogleGenAI | null {
+  const apiKey = String(process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
+  });
+}
 
 let serverDbInitialized = false;
 let serverSectionTimestamps: Record<string, number> = {};
@@ -3695,6 +3753,17 @@ function loadDatabase() {
         if (Array.isArray(parsed.supportTickets)) {
           serverSupportTickets = parsed.supportTickets;
         }
+        if (Array.isArray(parsed.aiGuardianThreats)) {
+          const existingMap = new Map<string, any>();
+          DEFAULT_AI_GUARDIAN_THREATS.forEach(t => existingMap.set(t.address.toLowerCase(), t));
+          parsed.aiGuardianThreats.forEach((t: any) => {
+            if (t?.address) existingMap.set(String(t.address).toLowerCase(), t);
+          });
+          serverAiGuardianThreats = Array.from(existingMap.values());
+        }
+        if (Array.isArray(parsed.aiGuardianEvents)) {
+          serverAiGuardianEvents = parsed.aiGuardianEvents.slice(0, 200);
+        }
         if (parsed.config && typeof parsed.config === 'object') {
           const mergedEarnCfg = parsed.config.earnConfig
             ? {
@@ -3763,6 +3832,9 @@ function loadDatabase() {
             limboConfig: cleanParsedCfg.limboConfig
               ? { ...serverConfig.limboConfig, ...cleanParsedCfg.limboConfig }
               : serverConfig.limboConfig,
+            aiGuardianConfig: cleanParsedCfg.aiGuardianConfig
+              ? { ...serverConfig.aiGuardianConfig, ...cleanParsedCfg.aiGuardianConfig }
+              : serverConfig.aiGuardianConfig,
             userRtpOverrides: cleanParsedCfg.userRtpOverrides
               ? normalizeUserRtpOverridesMapServer(cleanParsedCfg.userRtpOverrides)
               : serverConfig.userRtpOverrides,
@@ -3979,6 +4051,9 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
       earnConfig: serverConfig.earnConfig,
       loanConfig: serverConfig.loanConfig,
       supportConfig: serverConfig.supportConfig,
+      aiGuardianConfig: serverConfig.aiGuardianConfig,
+      aiGuardianThreats: serverAiGuardianThreats,
+      aiGuardianEvents: serverAiGuardianEvents.slice(0, 200),
       adminAuth: {
         passcodeHash: serverAdminPasscodeHash,
         sessions: Array.from(serverAdminSessions.entries())
@@ -4022,6 +4097,7 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
         botConfig: serverBotConfig,
         verifiedMerchants: serverVerifiedMerchants,
         tokenCreationFees: serverConfig.tokenCreationFees,
+        aiGuardianConfig: serverConfig.aiGuardianConfig,
         sectionTimestamps: serverSectionTimestamps,
         updatedAt: serverConfig.updatedAt
       };
@@ -5919,6 +5995,7 @@ async function startServer() {
       verifiedMerchants: serverVerifiedMerchants,
       p2pVerifiedMerchants: serverVerifiedMerchants,
       tokenCreationFees: serverConfig.tokenCreationFees,
+      aiGuardianConfig: serverConfig.aiGuardianConfig,
       sectionTimestamps: serverSectionTimestamps,
       firestoreWritePaused: isServerFirestoreWritePaused(),
       firestoreQuotaUntil: firestoreQuotaExhaustedUntil,
@@ -6017,7 +6094,8 @@ async function startServer() {
       limboConfig,
       userRtpOverrides,
       supportConfig,
-      supportTickets
+      supportTickets,
+      aiGuardianConfig
     } = req.body;
 
     const nowTs = Date.now();
@@ -6264,6 +6342,14 @@ async function startServer() {
       serverSupportTickets = mergeSupportTicketsList(supportTickets, serverSupportTickets);
       markSectionUpdated('supportTickets', nowTs);
       broadcastSupportStreamEvent('support_tickets', { supportTickets: serverSupportTickets, updatedAt: nowTs });
+    }
+    if (aiGuardianConfig && typeof aiGuardianConfig === 'object') {
+      serverConfig.aiGuardianConfig = {
+        ...serverConfig.aiGuardianConfig,
+        ...aiGuardianConfig,
+        updatedAt: nowTs
+      };
+      markSectionUpdated('aiGuardianConfig', nowTs);
     }
     if (tokenCreationFees && typeof tokenCreationFees === 'object') {
       serverConfig.tokenCreationFees = { ...serverConfig.tokenCreationFees, ...tokenCreationFees };
@@ -12711,6 +12797,320 @@ async function startServer() {
       return res.json({ success: true, cached: false, ...payload });
     } catch (err: any) {
       return res.status(502).json({ success: false, error: err?.message || 'Failed to load stock chart' });
+    }
+  });
+
+  // =========================================================================
+  // AI SECURITY GUARDIAN API (Server-side Gemini + Threat Registry + Fee Ledger)
+  // =========================================================================
+  app.get('/api/ai-guardian/state', (req, res) => {
+    const userAddress = String(req.query.userAddress || '').trim().toLowerCase();
+    const events = userAddress
+      ? serverAiGuardianEvents.filter((e: any) => String(e?.userAddress || '').toLowerCase() === userAddress).slice(0, 50)
+      : serverAiGuardianEvents.slice(0, 50);
+    return res.json({
+      success: true,
+      config: serverConfig.aiGuardianConfig,
+      threats: serverAiGuardianThreats,
+      events,
+      updatedAt: serverConfig.aiGuardianConfig?.updatedAt || Date.now()
+    });
+  });
+
+  app.post('/api/ai-guardian/config', requireAdminAuth, (req, res) => {
+    const incoming = req.body?.config || req.body?.aiGuardianConfig || req.body || {};
+    const nowTs = Date.now();
+    const clampNum = (v: any, min: number, max: number, fallback: number) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+    };
+    const cur = serverConfig.aiGuardianConfig;
+    serverConfig.aiGuardianConfig = {
+      ...cur,
+      enabled: typeof incoming.enabled === 'boolean' ? incoming.enabled : cur.enabled,
+      proUpgradeFeeUsd: clampNum(incoming.proUpgradeFeeUsd, 0, 500, cur.proUpgradeFeeUsd),
+      deepAuditFeeUsd: clampNum(incoming.deepAuditFeeUsd, 0, 50, cur.deepAuditFeeUsd),
+      revokeServiceFeeUsd: clampNum(incoming.revokeServiceFeeUsd, 0, 50, cur.revokeServiceFeeUsd),
+      rescueFeePercent: clampNum(incoming.rescueFeePercent, 0, 10, cur.rescueFeePercent),
+      feeRecipientAddress: typeof incoming.feeRecipientAddress === 'string' && incoming.feeRecipientAddress.trim()
+        ? incoming.feeRecipientAddress.trim()
+        : cur.feeRecipientAddress,
+      swapFeeDiscountPercent: clampNum(incoming.swapFeeDiscountPercent, 0, 90, cur.swapFeeDiscountPercent),
+      proSwapFeeDiscountPercent: clampNum(incoming.proSwapFeeDiscountPercent, 0, 95, cur.proSwapFeeDiscountPercent),
+      rekberFeeDiscountPercent: clampNum(incoming.rekberFeeDiscountPercent, 0, 90, cur.rekberFeeDiscountPercent),
+      rewardBrockPerRevoke: clampNum(incoming.rewardBrockPerRevoke, 0, 10000, cur.rewardBrockPerRevoke),
+      rewardBrockPerReport: clampNum(incoming.rewardBrockPerReport, 0, 10000, cur.rewardBrockPerReport),
+      rewardBrockHealthBonus: clampNum(incoming.rewardBrockHealthBonus, 0, 10000, cur.rewardBrockHealthBonus),
+      shieldPointsPerScan: clampNum(incoming.shieldPointsPerScan, 0, 1000, cur.shieldPointsPerScan),
+      updatedAt: nowTs
+    };
+    markSectionUpdated('aiGuardianConfig', nowTs);
+    saveDatabase(true, true);
+    return res.json({ success: true, config: serverConfig.aiGuardianConfig, updatedAt: nowTs });
+  });
+
+  app.post('/api/ai-guardian/threats', (req, res) => {
+    const { address, label, category, severity, reportedBy } = req.body || {};
+    const cleanAddr = String(address || '').trim();
+    if (!cleanAddr || cleanAddr.length < 16 || cleanAddr.length > 120) {
+      return res.status(400).json({ success: false, error: 'Alamat kontrak / domain tidak valid.' });
+    }
+    const isAdmin = isAdminAuthenticated(req);
+    const existsIdx = serverAiGuardianThreats.findIndex(
+      (t: any) => String(t?.address || '').toLowerCase() === cleanAddr.toLowerCase()
+    );
+    const entry = {
+      address: cleanAddr,
+      label: String(label || 'Suspicious Drainer Contract').slice(0, 120),
+      category: ['drainer', 'phishing', 'honeypot', 'malicious_spender'].includes(category) ? category : 'drainer',
+      severity: ['critical', 'high', 'medium'].includes(severity) ? severity : 'high',
+      source: isAdmin ? 'admin' : 'community',
+      reportedBy: reportedBy ? String(reportedBy).slice(0, 80) : undefined,
+      createdAt: Date.now()
+    };
+    if (existsIdx >= 0) {
+      if (isAdmin) serverAiGuardianThreats[existsIdx] = entry;
+    } else {
+      serverAiGuardianThreats = [entry, ...serverAiGuardianThreats].slice(0, 500);
+    }
+    saveDatabase(false, false);
+    return res.json({ success: true, entry, threats: serverAiGuardianThreats });
+  });
+
+  app.delete('/api/ai-guardian/threats/:address', requireAdminAuth, (req, res) => {
+    const target = String(req.params.address || '').trim().toLowerCase();
+    serverAiGuardianThreats = serverAiGuardianThreats.filter(
+      (t: any) => String(t?.address || '').toLowerCase() !== target
+    );
+    saveDatabase(false, false);
+    return res.json({ success: true, threats: serverAiGuardianThreats });
+  });
+
+  app.post('/api/ai-guardian/ledger', (req, res) => {
+    const { kind, title, detail, feeUsd, brockReward, shieldPoints, txHash, userAddress } = req.body || {};
+    const cleanUser = String(userAddress || '').trim();
+    if (!cleanUser) {
+      return res.status(400).json({ success: false, error: 'userAddress required' });
+    }
+    const safeFee = Math.max(0, Number(feeUsd || 0) || 0);
+    const safeBrock = Math.max(0, Number(brockReward || 0) || 0);
+    const safePts = Math.max(0, Number(shieldPoints || 0) || 0);
+    const evt = {
+      id: `ag_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      kind: String(kind || 'audit'),
+      title: String(title || 'AI Security Action').slice(0, 140),
+      detail: String(detail || '').slice(0, 300),
+      feeUsd: safeFee,
+      brockReward: safeBrock,
+      shieldPoints: safePts,
+      txHash: txHash ? String(txHash).slice(0, 120) : undefined,
+      timestamp: Date.now(),
+      userAddress: cleanUser
+    };
+    serverAiGuardianEvents = [evt, ...serverAiGuardianEvents].slice(0, 300);
+    if (safeFee > 0) {
+      serverConfig.aiGuardianConfig.totalFeesCollectedUsd = Number(
+        ((serverConfig.aiGuardianConfig.totalFeesCollectedUsd || 0) + safeFee).toFixed(4)
+      );
+    }
+    if (safeBrock > 0) {
+      serverConfig.aiGuardianConfig.totalRewardsDistributedBrock = Number(
+        ((serverConfig.aiGuardianConfig.totalRewardsDistributedBrock || 0) + safeBrock).toFixed(4)
+      );
+    }
+    saveDatabase(false, false);
+    return res.json({ success: true, event: evt, config: serverConfig.aiGuardianConfig });
+  });
+
+  app.post('/api/ai-guardian/analyze', async (req, res) => {
+    let isId = true;
+    const deterministicThreats: string[] = [];
+    let deterministicScore = 5;
+    try {
+      const {
+        intentType = 'transaction',
+        networkId = 'base-mainnet',
+        fromAddress = '',
+        toAddress = '',
+        amount = '',
+        tokenSymbol = '',
+        usdValue = 0,
+        calldata = '',
+        messagePayload = '',
+        dappUrl = '',
+        language = 'id'
+      } = req.body || {};
+
+      isId = language === 'id';
+      const cleanTo = String(toAddress || '').trim().toLowerCase();
+      const cleanData = String(calldata || '').trim().toLowerCase();
+      const cleanMsg = String(messagePayload || '');
+      const cleanUrl = String(dappUrl || '').trim().toLowerCase();
+
+      const matchedThreat = serverAiGuardianThreats.find((t: any) => {
+        const addr = String(t?.address || '').toLowerCase();
+        return (cleanTo && addr === cleanTo) || (cleanUrl && cleanUrl.includes(addr));
+      });
+      if (matchedThreat) {
+        deterministicThreats.push(
+          isId
+            ? `Alamat tercatat dalam daftar hitam (${matchedThreat.label} - ${matchedThreat.category})`
+            : `Address flagged in threat registry (${matchedThreat.label} - ${matchedThreat.category})`
+        );
+        deterministicScore = Math.max(deterministicScore, matchedThreat.severity === 'critical' ? 96 : 80);
+      }
+
+      if (cleanData.startsWith('0x095ea7b3') || cleanData.startsWith('0x39509351')) {
+        if (cleanData.includes('ffffffffffffffffffffffffffffffff') || cleanData.includes('7fffffffffffffff')) {
+          deterministicThreats.push(
+            isId
+              ? 'Calldata memanggil approve() / increaseAllowance() dengan jumlah UNLIMITED (tak terbatas).'
+              : 'Calldata invokes unlimited ERC-20 approve() / increaseAllowance().'
+          );
+          deterministicScore = Math.max(deterministicScore, 85);
+        } else {
+          deterministicThreats.push(
+            isId
+              ? 'Calldata memberikan izin akses token ERC-20 (approve) ke kontrak spender eksternal.'
+              : 'Calldata grants ERC-20 token spending allowance to an external contract.'
+          );
+          deterministicScore = Math.max(deterministicScore, 48);
+        }
+      }
+      if (cleanData.startsWith('0xa22cb465')) {
+        deterministicThreats.push(
+          isId
+            ? 'Calldata memanggil setApprovalForAll() yang mengizinkan akses penuh seluruh koleksi NFT/aset Anda.'
+            : 'Calldata invokes setApprovalForAll(), granting full transfer access over NFT/asset collections.'
+        );
+        deterministicScore = Math.max(deterministicScore, 82);
+      }
+      if (cleanData.startsWith('0xd505accf') || /permit2|setapprovalforall|seaport|blur|drain|claim.*airdrop/i.test(cleanMsg)) {
+        deterministicThreats.push(
+          isId
+            ? 'Pola tanda tangan mengandung Permit / Approval berisiko tinggi yang dapat memindahkan aset tanpa transaksi kirim langsung.'
+            : 'Signature payload matches high-risk Permit / Approval pattern capable of moving assets off-chain.'
+        );
+        deterministicScore = Math.max(deterministicScore, 78);
+      }
+      if (cleanUrl && /(claim-?airdrop|free-?mint|wallet-?sync|rectify|collab-?verify|drainer)/i.test(cleanUrl)) {
+        deterministicThreats.push(
+          isId
+            ? 'URL dApp mengandung kata kunci phishing/drainer yang sering menyamar sebagai klaim airdrop atau sinkronisasi wallet.'
+            : 'dApp URL matches common phishing/drainer patterns impersonating airdrop claims or wallet rectification.'
+        );
+        deterministicScore = Math.max(deterministicScore, 88);
+      }
+
+      const ai = getGeminiClient();
+      if (!ai) {
+        return res.status(503).json({
+          success: false,
+          error: isId
+            ? 'GEMINI_API_KEY belum dikonfigurasi di Settings > Secrets server. Pemeriksaan heuristik lokal tetap aktif.'
+            : 'GEMINI_API_KEY is not configured in server Settings > Secrets. Local heuristic shield remains active.',
+          fallbackAnalysis: {
+            riskScore: deterministicScore,
+            riskLevel: deterministicScore >= 80 ? 'critical' : deterministicScore >= 55 ? 'high' : deterministicScore >= 25 ? 'caution' : 'safe',
+            verdict: deterministicScore >= 75
+              ? (isId ? 'Bahaya Terdeteksi — Diblokir Guardian' : 'Threat Detected — Blocked by Guardian')
+              : (isId ? 'Analisis Heuristik Lokal (AI Offline)' : 'Local Heuristic Check (AI Offline)'),
+            summary: deterministicThreats.length > 0
+              ? deterministicThreats.join(' ')
+              : (isId ? 'Tidak ditemukan tanda tangan drainer di database lokal.' : 'No drainer signature matched in local database.'),
+            threats: deterministicThreats,
+            recommendedAction: deterministicScore >= 75 ? 'block' : deterministicScore >= 35 ? 'warn' : 'allow',
+            blockedByPolicy: deterministicScore >= 80,
+            analyzedBy: 'local-heuristic',
+            timestamp: Date.now()
+          }
+        });
+      }
+
+      const promptPayload = JSON.stringify({
+        intentType,
+        networkId,
+        fromAddress,
+        toAddress,
+        amount,
+        tokenSymbol,
+        usdValue,
+        calldata: cleanData ? cleanData.slice(0, 600) : '',
+        messagePayload: cleanMsg ? cleanMsg.slice(0, 1200) : '',
+        dappUrl,
+        localFlags: deterministicThreats
+      });
+
+      const systemInstruction = isId
+        ? 'Anda adalah AI Security Guardian di dalam wallet kripto non-custodial BaseRocky. Tugas Anda melindungi pemilik wallet dari drainer, phishing Permit/Permit2, approve tak terbatas, dan transfer mencurigakan. Jawab dalam Bahasa Indonesia yang ringkas, tegas, dan akurat. Gunakan JSON sesuai skema.'
+        : 'You are AI Security Guardian inside the non-custodial BaseRocky crypto wallet. Protect the wallet owner from drainers, Permit/Permit2 phishing, unlimited approvals, and unauthorized transfers. Respond concisely and accurately in English using the required JSON schema.';
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-4-hydrogen',
+        input: `Audit this wallet action for drainer, phishing, honeypot, or unauthorized auto-transfer risk:\n${promptPayload}`,
+        system_instruction: systemInstruction,
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              riskScore: { type: 'number', description: 'Risk score from 0 (completely safe) to 100 (confirmed drainer/attack)' },
+              riskLevel: { type: 'string', description: 'One of: safe, caution, high, critical' },
+              verdict: { type: 'string', description: 'Short 3-6 word verdict headline' },
+              summary: { type: 'string', description: 'Clear 1-2 sentence explanation for the wallet owner' },
+              threats: { type: 'array', items: { type: 'string' }, description: 'Specific threats or safety checks found' },
+              recommendedAction: { type: 'string', description: 'One of: allow, warn, block' }
+            },
+            required: ['riskScore', 'riskLevel', 'verdict', 'summary', 'threats', 'recommendedAction']
+          }
+        }
+      });
+
+      const rawText = interaction.output_text?.trim() || '{}';
+      const parsed = JSON.parse(rawText);
+      const aiScore = Math.max(deterministicScore, Math.max(0, Math.min(100, Number(parsed.riskScore || 0))));
+      const riskLevel = aiScore >= 80 ? 'critical' : aiScore >= 55 ? 'high' : aiScore >= 25 ? 'caution' : 'safe';
+      const mergedThreats = Array.from(new Set([...(Array.isArray(parsed.threats) ? parsed.threats : []), ...deterministicThreats])).slice(0, 6);
+      const recAction = aiScore >= 80 ? 'block' : (parsed.recommendedAction === 'block' || parsed.recommendedAction === 'warn' || parsed.recommendedAction === 'allow' ? parsed.recommendedAction : 'warn');
+
+      return res.json({
+        success: true,
+        analysis: {
+          riskScore: aiScore,
+          riskLevel,
+          verdict: String(parsed.verdict || (aiScore >= 75 ? 'High Risk Detected' : 'Verified Safe')),
+          summary: String(parsed.summary || ''),
+          threats: mergedThreats,
+          recommendedAction: recAction,
+          blockedByPolicy: recAction === 'block' || aiScore >= 80,
+          analyzedBy: 'gemini-4-hydrogen',
+          timestamp: Date.now()
+        }
+      });
+    } catch (err: any) {
+      const status = Number(err?.status || err?.statusCode || 500);
+      const errMsg = String(err?.message || 'Gemini Security AI error');
+      return res.status(status >= 400 && status < 600 ? status : 502).json({
+        success: false,
+        error: errMsg,
+        fallbackAnalysis: {
+          riskScore: deterministicScore,
+          riskLevel: deterministicScore >= 80 ? 'critical' : deterministicScore >= 55 ? 'high' : deterministicScore >= 25 ? 'caution' : 'safe',
+          verdict: deterministicScore >= 75
+            ? (isId ? 'Bahaya Terdeteksi — Diblokir Guardian' : 'Threat Detected — Blocked by Guardian')
+            : (isId ? 'Analisis Firewall Lokal' : 'Local Firewall Check'),
+          summary: deterministicThreats.length > 0
+            ? deterministicThreats.join(' ')
+            : (isId ? 'Tidak ditemukan tanda tangan drainer di database lokal.' : 'No drainer signature matched in local database.'),
+          threats: deterministicThreats,
+          recommendedAction: deterministicScore >= 75 ? 'block' : deterministicScore >= 35 ? 'warn' : 'allow',
+          blockedByPolicy: deterministicScore >= 80,
+          analyzedBy: 'local-heuristic',
+          timestamp: Date.now()
+        }
+      });
     }
   });
 

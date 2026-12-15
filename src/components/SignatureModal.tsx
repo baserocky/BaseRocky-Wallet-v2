@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { useWallet } from '../context/WalletContext';
-import { X, ShieldCheck, KeyRound, Copy, Check, Sparkles } from 'lucide-react';
+import { X, ShieldCheck, KeyRound, Copy, Check, AlertTriangle } from 'lucide-react';
 import { formatAddress } from '../services/crypto';
+import { evaluateLocalFirewallPolicy } from '../services/aiGuardianService';
 
 interface SignatureModalProps {
   onClose: () => void;
@@ -19,6 +20,13 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({ onClose }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
+
+  const guardianCheck = evaluateLocalFirewallPolicy({
+    intentType: 'signature',
+    userAddress: activeAccount?.address || '',
+    messagePayload: message,
+    language: isId ? 'id' : 'en'
+  });
 
   const handleSign = async () => {
     if (!message.trim()) {
@@ -80,15 +88,28 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({ onClose }) => {
             />
           </div>
 
+          {guardianCheck.localThreats.length > 0 && (
+            <div className="p-2.5 rounded-xl bg-rose-950/40 border border-rose-500/40 text-rose-200 text-[11px] flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <span>{guardianCheck.localThreats.join(' ')}</span>
+            </div>
+          )}
+
           {error && <div className="text-xs text-red-400">{error}</div>}
 
           <button
-            disabled={loading}
+            disabled={loading || guardianCheck.blockedByPolicy}
             onClick={handleSign}
-            className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-xl flex items-center justify-center gap-1.5 transition-all shadow-md shadow-indigo-600/20"
+            className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold rounded-xl flex items-center justify-center gap-1.5 transition-all shadow-md shadow-indigo-600/20"
           >
             <ShieldCheck className="w-4 h-4" />
-            <span>{loading ? (isId ? 'Menandatangani...' : 'Signing...') : (isId ? 'Tandatangani Secara Kriptografis' : 'Cryptographically Sign')}</span>
+            <span>
+              {guardianCheck.blockedByPolicy
+                ? isId ? 'Diblokir AI Guardian' : 'Blocked by AI Guardian'
+                : loading
+                ? isId ? 'Menandatangani...' : 'Signing...'
+                : isId ? 'Tandatangani Secara Kriptografis' : 'Cryptographically Sign'}
+            </span>
           </button>
 
           {signature && (

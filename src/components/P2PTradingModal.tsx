@@ -20,6 +20,7 @@ import { P2PVerifiedBadge } from './P2PVerifiedBadge';
 import { compressImageFile } from '../services/imageCompressor';
 import { NotificationService } from '../services/notificationService';
 import { getStoredAppLanguage, setStoredAppLanguage, LANGUAGE_CHANGED_EVENT } from '../services/i18n';
+import { getActiveRekberDiscountPercent } from '../services/aiGuardianService';
 import {
   connectBackendServerUrl,
   getConfiguredBackendUrl,
@@ -355,10 +356,15 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
   const activeRekberFeePercent = useMemo<number>(() => {
     const fromSvc = p2pService.getRekberFeePercent();
     const fromFeat = liveFeatures?.rekberFeePercent ?? settings?.systemFeatures?.rekberFeePercent;
-    if (typeof fromSvc === 'number' && Number.isFinite(fromSvc) && fromSvc > 0) return fromSvc;
-    if (typeof fromFeat === 'number' && Number.isFinite(fromFeat)) return fromFeat;
-    return Number(fromSvc || 0);
-  }, [liveFeatures?.rekberFeePercent, settings?.systemFeatures?.rekberFeePercent, liveP2PConfigTick]);
+    const baseFee =
+      typeof fromSvc === 'number' && Number.isFinite(fromSvc) && fromSvc > 0
+        ? fromSvc
+        : typeof fromFeat === 'number' && Number.isFinite(fromFeat)
+        ? fromFeat
+        : Number(fromSvc || 0);
+    const guardianDisc = getActiveRekberDiscountPercent(activeAccount?.address);
+    return Number((baseFee * Math.max(0, 1 - guardianDisc / 100)).toFixed(2));
+  }, [liveFeatures?.rekberFeePercent, settings?.systemFeatures?.rekberFeePercent, liveP2PConfigTick, activeAccount?.address]);
 
   // Inline backend connection helper for Capacitor APK / static origins
   const [backendMissingWarning, setBackendMissingWarning] = useState<boolean>(

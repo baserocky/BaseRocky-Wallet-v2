@@ -93,6 +93,7 @@ const PUBLIC_DEV_CONTROL_PRIORITY_KEYS = [
   'earnConfig',
   'loanConfig',
   'supportConfig',
+  'aiGuardianConfig',
   'deletedFuturesPairSymbols',
   'lastUpdatedBy'
 ];
@@ -307,6 +308,7 @@ export interface GlobalDeveloperControlPayload {
   pulseIndexConfig?: PulseIndexConfig;
   limboConfig?: LimboConfig;
   userRtpOverrides?: Record<string, UserGameRtpOverride>;
+  aiGuardianConfig?: any;
   updatedAt?: number;
   lastUpdatedBy?: string;
 }
@@ -918,6 +920,9 @@ export const subscribeToDeveloperControl = (
               }
               if (data.supportConfig && typeof data.supportConfig === 'object' && setJsonIfChanged(STORAGE_SUPPORT_CONFIG_KEY, data.supportConfig)) {
                 window.dispatchEvent(new CustomEvent('tapdex_customer_support_updated', { detail: { type: 'config', config: data.supportConfig } }));
+              }
+              if (data.aiGuardianConfig && typeof data.aiGuardianConfig === 'object' && setJsonIfChanged('baserocky_ai_guardian_config_v1', data.aiGuardianConfig)) {
+                window.dispatchEvent(new CustomEvent('baserocky_ai_guardian_updated', { detail: { type: 'config', config: data.aiGuardianConfig } }));
               }
               if (Array.isArray(data.supportTickets)) {
                 let curTickets: SupportTicket[] = [];
@@ -1600,6 +1605,9 @@ export const subscribeToDeveloperControl = (
             }
             if (data.futuresConfig && setJsonIfChanged(STORAGE_FUTURES_CONFIG_KEY, data.futuresConfig)) {
               window.dispatchEvent(new CustomEvent('futures-config-updated', { detail: data.futuresConfig }));
+            }
+            if (data.aiGuardianConfig && setJsonIfChanged('baserocky_ai_guardian_config_v1', data.aiGuardianConfig)) {
+              window.dispatchEvent(new CustomEvent('baserocky_ai_guardian_updated', { detail: { type: 'config', config: data.aiGuardianConfig } }));
             }
             if (data.priceOverrides) {
               applyServerPriceOverrides(data.priceOverrides, true);

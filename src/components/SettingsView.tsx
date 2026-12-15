@@ -382,6 +382,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
         <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white transition-colors" />
       </div>
 
+      {/* 2b. AI Security Guardian Card */}
+      <div
+        onClick={() => {
+          NativeBridge.hapticFeedback('medium');
+          window.dispatchEvent(new CustomEvent('open_ai_guardian'));
+        }}
+        className="p-4 bg-gradient-to-r from-[#00f0ff]/10 to-[#161c24] hover:bg-[#1c2430] border border-[#00f0ff]/30 rounded-3xl flex items-center justify-between cursor-pointer transition-all group"
+      >
+        <div className="flex items-center gap-3.5">
+          <div className="w-8 h-8 rounded-2xl bg-[#00f0ff]/15 flex items-center justify-center text-[#00f0ff]">
+            <Shield className="w-4 h-4" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-bold text-white group-hover:text-[#00f0ff] transition-colors">
+                AI Security Guardian
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-extrabold">
+                ANTI-DRAIN
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-400">
+              {isId ? 'Firewall otomatis, Revoke Approval & Bonus BROCK' : 'Auto-Firewall, Revoke Approvals & BROCK Rewards'}
+            </p>
+          </div>
+        </div>
+
+        <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white transition-colors" />
+      </div>
+
       {/* 3. Main Grouped Settings List (Screenshot 2) */}
       <div className="bg-[#161c24] border border-[#212835] rounded-3xl divide-y divide-[#212835]/60 overflow-hidden">
         {/* Global Token & Keystore Registry */}
@@ -739,7 +769,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                 </button>
               </div>
 
-              <div className="pt-2">
+              <div className="pt-2 space-y-2">
+                <button
+                  onClick={() => {
+                    closeModal();
+                    window.dispatchEvent(new CustomEvent('open_ai_guardian'));
+                  }}
+                  className="w-full py-2.5 text-xs font-bold text-[#00f0ff] bg-[#00f0ff]/10 border border-[#00f0ff]/30 hover:bg-[#00f0ff]/20 rounded-xl transition-colors"
+                >
+                  {isId ? 'Buka AI Security Guardian & Panic Lock' : 'Open AI Security Guardian & Panic Lock'}
+                </button>
                 <button
                   onClick={() => setActiveModal('reset_wallet')}
                   className="w-full py-2.5 text-xs font-semibold text-[#ff3b69] hover:bg-[#ff3b69]/10 rounded-xl transition-colors"

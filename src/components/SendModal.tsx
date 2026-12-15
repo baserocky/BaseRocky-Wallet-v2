@@ -1,18 +1,28 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useWallet } from '../context/WalletContext';
-import { NetworkId, Token } from '../types';
+import { Token } from '../types';
 import { CryptoIcon } from './CryptoIcon';
 import { TokenSelectModal } from './TokenSelectModal';
 import { NativeBridge } from '../services/nativeBridge';
-import { SUPPORTED_NETWORKS, getAllNetworks, normalizeNetworkId } from '../services/networks';
+import {
+  SUPPORTED_NETWORKS,
+  getAllNetworks,
+  normalizeNetworkId,
+  getOnChainBalanceSafe,
+  getOnChainFeeDataSafe
+} from '../services/networks';
 import { formatAddress, deriveSolanaAddress } from '../services/crypto';
-import { isValidSolanaAddress, fetchRealOnChainSolanaBalance } from '../services/solana';
+import {
+  isValidSolanaAddress,
+  fetchRealOnChainSolanaBalance,
+  fetchSolanaSplTokenBalance
+} from '../services/solana';
+import { ethers } from 'ethers';
 import confetti from 'canvas-confetti';
 import {
   ArrowLeft,
   Scan,
   ClipboardPaste,
-  HelpCircle,
   ChevronRight,
   ChevronDown,
   Copy,
@@ -25,8 +35,10 @@ import {
   Lock,
   ShieldCheck,
   AlertTriangle,
-  Send,
-  Zap
+  Fuel,
+  BookUser,
+  Clock,
+  Wallet
 } from 'lucide-react';
 
 interface SendModalProps {
@@ -43,7 +55,7 @@ interface RecentAddress {
 
 const RECENT_ADDRESSES_EVM: RecentAddress[] = [
   {
-    label: '0x5e...4e9a (Binance Hot Wallet)',
+    label: '0x5e...4e9a (Exchange Hot Wallet)',
     address: '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a',
     date: 'Hari ini'
   },
@@ -66,7 +78,7 @@ const RECENT_ADDRESSES_SOLANA: RecentAddress[] = [
     date: 'Hari ini'
   },
   {
-    label: '9WzD...AWWM (Phantom Vault Safe)',
+    label: '9WzD...AWWM (Vault Safe)',
     address: '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM',
     date: 'Kemarin'
   },
@@ -77,7 +89,20 @@ const RECENT_ADDRESSES_SOLANA: RecentAddress[] = [
   }
 ];
 
-const RECENT_ADDRESSES = RECENT_ADDRESSES_EVM;
+function formatPlainDecimal(val: number, maxDec: number = 12): string {
+  if (!Number.isFinite(val) || val <= 0) return '0';
+  const safeDec = Math.max(0, Math.min(18, Math.floor(maxDec)));
+  return val.toFixed(safeDec).replace(/\.?0+$/, '') || '0';
+}
+
+function floorPlainDecimal(val: number, maxDec: number = 12): string {
+  if (!Number.isFinite(val) || val <= 0) return '0';
+  const safeDec = Math.max(0, Math.min(18, Math.floor(maxDec)));
+  const raw = val.toFixed(Math.min(18, safeDec + 4));
+  const [whole, frac = ''] = raw.split('.');
+  const sliced = frac.slice(0, safeDec).replace(/0+$/, '');
+  return sliced ? `${whole}.${sliced}` : (whole || '0');
+}
 
 export const SendModal: React.FC<SendModalProps> = ({
   initialToken,
@@ -102,22 +127,21 @@ export const SendModal: React.FC<SendModalProps> = ({
 
   const isId = language === 'id' || settings?.language === 'id';
 
-  // Find live token with real-time balance
-  const liveToken = tokens.find(
-    t => t.symbol === (initialToken?.symbol || tokens[0]?.symbol)
-  ) || initialToken || tokens[0] || {
-    address: '0x0',
-    symbol: 'BNB',
-    name: 'BNB Chain',
-    decimals: 18,
-    balance: '0',
-    priceUsd: 616.98,
-    change24h: 2.25,
-    isNative: true,
-    networkId: activeNetworkId
-  };
+  const liveToken =
+    tokens.find(tok => tok.symbol === (initialToken?.symbol || tokens[0]?.symbol)) ||
+    initialToken ||
+    tokens[0] || {
+      address: '0x0',
+      symbol: 'BNB',
+      name: 'BNB Chain',
+      decimals: 18,
+      balance: '0',
+      priceUsd: 616.98,
+      change24h: 2.25,
+      isNative: true,
+      networkId: activeNetworkId
+    };
 
-  // Step: 1 = Address, 2 = Amount, 3 = Confirm
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [selectedToken, setSelectedToken] = useState<Token>(liveToken);
   const [toAddress, setToAddress] = useState<string>('');
@@ -126,23 +150,28 @@ export const SendModal: React.FC<SendModalProps> = ({
   const [loading, setLoading] = useState<boolean>(false);
   const [txHash, setTxHash] = useState<string>('');
   const [error, setError] = useState<string>('');
-  const [copied, setCopied] = useState<boolean>(false);
+  const [copiedKey, setCopiedKey] = useState<string>('');
   const [showTokenSelector, setShowTokenSelector] = useState<boolean>(false);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
 
-  // Security PIN Verification Modal State
+  // PIN modal states
   const [showPinModal, setShowPinModal] = useState<boolean>(false);
   const [pinInput, setPinInput] = useState<string>('');
   const [pinError, setPinError] = useState<string>('');
   const [pinLoading, setPinLoading] = useState<boolean>(false);
 
-  // Success and Failure Screen States
+  // Outcome screen states
   const [txSuccess, setTxSuccess] = useState<boolean>(false);
   const [txFailed, setTxFailed] = useState<boolean>(false);
   const [failReason, setFailReason] = useState<string>('');
   const [completedRecord, setCompletedRecord] = useState<any>(null);
 
-  // Auto refresh live balances on mount
+  // Live on-chain balance & network gas states
+  const [realOnChainSolBalance, setRealOnChainSolBalance] = useState<number | null>(null);
+  const [realOnChainSplBalance, setRealOnChainSplBalance] = useState<number | null>(null);
+  const [realOnChainEvmNativeBalance, setRealOnChainEvmNativeBalance] = useState<number | null>(null);
+  const [estimatedFeeNative, setEstimatedFeeNative] = useState<number>(0);
+
   useEffect(() => {
     const syncBalances = async () => {
       setIsRefreshing(true);
@@ -157,11 +186,11 @@ export const SendModal: React.FC<SendModalProps> = ({
     syncBalances();
   }, []);
 
-  // Keep selected token balance updated with real-time tokens state
   useEffect(() => {
-    const updated = tokens.find(tok =>
-      tok.symbol.toUpperCase() === selectedToken.symbol.toUpperCase() &&
-      (!selectedToken.networkId || tok.networkId === selectedToken.networkId)
+    const updated = tokens.find(
+      tok =>
+        tok.symbol.toUpperCase() === selectedToken.symbol.toUpperCase() &&
+        (!selectedToken.networkId || tok.networkId === selectedToken.networkId)
     );
     if (updated && updated.balance !== selectedToken.balance) {
       setSelectedToken(prev => ({
@@ -184,11 +213,140 @@ export const SendModal: React.FC<SendModalProps> = ({
     allModalNets[normalizedModalNetId] ||
     SUPPORTED_NETWORKS[normalizedModalNetId] ||
     SUPPORTED_NETWORKS['base-mainnet'];
+
   const userAddress = activeAccount?.address || '0xd6192B73428905206981248900800bB435';
-  const isSolana = normalizedModalNetId === 'solana' || selectedToken.symbol === 'SOL';
+  const isSolana =
+    normalizedModalNetId === 'solana' ||
+    (selectedToken.symbol.toUpperCase() === 'SOL' &&
+      (!selectedToken.address || !selectedToken.address.startsWith('0x')));
+  const isNativeSolToken =
+    isSolana &&
+    (selectedToken.isNative ||
+      (selectedToken.symbol.toUpperCase() === 'SOL' &&
+        (!selectedToken.address || !selectedToken.address.startsWith('0x'))));
   const effectiveSenderAddress = isSolana ? deriveSolanaAddress(userAddress) : userAddress;
 
-  // Dynamically resolve real recent recipient addresses from transaction history
+  // Fetch live on-chain balance & live gas fee for accurate MAX sweep & fee readout
+  useEffect(() => {
+    let isMounted = true;
+
+    const loadOnChainDetails = async () => {
+      if (isSolana) {
+        setEstimatedFeeNative(0.000005);
+        if (effectiveSenderAddress) {
+          fetchRealOnChainSolanaBalance(effectiveSenderAddress)
+            .then(bal => {
+              if (isMounted) setRealOnChainSolBalance(bal);
+            })
+            .catch(() => {
+              if (isMounted) setRealOnChainSolBalance(null);
+            });
+
+          if (!isNativeSolToken && selectedToken.address && isValidSolanaAddress(selectedToken.address)) {
+            fetchSolanaSplTokenBalance(selectedToken.address, effectiveSenderAddress)
+              .then(info => {
+                if (isMounted) setRealOnChainSplBalance(info?.uiAmount ?? null);
+              })
+              .catch(() => {
+                if (isMounted) setRealOnChainSplBalance(null);
+              });
+          } else {
+            setRealOnChainSplBalance(null);
+          }
+        }
+      } else {
+        setRealOnChainSolBalance(null);
+        setRealOnChainSplBalance(null);
+
+        if (selectedToken.isNative && ethers.isAddress(userAddress)) {
+          getOnChainBalanceSafe(userAddress, normalizedModalNetId)
+            .then(wei => {
+              if (isMounted) setRealOnChainEvmNativeBalance(Number(ethers.formatEther(wei)));
+            })
+            .catch(() => {
+              if (isMounted) setRealOnChainEvmNativeBalance(null);
+            });
+        } else {
+          setRealOnChainEvmNativeBalance(null);
+        }
+
+        getOnChainFeeDataSafe(normalizedModalNetId)
+          .then(fd => {
+            if (!isMounted) return;
+            const gwei = parseFloat(fd.gasPrice || fd.maxFeePerGas || '0.05');
+            const gasUnits = selectedToken.isNative
+              ? normalizedModalNetId === 'arbitrum'
+                ? 65000
+                : 21000
+              : normalizedModalNetId === 'arbitrum'
+              ? 120000
+              : 65000;
+            const estFee = Number.isFinite(gwei) && gwei > 0 ? (gwei * gasUnits) / 1e9 : 0.000002;
+            setEstimatedFeeNative(estFee);
+          })
+          .catch(() => {
+            if (isMounted) setEstimatedFeeNative(0.000002);
+          });
+      }
+    };
+
+    loadOnChainDetails();
+    return () => {
+      isMounted = false;
+    };
+  }, [
+    isSolana,
+    isNativeSolToken,
+    effectiveSenderAddress,
+    userAddress,
+    normalizedModalNetId,
+    selectedToken.symbol,
+    selectedToken.address,
+    selectedToken.isNative
+  ]);
+
+  const directVaultBal = getTokenBalance
+    ? getTokenBalance(selectedToken.symbol, selectedToken.networkId || activeNetworkId, effectiveSenderAddress)
+    : 0;
+
+  const availableBalance = useMemo(() => {
+    const parsedStateBal = parseFloat(selectedToken.balance || '0') || 0;
+    const baseMem = Math.max(parsedStateBal, directVaultBal || 0);
+    if (isNativeSolToken) {
+      return realOnChainSolBalance !== null ? Math.max(realOnChainSolBalance, baseMem) : baseMem;
+    }
+    if (isSolana) {
+      return realOnChainSplBalance !== null ? Math.max(realOnChainSplBalance, baseMem) : baseMem;
+    }
+    if (selectedToken.isNative && realOnChainEvmNativeBalance !== null) {
+      return Math.max(realOnChainEvmNativeBalance, baseMem);
+    }
+    return baseMem;
+  }, [
+    selectedToken.balance,
+    selectedToken.isNative,
+    directVaultBal,
+    isNativeSolToken,
+    isSolana,
+    realOnChainSolBalance,
+    realOnChainSplBalance,
+    realOnChainEvmNativeBalance
+  ]);
+
+  const tokenMaxDecimals = Math.min(18, selectedToken.decimals || (isSolana ? 9 : 18));
+  const formattedAvailableBalance = useMemo(() => {
+    if (availableBalance <= 0) return '0';
+    return formatPlainDecimal(availableBalance, Math.min(12, tokenMaxDecimals));
+  }, [availableBalance, tokenMaxDecimals]);
+
+  const nativeGasDecimals = isSolana ? 9 : 10;
+  const formattedFeeText = useMemo(() => {
+    if (estimatedFeeNative <= 0) {
+      return isSolana ? '0.000005 SOL' : `<0.00001 ${currentNetwork.currencySymbol}`;
+    }
+    return `~${formatPlainDecimal(estimatedFeeNative, nativeGasDecimals)} ${currentNetwork.currencySymbol}`;
+  }, [estimatedFeeNative, isSolana, nativeGasDecimals, currentNetwork.currencySymbol]);
+
   const recentRecipients = useMemo(() => {
     const list: Array<{ label: string; address: string; date: string }> = [];
     const seen = new Set<string>();
@@ -217,36 +375,21 @@ export const SendModal: React.FC<SendModalProps> = ({
     if (list.length > 0) return list;
     return isSolana ? RECENT_ADDRESSES_SOLANA : RECENT_ADDRESSES_EVM;
   }, [transactions, isSolana, isId]);
-  
-  // Real-time confirmed balance resolution (highest among in-memory token state and local wallet vault)
-  const directVaultBal = getTokenBalance
-    ? getTokenBalance(selectedToken.symbol, selectedToken.networkId || activeNetworkId, effectiveSenderAddress)
-    : 0;
-  const [realOnChainSolBalance, setRealOnChainSolBalance] = useState<number | null>(null);
 
-  const availableBalance = isSolana
-    ? (realOnChainSolBalance !== null ? realOnChainSolBalance : (parseFloat(selectedToken.balance || '0') > 0 ? parseFloat(selectedToken.balance || '0') : 0))
-    : Math.max(parseFloat(selectedToken.balance || '0'), directVaultBal);
+  const isAddressCurrentlyValid = useMemo(() => {
+    const clean = toAddress.trim();
+    if (!clean) return false;
+    return isSolana ? isValidSolanaAddress(clean) : ethers.isAddress(clean);
+  }, [toAddress, isSolana]);
 
-  useEffect(() => {
-    let isMounted = true;
-    if (isSolana && effectiveSenderAddress) {
-      fetchRealOnChainSolanaBalance(effectiveSenderAddress).then(bal => {
-        if (isMounted) setRealOnChainSolBalance(bal);
-      }).catch(() => {
-        if (isMounted) setRealOnChainSolBalance(0);
-      });
-    }
-    return () => { isMounted = false; };
-  }, [isSolana, effectiveSenderAddress]);
-
-  const handleSelectRecent = (addr: string) => {
+  const handleSelectAddressItem = (addr: string) => {
     NativeBridge.hapticFeedback('light');
     let target = addr.trim();
     if (isSolana && !isValidSolanaAddress(target) && target.startsWith('0x') && target.length === 42) {
       target = deriveSolanaAddress(target);
     }
     setToAddress(target);
+    setError('');
     setStep(2);
   };
 
@@ -259,53 +402,122 @@ export const SendModal: React.FC<SendModalProps> = ({
           clean = deriveSolanaAddress(clean);
         }
         setToAddress(clean);
+        setError('');
         NativeBridge.hapticFeedback('success');
       }
     } catch {
-      // Fallback
-      setToAddress(isSolana ? '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU' : '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a');
+      setToAddress(
+        isSolana
+          ? '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU'
+          : '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a'
+      );
     }
+  };
+
+  const handleContinueFromAddress = () => {
+    const cleanInput = toAddress.trim();
+    if (!cleanInput) return;
+    let clean = cleanInput;
+    if (isSolana) {
+      if (!isValidSolanaAddress(clean)) {
+        if (clean.startsWith('0x') && clean.length === 42) {
+          clean = deriveSolanaAddress(clean);
+          setToAddress(clean);
+        } else {
+          setError(t('invalidSolanaAddress') || (isId ? 'Alamat Solana (Base58) tidak valid.' : 'Invalid Solana (Base58) address.'));
+          return;
+        }
+      } else {
+        setToAddress(clean);
+      }
+    } else {
+      if (!ethers.isAddress(clean)) {
+        setError(t('invalidEvmAddress') || (isId ? 'Alamat EVM (0x...) tidak valid.' : 'Invalid EVM address (0x...).'));
+        return;
+      }
+      setToAddress(clean);
+    }
+    setError('');
+    NativeBridge.hapticFeedback('medium');
+    setStep(2);
   };
 
   const handleKeypadPress = (val: string) => {
     NativeBridge.hapticFeedback('light');
+    setError('');
     if (val === 'backspace') {
       setAmount(prev => (prev.length > 1 ? prev.slice(0, -1) : ''));
       return;
     }
     if (val === '.' && amount.includes('.')) return;
+    if (val === '.' && !amount) {
+      setAmount('0.');
+      return;
+    }
     if (amount === '0' && val !== '.') {
       setAmount(val);
     } else {
-      setAmount(prev => prev + val);
+      const next = amount + val;
+      const parts = next.split('.');
+      if (parts[1] && parts[1].length > tokenMaxDecimals) return;
+      setAmount(next);
     }
   };
 
   const handlePercent = (pct: number) => {
     NativeBridge.hapticFeedback('light');
+    setError('');
     if (availableBalance <= 0) {
       setAmount('0');
       return;
     }
-    const maxDec = Math.min(8, selectedToken.decimals || 8);
     if (pct === 100) {
-      const maxStr = availableBalance.toFixed(maxDec).replace(/\.?0+$/, '') || '0';
-      setAmount(maxStr);
+      if (isNativeSolToken || selectedToken.isNative) {
+        const gasReserve = isNativeSolToken
+          ? 0.000005
+          : Math.max(estimatedFeeNative * 1.15, 0);
+        if (availableBalance > gasReserve) {
+          const sendable = availableBalance - gasReserve;
+          const res = floorPlainDecimal(sendable, tokenMaxDecimals);
+          setAmount(res !== '0' ? res : floorPlainDecimal(availableBalance, tokenMaxDecimals));
+          return;
+        }
+      }
+      setAmount(floorPlainDecimal(availableBalance, tokenMaxDecimals));
       return;
     }
-    const calculated = (availableBalance * (pct / 100)).toFixed(Math.min(6, maxDec));
-    const formatted = parseFloat(calculated) > 0 ? calculated.replace(/\.?0+$/, '') : '0';
-    setAmount(formatted);
+
+    const partial = floorPlainDecimal(availableBalance * (pct / 100), tokenMaxDecimals);
+    setAmount(partial);
   };
 
-  const handleCopy = (text: string) => {
+  const handleCopy = (text: string, key: string = 'default') => {
     NativeBridge.copyToClipboard(text);
     NativeBridge.hapticFeedback('success');
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(''), 1800);
   };
 
-  // Trigger PIN modal before executing
+  const handleContinueFromAmount = () => {
+    const sendNum = parseFloat(amount || '0');
+    if (!amount || !Number.isFinite(sendNum) || sendNum <= 0) {
+      setError(t('enterValidAmount'));
+      return;
+    }
+    const tol = Math.max(1e-18, availableBalance * 1e-6);
+    if (sendNum > availableBalance + tol) {
+      setError(
+        t('insufficientBalanceAlert')
+          .replace('{balance}', formattedAvailableBalance)
+          .replace('{symbol}', selectedToken.symbol)
+      );
+      return;
+    }
+    setError('');
+    NativeBridge.hapticFeedback('medium');
+    setStep(3);
+  };
+
   const handleOpenPinVerification = () => {
     NativeBridge.hapticFeedback('medium');
     if (settings.systemFeatures?.sendEnabled === false) {
@@ -313,12 +525,17 @@ export const SendModal: React.FC<SendModalProps> = ({
       return;
     }
     const sendNum = parseFloat(amount || '0');
-    if (sendNum <= 0) {
+    if (!Number.isFinite(sendNum) || sendNum <= 0) {
       setError(t('enterValidAmount'));
       return;
     }
-    if (sendNum > availableBalance + 0.000001) {
-      setError(t('insufficientBalanceAlert').replace('{balance}', selectedToken.balance || '0').replace('{symbol}', selectedToken.symbol));
+    const tol = Math.max(1e-18, availableBalance * 1e-6);
+    if (sendNum > availableBalance + tol) {
+      setError(
+        t('insufficientBalanceAlert')
+          .replace('{balance}', formattedAvailableBalance)
+          .replace('{symbol}', selectedToken.symbol)
+      );
       return;
     }
     setError('');
@@ -327,7 +544,6 @@ export const SendModal: React.FC<SendModalProps> = ({
     setShowPinModal(true);
   };
 
-  // PIN Keypad handler
   const handlePinKeypad = async (val: string) => {
     NativeBridge.hapticFeedback('light');
     if (val === 'backspace') {
@@ -375,8 +591,12 @@ export const SendModal: React.FC<SendModalProps> = ({
     const cleanTo = toAddress.trim();
     if (!cleanTo) {
       const errText = isSolana
-        ? (isId ? 'Alamat penerima Solana belum diisi.' : 'Solana recipient address is empty.')
-        : (isId ? 'Alamat penerima belum diisi.' : 'Recipient address is empty.');
+        ? isId
+          ? 'Alamat penerima Solana belum diisi.'
+          : 'Solana recipient address is empty.'
+        : isId
+        ? 'Alamat penerima belum diisi.'
+        : 'Recipient address is empty.';
       setError(errText);
       setFailReason(errText);
       setTxFailed(true);
@@ -385,17 +605,15 @@ export const SendModal: React.FC<SendModalProps> = ({
     }
 
     try {
-      const record = await sendTransaction(
-        cleanTo,
-        amount,
-        selectedToken
-      );
+      const record = await sendTransaction(cleanTo, amount, selectedToken);
       setTxHash(record.hash);
       setCompletedRecord(record);
+      if (record.amount) {
+        setAmount(record.amount);
+      }
       setTxSuccess(true);
       confetti({ particleCount: 80, spread: 80, origin: { y: 0.5 } });
       NativeBridge.hapticFeedback('success');
-      // Refresh balances immediately to reflect deducted balance
       refreshBalances().catch(() => {});
     } catch (err: any) {
       const errorMsg = err?.message || t('transferBroadcastFailed');
@@ -408,135 +626,139 @@ export const SendModal: React.FC<SendModalProps> = ({
     }
   };
 
-  const parsedAmount = parseFloat(amount || '0');
-  const usdEstimate = parsedAmount * (selectedToken.priceUsd || 1);
+  const parsedAmount = parseFloat(amount || '0') || 0;
+  const usdEstimate = parsedAmount * (selectedToken.priceUsd || 0);
   const formattedFiatEstimate = formatCurrency(usdEstimate);
 
+  const displayAmountLength = (amount || '0').length + selectedToken.symbol.length;
+  const heroAmountSizeClass =
+    displayAmountLength > 20
+      ? 'text-xl sm:text-2xl'
+      : displayAmountLength > 14
+      ? 'text-2xl sm:text-3xl'
+      : 'text-4xl sm:text-5xl';
+
+  const senderExplorerUrl = isSolana
+    ? `https://solscan.io/account/${effectiveSenderAddress}`
+    : `${(currentNetwork.blockExplorerUrl || 'https://etherscan.io').replace(/\/+$/, '')}/address/${effectiveSenderAddress}`;
+
   // =========================================================================
-  // FAILED TRANSACTION SCREEN OVERLAY (Jika transfer gagal on-chain / insufficient gas)
+  // FAILED TRANSACTION SCREEN
   // =========================================================================
   if (txFailed) {
     return (
-      <div className="fixed inset-0 z-50 bg-[#0d1117] flex flex-col justify-between overflow-y-auto select-none p-5 animate-fade-in">
-        <div className="max-w-md mx-auto w-full flex-1 flex flex-col justify-between py-6">
-          <div className="space-y-6 text-center">
-            {/* Red Failure Icon */}
-            <div className="relative mx-auto w-24 h-24 flex items-center justify-center">
-              <div className="absolute inset-0 rounded-full bg-rose-500/20 animate-pulse opacity-60" />
-              <div className="relative w-20 h-20 rounded-full bg-rose-500/15 border-2 border-rose-400 text-rose-400 flex items-center justify-center shadow-xl shadow-rose-500/20">
-                <AlertTriangle className="w-10 h-10 stroke-[2.5]" />
-              </div>
+      <div className="fixed inset-0 z-50 bg-[#0b0f17] flex flex-col overflow-y-auto select-none p-4 sm:p-6 animate-fade-in">
+        <div className="max-w-md mx-auto w-full flex-1 flex flex-col justify-between py-4 space-y-6">
+          <div className="space-y-5 text-center">
+            <div className="mx-auto w-16 h-16 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center">
+              <AlertTriangle className="w-8 h-8 stroke-[2.2]" />
             </div>
 
-            <div className="space-y-1.5">
-              <span className="px-3 py-1 rounded-full bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs font-bold font-mono uppercase tracking-wider">
-                {t('transferFailed')}
-              </span>
-              <h2 className="text-2xl font-black text-white pt-1">{t('transferFailed')}</h2>
-              <p className="text-xs text-slate-400 max-w-xs mx-auto">
+            <div className="space-y-1">
+              <h2 className="text-xl font-bold text-white tracking-tight">{t('transferFailed')}</h2>
+              <p className="text-xs text-slate-400 max-w-xs mx-auto leading-relaxed">
                 {t('transferFailedDesc')}
               </p>
             </div>
 
-            {/* Target & Amount Card */}
-            <div className="p-4 bg-[#161c24] border border-rose-500/30 rounded-3xl space-y-1 shadow-lg text-center">
-              <div className="text-2xl font-black text-slate-300 font-mono">
-                {amount} {selectedToken.symbol}
+            {/* Amount Summary Card */}
+            <div className="p-4 bg-[#131922] border border-rose-500/25 rounded-2xl space-y-1">
+              <div className="text-xl sm:text-2xl font-bold text-white font-mono tabular-nums break-all">
+                {amount || '0'} {selectedToken.symbol}
               </div>
-              <div className="text-xs text-slate-500 font-mono">
+              <div className="text-xs text-slate-400 font-mono tabular-nums">
                 ≈ {formattedFiatEstimate}
               </div>
             </div>
 
-            {/* Error Cause Report */}
-            <div className="p-4 bg-[#161c24] border border-[#212835] rounded-3xl space-y-3 text-left shadow-sm text-xs">
-              <div className="flex items-center justify-between pb-2 border-b border-[#212835]">
+            {/* Diagnostic Details Card */}
+            <div className="p-4 bg-[#131922] border border-[#212936] rounded-2xl space-y-3 text-left text-xs">
+              <div className="flex items-center justify-between pb-2.5 border-b border-[#212936]">
                 <span className="text-slate-400">{t('executionStatus')}</span>
-                <span className="text-rose-400 font-bold font-mono">{t('failedReverted')}</span>
+                <span className="text-rose-400 font-semibold font-mono">{t('failedReverted')}</span>
               </div>
 
-              <div className="flex items-center justify-between pb-2 border-b border-[#212835]">
+              <div className="flex items-center justify-between pb-2.5 border-b border-[#212936]">
                 <span className="text-slate-400">{t('network')}</span>
-                <span className="text-white font-semibold">{currentNetwork.name}</span>
+                <div className="flex items-center gap-1.5 text-white font-semibold">
+                  <CryptoIcon
+                    symbol={currentNetwork.currencySymbol}
+                    address={selectedToken.address}
+                    networkId={normalizedModalNetId}
+                    size={16}
+                  />
+                  <span>{currentNetwork.name}</span>
+                </div>
               </div>
 
-              <div className="space-y-1.5 pb-2 border-b border-[#212835]">
+              <div className="space-y-1.5 pb-2.5 border-b border-[#212936]">
                 <span className="text-slate-400">{t('onChainFailReason')}</span>
-                <div className="bg-rose-950/40 border border-rose-800/40 rounded-xl p-3 text-rose-200 text-xs font-mono leading-relaxed break-words">
+                <div className="bg-rose-950/35 border border-rose-500/25 rounded-xl p-3 text-rose-200 text-xs leading-relaxed break-words">
                   {failReason || t('defaultFailReason')}
                 </div>
-                <div className="text-[11px] text-slate-400 pt-1 leading-normal">
-                  💡 {settings.language === 'id'
-                    ? `Catatan: Transaksi blockchain publik di jaringan ${currentNetwork.name} memerlukan saldo gas asli (${currentNetwork.currencySymbol}) pada alamat pengirim untuk membayar validator node.`
-                    : `Note: Public blockchain transfers on ${currentNetwork.name} require native gas balance (${currentNetwork.currencySymbol}) to pay network validators.`}
+              </div>
+
+              <div className="space-y-1 pb-2.5 border-b border-[#212936]">
+                <span className="text-slate-400">{t('destinationAddress')}</span>
+                <div className="flex items-center justify-between gap-2 bg-[#0b0f17] p-2.5 rounded-xl border border-[#212936]">
+                  <span className="text-slate-300 font-mono text-[11px] break-all">{toAddress}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(toAddress, 'fail_to')}
+                    className="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-400 hover:text-white shrink-0"
+                  >
+                    {copiedKey === 'fail_to' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  </button>
                 </div>
               </div>
 
-              <div className="space-y-1">
-                <span className="text-slate-400">{t('destinationAddress')}</span>
-                <div className="text-slate-300 font-mono text-[11px] bg-[#0e1218] p-2 rounded-xl border border-[#212835] break-all">
-                  {toAddress || '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a'}
+              <div className="space-y-1.5">
+                <span className="text-slate-400">{isId ? 'Alamat Pengirim Anda' : 'Your Sender Address'}</span>
+                <div className="flex items-center justify-between gap-2 bg-[#0b0f17] p-2.5 rounded-xl border border-[#212936]">
+                  <span className="text-slate-300 font-mono text-[11px] break-all">{effectiveSenderAddress}</span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(effectiveSenderAddress, 'fail_from')}
+                      className="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-400 hover:text-white"
+                      title={isId ? 'Salin Alamat' : 'Copy Address'}
+                    >
+                      {copiedKey === 'fail_from' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                    <a
+                      href={senderExplorerUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-w-[36px] min-h-[36px] flex items-center justify-center text-[#00f0ff] hover:text-white"
+                      title={isId ? 'Cek di Explorer' : 'View on Explorer'}
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
                 </div>
               </div>
             </div>
-
-            {/* Dedicated Bitget & CEX Guidance Box */}
-            {isSolana && (
-              <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-3xl space-y-2.5 text-xs text-left shadow-lg">
-                <div className="flex items-center gap-2 text-amber-300 font-bold text-xs">
-                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span>{isId ? 'Mengapa Saldo Belum Masuk ke Bitget?' : 'Why Has Balance Not Arrived on Bitget?'}</span>
-                </div>
-                <p className="text-slate-300 text-[11px] leading-relaxed">
-                  {isId ? (
-                    <>Bursa pertukaran seperti <strong>Bitget</strong> hanya menerima deposit dari transaksi blockchain <strong>Solana Mainnet On-Chain yang Asli</strong>. Jika akun pengirim belum didanai dengan SOL asli (masih saldo simulasi awal), transaksi on-chain tidak dapat diselesaikan oleh validator.</>
-                  ) : (
-                    <>Exchanges like <strong>Bitget</strong> only accept deposits from genuine <strong>Solana Mainnet On-Chain</strong> transactions. If the sender wallet has not been funded with real SOL, validators cannot settle the transaction on-chain.</>
-                  )}
-                </p>
-                <div className="p-3 bg-[#0e1218] rounded-2xl border border-[#212835] space-y-1">
-                  <div className="text-[11px] text-slate-400">{isId ? 'Alamat Solana Dompet Anda (Gunakan ini untuk Deposit dari Bitget):' : 'Your Wallet Solana Address (Use this to Deposit from Bitget):'}</div>
-                  <div className="font-mono text-white break-all text-xs font-bold">{effectiveSenderAddress}</div>
-                </div>
-                <div className="flex items-center gap-2 pt-1">
-                  <button
-                    onClick={() => handleCopy(effectiveSenderAddress)}
-                    className="flex-1 py-2.5 bg-amber-500/20 hover:bg-amber-500/30 active:scale-95 text-amber-300 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-all"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>{isId ? 'Salin Alamat Dompet Anda' : 'Copy Your Wallet Address'}</span>
-                  </button>
-                  <a
-                    href={`https://solscan.io/account/${effectiveSenderAddress}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex-1 py-2.5 bg-[#1c2430] hover:bg-[#252e3e] active:scale-95 text-slate-200 rounded-xl font-semibold text-xs flex items-center justify-center gap-1.5 transition-all"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    <span>{isId ? 'Periksa di Solscan' : 'Check on Solscan'}</span>
-                  </a>
-                </div>
-              </div>
-            )}
           </div>
 
-          <div className="space-y-3 pt-6">
+          <div className="space-y-2.5 pt-2">
             <button
+              type="button"
               onClick={() => {
                 NativeBridge.hapticFeedback('medium');
                 setTxFailed(false);
                 setStep(2);
               }}
-              className="w-full py-4 bg-gradient-to-r from-rose-500 to-amber-500 hover:from-rose-600 hover:to-amber-600 active:scale-[0.98] text-white font-extrabold text-sm rounded-full shadow-lg shadow-rose-500/20 transition-all text-center"
+              className="w-full min-h-[48px] bg-[#00f0ff] hover:bg-[#00d8e6] active:scale-[0.98] text-slate-950 font-bold text-sm rounded-2xl transition-all text-center"
             >
-              {t('tryAgain')}
+              {isId ? 'Ubah Nominal & Coba Lagi' : 'Adjust Amount & Retry'}
             </button>
             <button
+              type="button"
               onClick={() => {
                 NativeBridge.hapticFeedback('light');
                 onClose();
               }}
-              className="w-full py-3 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] text-slate-300 font-semibold text-xs rounded-full transition-all text-center"
+              className="w-full min-h-[44px] bg-[#131922] hover:bg-[#1a222d] border border-[#212936] text-slate-300 font-semibold text-xs rounded-2xl transition-all text-center"
             >
               {t('closeToMainMenu')}
             </button>
@@ -547,90 +769,92 @@ export const SendModal: React.FC<SendModalProps> = ({
   }
 
   // =========================================================================
-  // SUCCESS SCREEN OVERLAY (Jika transfer berhasil)
+  // SUCCESS SCREEN
   // =========================================================================
   if (txSuccess) {
     return (
-      <div className="fixed inset-0 z-50 bg-[#0d1117] flex flex-col justify-between overflow-y-auto select-none p-5 animate-fade-in">
-        <div className="max-w-md mx-auto w-full flex-1 flex flex-col justify-between py-6">
-          <div className="space-y-6 text-center">
-            {/* Animated Celebration Icon */}
-            <div className="relative mx-auto w-24 h-24 flex items-center justify-center">
-              <div className="absolute inset-0 rounded-full bg-emerald-500/20 animate-ping opacity-60" />
-              <div className="relative w-20 h-20 rounded-full bg-emerald-500/15 border-2 border-emerald-400 text-emerald-400 flex items-center justify-center shadow-xl shadow-emerald-500/20">
-                <CheckCircle2 className="w-10 h-10 stroke-[2.5]" />
-              </div>
+      <div className="fixed inset-0 z-50 bg-[#0b0f17] flex flex-col overflow-y-auto select-none p-4 sm:p-6 animate-fade-in">
+        <div className="max-w-md mx-auto w-full flex-1 flex flex-col justify-between py-4 space-y-6">
+          <div className="space-y-5 text-center">
+            <div className="mx-auto w-16 h-16 rounded-2xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-400 flex items-center justify-center">
+              <CheckCircle2 className="w-9 h-9 stroke-[2.2]" />
             </div>
 
-            <div className="space-y-1.5">
-              <span className="px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-bold font-mono uppercase tracking-wider">
-                {t('transferSuccess')}
-              </span>
-              <h2 className="text-2xl font-black text-white pt-1">{t('transferSuccess')}</h2>
-              <p className="text-xs text-slate-400">
-                {t('transferredSuccessfully')}
-              </p>
+            <div className="space-y-1">
+              <h2 className="text-xl font-bold text-white tracking-tight">{t('transferSuccess')}</h2>
+              <p className="text-xs text-slate-400">{t('transferredSuccessfully')}</p>
             </div>
 
-            {/* Sent Amount Card */}
-            <div className="p-5 bg-[#161c24] border border-[#212835] rounded-3xl space-y-1 shadow-lg">
-              <div className="text-3xl sm:text-4xl font-black text-white font-mono tracking-tight">
-                - {amount} {selectedToken.symbol}
+            <div className="p-5 bg-[#131922] border border-[#212936] rounded-2xl space-y-1.5">
+              <div className="text-2xl sm:text-3xl font-extrabold text-white font-mono tabular-nums break-all">
+                -{amount} {selectedToken.symbol}
               </div>
-              <div className="text-xs text-slate-400 font-mono">
+              <div className="text-xs text-slate-400 font-mono tabular-nums">
                 ≈ {formattedFiatEstimate}
               </div>
             </div>
 
-            {/* Transaction Receipt Details */}
-            <div className="p-4 bg-[#161c24] border border-[#212835] rounded-3xl space-y-3 text-left shadow-sm text-xs">
-              <div className="flex items-center justify-between pb-2 border-b border-[#212835]">
+            <div className="p-4 bg-[#131922] border border-[#212936] rounded-2xl space-y-3 text-left text-xs">
+              <div className="flex items-center justify-between pb-2.5 border-b border-[#212936]">
                 <span className="text-slate-400">{t('status')}</span>
-                <div className="flex items-center gap-1.5 font-bold">
-                  {completedRecord?.isOnChain ? (
-                    <>
-                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                      <span className="text-emerald-400">{t('confirmedOnChain')}</span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="w-2 h-2 rounded-full bg-[#00f0ff] animate-pulse" />
-                      <span className="text-[#00f0ff]">{isId ? 'Terkonfirmasi (Internal Ledger)' : 'Confirmed (Internal Ledger)'}</span>
-                    </>
-                  )}
-                </div>
+                <span className={completedRecord?.isOnChain ? 'text-emerald-400 font-semibold' : 'text-[#00f0ff] font-semibold'}>
+                  {completedRecord?.isOnChain
+                    ? t('confirmedOnChain')
+                    : isId
+                    ? 'Terkonfirmasi (Internal)'
+                    : 'Confirmed (Internal)'}
+                </span>
               </div>
 
-              <div className="flex items-center justify-between pb-2 border-b border-[#212835]">
+              <div className="flex items-center justify-between pb-2.5 border-b border-[#212936]">
                 <span className="text-slate-400">{t('network')}</span>
                 <span className="text-white font-semibold">{currentNetwork.name}</span>
               </div>
 
-              <div className="space-y-1 pb-2 border-b border-[#212835]">
+              <div className="flex items-center justify-between pb-2.5 border-b border-[#212936]">
+                <span className="text-slate-400">{t('gasFee')}</span>
+                <span className="text-slate-200 font-mono tabular-nums">
+                  {completedRecord?.gasFee || formattedFeeText}
+                </span>
+              </div>
+
+              <div className="space-y-1 pb-2.5 border-b border-[#212936]">
                 <span className="text-slate-400">{t('recipient')}</span>
-                <div className="flex items-center justify-between text-slate-200 font-mono break-all text-[11px] bg-[#0e1218] p-2 rounded-xl border border-[#212835]">
-                  <span>{toAddress || '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a'}</span>
-                  <button onClick={() => handleCopy(toAddress || '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a')} className="p-1 hover:text-white text-slate-400 shrink-0">
-                    <Copy className="w-3.5 h-3.5" />
+                <div className="flex items-center justify-between gap-2 bg-[#0b0f17] p-2.5 rounded-xl border border-[#212936]">
+                  <span className="text-slate-200 font-mono text-[11px] break-all">{toAddress}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(toAddress, 'ok_to')}
+                    className="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-400 hover:text-white shrink-0"
+                  >
+                    {copiedKey === 'ok_to' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                   </button>
                 </div>
               </div>
 
               {txHash && (
                 <div className="space-y-1">
-                  <span className="text-slate-400">Transaction Hash (TxID)</span>
-                  <div className="flex items-center justify-between text-slate-200 font-mono break-all text-[11px] bg-[#0e1218] p-2 rounded-xl border border-[#212835]">
-                    <span>{formatAddress(txHash, 10, 10)}</span>
+                  <span className="text-slate-400">Tx Hash</span>
+                  <div className="flex items-center justify-between gap-2 bg-[#0b0f17] p-2.5 rounded-xl border border-[#212936]">
+                    <span className="text-slate-200 font-mono text-[11px] truncate">{formatAddress(txHash, 10, 10)}</span>
                     <div className="flex items-center gap-1 shrink-0">
-                      <button onClick={() => handleCopy(txHash)} className="p-1 hover:text-white text-slate-400" title={isId ? 'Salin Tx Hash' : 'Copy Tx Hash'}>
-                        <Copy className="w-3.5 h-3.5" />
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(txHash, 'ok_hash')}
+                        className="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-400 hover:text-white"
+                      >
+                        {copiedKey === 'ok_hash' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                       </button>
                       <a
-                        href={completedRecord?.explorerUrl || (isSolana ? `https://solscan.io/tx/${txHash}` : `${currentNetwork.blockExplorerUrl}/tx/${txHash}`)}
+                        href={
+                          completedRecord?.explorerUrl ||
+                          (isSolana
+                            ? `https://solscan.io/tx/${txHash}`
+                            : `${(currentNetwork.blockExplorerUrl || 'https://etherscan.io').replace(/\/+$/, '')}/tx/${txHash}`)
+                        }
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="p-1 text-[#00f0ff] hover:text-white"
-                        title={isId ? 'Buka di Explorer Resmi' : 'Open in Official Explorer'}
+                        className="min-w-[36px] min-h-[36px] flex items-center justify-center text-[#00f0ff] hover:text-white"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
                       </a>
@@ -641,68 +865,174 @@ export const SendModal: React.FC<SendModalProps> = ({
             </div>
           </div>
 
-          <div className="space-y-3 pt-6">
-            <button
-              onClick={() => {
-                NativeBridge.hapticFeedback('success');
-                onClose();
-              }}
-              className="w-full py-4 bg-[#00f0ff] hover:bg-[#00d8e6] active:scale-[0.98] text-black font-extrabold text-sm rounded-full shadow-lg shadow-[#00f0ff]/20 transition-all text-center"
-            >
-              {t('backToWallet')}
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              NativeBridge.hapticFeedback('success');
+              onClose();
+            }}
+            className="w-full min-h-[48px] bg-[#00f0ff] hover:bg-[#00d8e6] active:scale-[0.98] text-slate-950 font-bold text-sm rounded-2xl transition-all text-center"
+          >
+            {t('backToWallet')}
+          </button>
         </div>
       </div>
     );
   }
 
+  // =========================================================================
+  // MAIN 3-STEP SEND FLOW
+  // =========================================================================
   return (
-    <div className="fixed inset-0 z-50 bg-[#0d1117] flex flex-col justify-between overflow-y-auto select-none animate-fade-in">
-      <div className="max-w-md mx-auto w-full p-4 sm:p-5 flex-1 flex flex-col justify-between">
-        
-        {/* ========================================================================= */}
-        {/* STEP 1: RECEIVING ADDRESS                                                */}
-        {/* ========================================================================= */}
-        {step === 1 && (
-          <div className="space-y-4 flex-1 flex flex-col">
-            {/* Header */}
-            <div className="flex items-center justify-between border-b border-[#212835] pb-3">
-              <button
-                onClick={onClose}
-                className="flex items-center gap-2 text-slate-400 hover:text-white"
-              >
-                <ArrowLeft className="w-5 h-5" />
-                <span className="text-base font-bold text-white">{t('sendRecipientHeader')}</span>
-              </button>
+    <div className="fixed inset-0 z-50 bg-[#0b0f17] flex flex-col overflow-y-auto select-none animate-fade-in">
+      <div className="max-w-md mx-auto w-full px-4 py-4 sm:p-5 flex-1 flex flex-col justify-between gap-4">
+        {/* Top Bar & 3-Step Indicator */}
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => {
+                if (step === 1) onClose();
+                else if (step === 2) setStep(1);
+                else setStep(2);
+              }}
+              className="min-h-[44px] flex items-center gap-2 pr-3 text-slate-300 hover:text-white transition-colors"
+            >
+              <ArrowLeft className="w-5 h-5" />
+              <span className="text-base font-bold text-white">
+                {step === 1
+                  ? t('sendRecipientHeader')
+                  : step === 2
+                  ? t('transferAmount')
+                  : t('sendConfirmation')}
+              </span>
+            </button>
 
+            <div className="flex items-center gap-1.5">
               <button
+                type="button"
                 onClick={async () => {
                   setIsRefreshing(true);
-                  await refreshBalances();
-                  setIsRefreshing(false);
+                  try {
+                    await refreshBalances();
+                    if (isSolana && effectiveSenderAddress) {
+                      const b = await fetchRealOnChainSolanaBalance(effectiveSenderAddress);
+                      setRealOnChainSolBalance(b);
+                    } else if (selectedToken.isNative && ethers.isAddress(userAddress)) {
+                      const w = await getOnChainBalanceSafe(userAddress, normalizedModalNetId);
+                      setRealOnChainEvmNativeBalance(Number(ethers.formatEther(w)));
+                    }
+                  } finally {
+                    setIsRefreshing(false);
+                  }
                 }}
-                className="p-2 text-slate-400 hover:text-white"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-white hover:bg-[#131922] transition-colors"
                 title={t('syncBalances')}
               >
                 <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-[#00f0ff]' : ''}`} />
               </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-white hover:bg-[#131922] transition-colors"
+                title="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
+          </div>
 
-            {isSolana && (
-              <div className="p-3 bg-[#161c24] border border-[#212835] rounded-2xl flex items-center justify-between text-xs">
-                <div className="flex items-center gap-2">
-                  <div className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span className="text-slate-300 font-semibold">Solana Mainnet On-Chain</span>
-                </div>
-                <div className="text-slate-400 font-mono text-[11px]">
-                  {isId ? 'Saldo On-Chain:' : 'On-Chain Balance:'} <span className="text-[#00f0ff] font-bold">{realOnChainSolBalance !== null ? `${realOnChainSolBalance.toFixed(4)} SOL` : (isId ? 'Memeriksa...' : 'Checking...')}</span>
+          {/* Step Progress Bar */}
+          <div className="grid grid-cols-3 gap-2">
+            {[
+              { id: 1, label: isId ? '1. Tujuan' : '1. Recipient' },
+              { id: 2, label: isId ? '2. Nominal' : '2. Amount' },
+              { id: 3, label: isId ? '3. Konfirmasi' : '3. Review' }
+            ].map(item => (
+              <div key={item.id} className="space-y-1">
+                <div
+                  className={`h-1 rounded-full transition-colors ${
+                    step >= item.id ? 'bg-[#00f0ff]' : 'bg-[#1c2432]'
+                  }`}
+                />
+                <div
+                  className={`text-[11px] font-medium ${
+                    step === item.id ? 'text-[#00f0ff]' : step > item.id ? 'text-slate-300' : 'text-slate-500'
+                  }`}
+                >
+                  {item.label}
                 </div>
               </div>
-            )}
+            ))}
+          </div>
+        </div>
 
-            {/* Big Multiline Address Input Box */}
-            <div className="bg-[#161c24] border border-[#212835] rounded-3xl p-4 min-h-[140px] flex flex-col justify-between">
+        {/* ========================================================================= */}
+        {/* STEP 1: RECIPIENT & ASSET                                                */}
+        {/* ========================================================================= */}
+        {step === 1 && (
+          <div className="space-y-4 flex-1 flex flex-col">
+            {/* Asset & Network Summary Selector */}
+            <button
+              type="button"
+              onClick={() => {
+                NativeBridge.hapticFeedback('light');
+                setShowTokenSelector(true);
+              }}
+              className="w-full min-h-[56px] px-3.5 py-2.5 bg-[#131922] hover:bg-[#18202c] border border-[#212936] rounded-2xl flex items-center justify-between transition-colors"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <CryptoIcon
+                  symbol={selectedToken.symbol}
+                  logoUrl={selectedToken.logoUrl}
+                  address={selectedToken.address}
+                  networkId={selectedToken.networkId}
+                  size={34}
+                />
+                <div className="text-left min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm font-bold text-white">{selectedToken.symbol}</span>
+                    <span className="text-[11px] text-slate-400 truncate">• {currentNetwork.name}</span>
+                  </div>
+                  <div className="text-xs text-[#00f0ff] font-mono tabular-nums truncate">
+                    {isId ? 'Saldo:' : 'Balance:'} {formattedAvailableBalance} {selectedToken.symbol}
+                  </div>
+                </div>
+              </div>
+              <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+            </button>
+
+            {/* Recipient Address Input Card */}
+            <div
+              className={`bg-[#131922] border rounded-2xl p-3.5 space-y-3 transition-colors ${
+                toAddress.trim()
+                  ? isAddressCurrentlyValid
+                    ? 'border-emerald-500/40'
+                    : 'border-amber-500/40'
+                  : 'border-[#212936]'
+              }`}
+            >
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-400 font-medium">
+                  {isSolana ? (isId ? 'Alamat Solana Tujuan' : 'Solana Address') : isId ? 'Alamat EVM Tujuan' : 'Recipient Address'}
+                </span>
+                {toAddress.trim() && (
+                  <span
+                    className={`text-[11px] font-medium ${
+                      isAddressCurrentlyValid ? 'text-emerald-400' : 'text-amber-400'
+                    }`}
+                  >
+                    {isAddressCurrentlyValid
+                      ? isId
+                        ? 'Format Valid'
+                        : 'Valid Address'
+                      : isId
+                      ? 'Periksa Format Alamat'
+                      : 'Check Address Format'}
+                  </span>
+                )}
+              </div>
+
               <textarea
                 value={toAddress}
                 onChange={e => {
@@ -710,27 +1040,28 @@ export const SendModal: React.FC<SendModalProps> = ({
                   setError('');
                 }}
                 placeholder={
-                  (selectedToken.networkId === 'solana' || activeNetworkId === 'solana')
+                  isSolana
                     ? t('enterSolanaAddress')
                     : t('enterDestinationAddress')
                 }
                 rows={3}
-                className="w-full bg-transparent text-sm text-white placeholder:text-slate-500 focus:outline-none resize-none font-mono"
+                className="w-full bg-[#0b0f17] border border-[#212936] rounded-xl p-3 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00f0ff]/60 resize-none font-mono leading-relaxed"
               />
 
-              {/* Action Buttons: Scan & Paste */}
-              <div className="flex items-center gap-3 pt-2">
+              <div className="grid grid-cols-2 gap-2.5">
                 <button
+                  type="button"
                   onClick={onOpenScan}
-                  className="flex-1 py-2.5 bg-[#1c2430] hover:bg-[#252e3e] border border-[#2b3749] rounded-full flex items-center justify-center gap-2 text-xs font-bold text-white transition-all"
+                  className="min-h-[44px] bg-[#18202c] hover:bg-[#1f2937] border border-[#283242] rounded-xl flex items-center justify-center gap-2 text-xs font-semibold text-white transition-colors"
                 >
                   <Scan className="w-4 h-4 text-[#00f0ff]" />
                   <span>{t('scanQr')}</span>
                 </button>
 
                 <button
+                  type="button"
                   onClick={handlePaste}
-                  className="flex-1 py-2.5 bg-[#1c2430] hover:bg-[#252e3e] border border-[#2b3749] rounded-full flex items-center justify-center gap-2 text-xs font-bold text-white transition-all"
+                  className="min-h-[44px] bg-[#18202c] hover:bg-[#1f2937] border border-[#283242] rounded-xl flex items-center justify-center gap-2 text-xs font-semibold text-white transition-colors"
                 >
                   <ClipboardPaste className="w-4 h-4 text-[#00f0ff]" />
                   <span>{t('paste')}</span>
@@ -738,137 +1069,105 @@ export const SendModal: React.FC<SendModalProps> = ({
               </div>
             </div>
 
+            {error && (
+              <div className="text-xs text-rose-300 bg-rose-500/10 p-3 rounded-xl border border-rose-500/25 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                <span>{error}</span>
+              </div>
+            )}
+
             {toAddress.trim() && (
               <button
-                onClick={() => {
-                  const isSol = selectedToken.networkId === 'solana' || activeNetworkId === 'solana' || selectedToken.symbol === 'SOL' || isValidSolanaAddress(toAddress.trim());
-                  let clean = toAddress.trim();
-                  if (isSol) {
-                    if (!isValidSolanaAddress(clean)) {
-                      if (clean.startsWith('0x') && clean.length === 42) {
-                        clean = deriveSolanaAddress(clean);
-                        setToAddress(clean);
-                      } else {
-                        setError(t('invalidSolanaAddress') || 'Alamat Solana (Base58, 32-44 karakter) tidak valid.');
-                        return;
-                      }
-                    } else {
-                      setToAddress(clean);
-                    }
-                  } else {
-                    if (!clean.startsWith('0x') || clean.length !== 42) {
-                      setError(t('invalidEvmAddress') || 'Alamat EVM (0x...) tidak valid.');
-                      return;
-                    }
-                    setToAddress(clean);
-                  }
-                  setError('');
-                  NativeBridge.hapticFeedback('medium');
-                  setStep(2);
-                }}
-                className="w-full py-3.5 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-full shadow-lg shadow-[#00f0ff]/20 transition-all text-center"
+                type="button"
+                onClick={handleContinueFromAddress}
+                className="w-full min-h-[48px] bg-[#00f0ff] hover:bg-[#00d8e6] active:scale-[0.98] text-slate-950 font-bold text-sm rounded-2xl transition-all text-center"
               >
                 {t('continueToAmount')}
               </button>
             )}
 
-            {/* Address Tabs: Recently used, My wallet, Address book */}
-            <div className="flex items-center gap-5 pt-2 border-b border-[#212835] pb-2 text-xs font-bold">
-              <button
-                onClick={() => setAddressTab('recent')}
-                className={`transition-colors ${addressTab === 'recent' ? 'text-white' : 'text-slate-500'}`}
-              >
-                {t('recentHistory')}
-              </button>
-              <button
-                onClick={() => setAddressTab('my')}
-                className={`transition-colors ${addressTab === 'my' ? 'text-white' : 'text-slate-500'}`}
-              >
-                {t('myWallets')}
-              </button>
-              <button
-                onClick={() => setAddressTab('book')}
-                className={`transition-colors ${addressTab === 'book' ? 'text-white' : 'text-slate-500'}`}
-              >
-                {t('contactBook')}
-              </button>
-            </div>
-
-            {/* Address List Items */}
-            <div className="space-y-2.5 overflow-y-auto flex-1 pr-1">
-              {(addressTab === 'my'
-                ? [
-                    {
-                      label: `${activeAccount?.name || (isId ? 'Dompet Utama' : 'Main Wallet')} (${isSolana ? 'Solana' : 'EVM'})`,
-                      address: isSolana ? effectiveSenderAddress : userAddress,
-                      date: isId ? 'Dompet Anda' : 'Your Wallet'
-                    }
-                  ]
-                : addressTab === 'book'
-                ? contacts.map(c => ({
-                    label: c.name,
-                    address: isSolana ? (isValidSolanaAddress(c.address) ? c.address : deriveSolanaAddress(c.address)) : c.address,
-                    date: isId ? 'Buku Kontak' : 'Contact'
-                  }))
-                : recentRecipients
-              ).map((item, idx) => (
-                <div
-                  key={idx}
-                  onClick={() => handleSelectRecent(item.address)}
-                  className="p-3.5 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-2xl cursor-pointer transition-all space-y-1 group shadow-sm"
+            {/* Quick Address Book Tabs */}
+            <div className="space-y-2.5 flex-1 flex flex-col min-h-0">
+              <div className="grid grid-cols-3 gap-1.5 bg-[#131922] p-1 rounded-xl border border-[#212936]">
+                <button
+                  type="button"
+                  onClick={() => setAddressTab('recent')}
+                  className={`min-h-[38px] rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                    addressTab === 'recent' ? 'bg-[#1f2937] text-white' : 'text-slate-400 hover:text-slate-200'
+                  }`}
                 >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className="w-5 h-5 rounded bg-[#1c2430] flex items-center justify-center text-slate-400">
-                        📋
-                      </div>
-                      <span className="text-xs font-bold text-white group-hover:text-[#00f0ff] transition-colors">
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>{t('recentHistory')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAddressTab('my')}
+                  className={`min-h-[38px] rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                    addressTab === 'my' ? 'bg-[#1f2937] text-white' : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Wallet className="w-3.5 h-3.5" />
+                  <span>{t('myWallets')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAddressTab('book')}
+                  className={`min-h-[38px] rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                    addressTab === 'book' ? 'bg-[#1f2937] text-white' : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <BookUser className="w-3.5 h-3.5" />
+                  <span>{t('contactBook')}</span>
+                </button>
+              </div>
+
+              <div className="space-y-2 overflow-y-auto flex-1 pr-0.5 max-h-[260px]">
+                {(addressTab === 'my'
+                  ? [
+                      {
+                        label: `${activeAccount?.name || (isId ? 'Dompet Utama' : 'Main Wallet')} (${isSolana ? 'Solana' : 'EVM'})`,
+                        address: effectiveSenderAddress,
+                        date: isId ? 'Dompet Anda' : 'Your Wallet'
+                      }
+                    ]
+                  : addressTab === 'book'
+                  ? contacts.map(c => ({
+                      label: c.name,
+                      address: isSolana ? (isValidSolanaAddress(c.address) ? c.address : deriveSolanaAddress(c.address)) : c.address,
+                      date: isId ? 'Buku Kontak' : 'Contact'
+                    }))
+                  : recentRecipients
+                ).map((item, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => handleSelectAddressItem(item.address)}
+                    className="w-full text-left p-3.5 bg-[#131922] hover:bg-[#18202c] border border-[#212936] rounded-2xl transition-colors space-y-1 group"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-white group-hover:text-[#00f0ff] transition-colors truncate">
                         {item.label}
                       </span>
+                      <span className="text-[11px] text-slate-500 font-mono shrink-0">
+                        {item.date === 'Hari ini' ? (isId ? 'Hari ini' : 'Today') : item.date === 'Kemarin' ? (isId ? 'Kemarin' : 'Yesterday') : item.date}
+                      </span>
                     </div>
-                  </div>
-
-                  <div className="text-[11px] text-slate-400 font-mono break-all leading-tight">
-                    {item.address}
-                  </div>
-                  <div className="text-[10px] text-slate-500 font-mono pt-0.5">
-                    {item.date === 'Hari ini' ? (isId ? 'Hari ini' : 'Today') : item.date === 'Kemarin' ? (isId ? 'Kemarin' : 'Yesterday') : item.date}
-                  </div>
-                </div>
-              ))}
+                    <div className="text-[11px] text-slate-400 font-mono break-all leading-snug">
+                      {item.address}
+                    </div>
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         )}
 
         {/* ========================================================================= */}
-        {/* STEP 2: TRANSFER AMOUNT & KEYPAD                                         */}
+        {/* STEP 2: AMOUNT INPUT (SUPPORTS TINY DUST & MAX SWEEP)                     */}
         {/* ========================================================================= */}
         {step === 2 && (
           <div className="space-y-3.5 flex-1 flex flex-col justify-between">
-            {/* Header with Back and Real-time refresh */}
-            <div className="flex items-center justify-between border-b border-[#212835] pb-3">
-              <button
-                onClick={() => setStep(1)}
-                className="flex items-center gap-2 text-slate-400 hover:text-white"
-              >
-                <ArrowLeft className="w-5 h-5" />
-                <span className="text-base font-bold text-white">{t('transferAmount')}</span>
-              </button>
-
-              <button
-                onClick={async () => {
-                  setIsRefreshing(true);
-                  await refreshBalances();
-                  setIsRefreshing(false);
-                }}
-                className="flex items-center gap-1.5 text-xs text-slate-400 hover:text-white"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-[#00f0ff]' : ''}`} />
-                <span className="text-[11px]">{t('realTimeClock')}</span>
-              </button>
-            </div>
-
-            {/* Floating Coin & Real-Time Balance Pill */}
+            {/* Token Selector & Balance Header */}
             <div className="flex justify-center">
               <button
                 type="button"
@@ -876,124 +1175,147 @@ export const SendModal: React.FC<SendModalProps> = ({
                   NativeBridge.hapticFeedback('light');
                   setShowTokenSelector(true);
                 }}
-                className="inline-flex items-center gap-2 px-4 py-2 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] hover:border-[#00f0ff]/40 rounded-full shadow-md transition-all group"
+                className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 bg-[#131922] hover:bg-[#18202c] border border-[#212936] rounded-2xl transition-colors group"
               >
-                <CryptoIcon symbol={selectedToken.symbol} logoUrl={selectedToken.logoUrl} address={selectedToken.address} networkId={selectedToken.networkId} size={20} chainBadge={selectedToken.symbol === 'BNB' ? 'BSC' : undefined} />
-                <span className="text-xs font-bold text-white group-hover:text-[#00f0ff] transition-colors">{selectedToken.symbol}:</span>
-                <span className="text-xs text-[#00f0ff] font-mono font-bold">
-                  {availableBalance < 0.0001 && availableBalance > 0 ? availableBalance.toFixed(6) : (selectedToken.balance || availableBalance.toFixed(2))}
+                <CryptoIcon
+                  symbol={selectedToken.symbol}
+                  logoUrl={selectedToken.logoUrl}
+                  address={selectedToken.address}
+                  networkId={selectedToken.networkId}
+                  size={20}
+                />
+                <span className="text-xs font-bold text-white">{selectedToken.symbol}</span>
+                <span className="text-xs text-[#00f0ff] font-mono tabular-nums font-semibold">
+                  {formattedAvailableBalance}
                 </span>
                 <ChevronDown className="w-3.5 h-3.5 text-slate-400 group-hover:text-white" />
               </button>
             </div>
 
-            {/* Big Amount Input Display */}
-            <div className="text-center space-y-1">
-              <div className="text-4xl sm:text-5xl font-extrabold text-white font-mono flex items-center justify-center tracking-tight min-h-[56px]">
-                <span>{amount || '0'}</span>
-                <span className="w-0.5 h-8 bg-[#00f0ff] ml-1 animate-pulse" />
-                <span className="text-slate-400 ml-2 text-2xl font-bold">{selectedToken.symbol}</span>
+            {/* Hero Amount Input */}
+            <div className="text-center space-y-1.5 py-1">
+              <div className="px-2 flex flex-wrap items-baseline justify-center gap-x-2 gap-y-1 min-h-[56px]">
+                <span className={`${heroAmountSizeClass} font-extrabold text-white font-mono tabular-nums tracking-tight break-all leading-tight`}>
+                  {amount || '0'}
+                </span>
+                <span className="text-lg sm:text-xl font-bold text-slate-400">{selectedToken.symbol}</span>
               </div>
-              <div className="text-xs text-slate-400 font-mono">
-                {parseFloat(amount || '0') > 0 ? `≈ ${formattedFiatEstimate}` : `${t('availableBalance')} ${availableBalance < 0.0001 && availableBalance > 0 ? availableBalance.toFixed(6) : (selectedToken.balance || availableBalance.toFixed(2))} ${selectedToken.symbol}`}
+
+              <div className="flex items-center justify-center gap-2 text-xs text-slate-400 font-mono tabular-nums">
+                {parsedAmount > 0 ? (
+                  <span>≈ {formattedFiatEstimate}</span>
+                ) : (
+                  <span>
+                    {t('availableBalance')} {formattedAvailableBalance} {selectedToken.symbol}
+                  </span>
+                )}
+              </div>
+
+              {/* Manual decimal input helper for copy/paste exact dust values */}
+              <div className="pt-1 flex justify-center">
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={amount}
+                  onChange={e => {
+                    const cleaned = e.target.value.replace(/,/g, '.').replace(/[^0-9.]/g, '');
+                    const dots = cleaned.split('.');
+                    if (dots.length > 2) return;
+                    if (dots[1] && dots[1].length > tokenMaxDecimals) return;
+                    setAmount(cleaned);
+                    setError('');
+                  }}
+                  placeholder={isId ? 'Ketik / tempel nominal persis...' : 'Type / paste exact amount...'}
+                  className="w-full max-w-[260px] text-center bg-[#131922]/80 border border-[#212936] focus:border-[#00f0ff]/60 rounded-xl px-3 py-1.5 text-xs text-slate-200 font-mono tabular-nums placeholder:text-slate-500 focus:outline-none"
+                />
               </div>
             </div>
 
-            {/* Details Card: Receiving address & Network */}
-            <div className="p-3.5 bg-[#161c24] border border-[#212835] rounded-3xl space-y-2 shadow-sm">
-              <div
+            {/* Transfer Route & Live Fee Card */}
+            <div className="p-3.5 bg-[#131922] border border-[#212936] rounded-2xl space-y-2.5 text-xs">
+              <button
+                type="button"
                 onClick={() => setStep(1)}
-                className="flex items-center justify-between cursor-pointer text-xs"
+                className="w-full flex items-center justify-between text-left"
               >
                 <span className="text-slate-400">{t('recipient')}</span>
-                <div className="flex items-center gap-1 text-slate-200 font-mono font-semibold">
-                  <span>{formatAddress(toAddress || '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a', 5, 5)}</span>
+                <span className="flex items-center gap-1 text-slate-200 font-mono font-semibold">
+                  <span>{formatAddress(toAddress, 6, 5)}</span>
                   <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
+                </span>
+              </button>
+
+              <div className="flex items-center justify-between pt-2 border-t border-[#212936]">
+                <span className="text-slate-400">{t('activeNetwork')}</span>
+                <div className="flex items-center gap-1.5 text-white font-semibold">
+                  <CryptoIcon
+                    symbol={currentNetwork.currencySymbol}
+                    address={selectedToken.address}
+                    networkId={normalizedModalNetId}
+                    size={15}
+                  />
+                  <span>{currentNetwork.name}</span>
                 </div>
               </div>
 
-              <div className="flex items-center justify-between text-xs pt-1.5 border-t border-[#212835]">
-                <span className="text-slate-400">{t('activeNetwork')}</span>
-                <div className="flex items-center gap-1.5 text-white font-semibold">
-                  <CryptoIcon symbol={selectedToken.symbol === 'BNB' ? 'BSC' : selectedToken.symbol} size={15} />
-                  <span>{selectedToken.symbol === 'BNB' ? 'BNB Smart Chain' : currentNetwork.name}</span>
-                </div>
+              <div className="flex items-center justify-between pt-2 border-t border-[#212936]">
+                <span className="text-slate-400 flex items-center gap-1.5">
+                  <Fuel className="w-3.5 h-3.5 text-slate-400" />
+                  <span>{isId ? 'Estimasi Biaya Gas' : 'Est. Network Fee'}</span>
+                </span>
+                <span className="text-emerald-400 font-mono tabular-nums font-medium">
+                  {formattedFeeText}
+                </span>
               </div>
             </div>
 
-            {/* Quick Percentage Pills */}
+            {/* Percentage Quick Fill */}
             <div className="grid grid-cols-4 gap-2">
               {[25, 50, 75, 100].map(pct => (
                 <button
                   key={pct}
+                  type="button"
                   onClick={() => handlePercent(pct)}
-                  className="py-2 bg-[#161c24] hover:bg-[#1c2430] active:scale-95 border border-[#212835] hover:border-[#00f0ff]/30 rounded-2xl text-xs font-bold text-slate-300 hover:text-[#00f0ff] transition-all text-center"
+                  className="min-h-[44px] bg-[#131922] hover:bg-[#1a222e] active:scale-95 border border-[#212936] hover:border-[#00f0ff]/40 rounded-xl text-xs font-bold text-slate-200 hover:text-[#00f0ff] transition-all text-center tabular-nums"
                 >
-                  {pct}%
+                  {pct === 100 ? 'MAX' : `${pct}%`}
                 </button>
               ))}
             </div>
 
-            {/* 3x4 Custom Numeric Keypad */}
-            <div className="grid grid-cols-3 gap-2 font-mono text-xl font-bold text-white select-none">
+            {/* 3x4 Touch Keypad */}
+            <div className="grid grid-cols-3 gap-2 font-mono text-xl font-bold text-white">
               {['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0'].map(num => (
                 <button
                   key={num}
+                  type="button"
                   onClick={() => handleKeypadPress(num)}
-                  className="py-3 bg-[#161c24] hover:bg-[#1c2430] active:scale-95 border border-[#212835] rounded-2xl flex items-center justify-center transition-all"
+                  className="min-h-[48px] bg-[#131922] hover:bg-[#1a222e] active:scale-95 border border-[#212936] rounded-xl flex items-center justify-center transition-all tabular-nums"
                 >
                   {num}
                 </button>
               ))}
 
-              {/* Backspace Button */}
               <button
+                type="button"
                 onClick={() => handleKeypadPress('backspace')}
-                className="py-3 bg-[#161c24] hover:bg-[#1c2430] active:scale-95 border border-[#212835] rounded-2xl flex items-center justify-center text-slate-300 transition-all"
+                className="min-h-[48px] bg-[#131922] hover:bg-[#1a222e] active:scale-95 border border-[#212936] rounded-xl flex items-center justify-center text-slate-300 transition-all"
               >
                 <Delete className="w-5 h-5" />
               </button>
             </div>
 
             {error && (
-              <div className="text-xs text-rose-400 bg-rose-500/10 p-2.5 rounded-2xl border border-rose-500/20 flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
+              <div className="text-xs text-rose-300 bg-rose-500/10 p-3 rounded-xl border border-rose-500/25 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
                 <span>{error}</span>
               </div>
             )}
 
-            {isSolana && realOnChainSolBalance !== null && realOnChainSolBalance < parseFloat(amount || '0') && (
-              <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-2xl space-y-1 text-xs text-left">
-                <div className="flex items-center gap-1.5 text-amber-300 font-bold text-[11px]">
-                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                  <span>{isId ? 'Info Pengiriman ke Bursa (Bitget):' : 'Exchange Transfer Info (Bitget):'}</span>
-                </div>
-                <p className="text-slate-300 text-[11px] leading-relaxed">
-                  {isId ? (
-                    <>Bursa Bitget hanya dapat menerima transaksi dari saldo <strong>SOL On-Chain Asli</strong> di blockchain Solana Mainnet (Saldo on-chain Anda: <strong>{realOnChainSolBalance.toFixed(4)} SOL</strong>).</>
-                  ) : (
-                    <>Bitget exchange can only receive transactions from genuine <strong>On-Chain SOL</strong> balance on Solana Mainnet (Your on-chain balance: <strong>{realOnChainSolBalance.toFixed(4)} SOL</strong>).</>
-                  )}
-                </p>
-              </div>
-            )}
-
-            {/* Primary CTA: Next */}
             <button
-              onClick={() => {
-                if (!amount || parseFloat(amount) <= 0) {
-                  setError(t('enterValidAmount'));
-                  return;
-                }
-                if (parseFloat(amount) > availableBalance + 0.000001) {
-                  setError(t('insufficientBalanceAlert').replace('{balance}', availableBalance.toString()).replace('{symbol}', selectedToken.symbol));
-                  return;
-                }
-                setError('');
-                NativeBridge.hapticFeedback('medium');
-                setStep(3);
-              }}
-              className="w-full py-4 bg-[#00f0ff] hover:bg-[#00d8e6] active:scale-[0.98] text-black font-extrabold text-base rounded-full shadow-lg shadow-[#00f0ff]/20 transition-all text-center"
+              type="button"
+              onClick={handleContinueFromAmount}
+              className="w-full min-h-[48px] bg-[#00f0ff] hover:bg-[#00d8e6] active:scale-[0.98] text-slate-950 font-bold text-sm rounded-2xl transition-all text-center"
             >
               {t('continueConfirmation')}
             </button>
@@ -1001,138 +1323,101 @@ export const SendModal: React.FC<SendModalProps> = ({
         )}
 
         {/* ========================================================================= */}
-        {/* STEP 3: SEND CONFIRMATION                                                */}
+        {/* STEP 3: REVIEW & CONFIRM                                                  */}
         {/* ========================================================================= */}
         {step === 3 && (
           <div className="space-y-4 flex-1 flex flex-col justify-between animate-fade-in">
-            {/* Header */}
-            <div className="flex items-center justify-between border-b border-[#212835] pb-3">
-              <button
-                onClick={() => setStep(2)}
-                className="flex items-center gap-2 text-slate-400 hover:text-white"
-              >
-                <ArrowLeft className="w-5 h-5" />
-                <span className="text-base font-bold text-white">{t('sendConfirmation')}</span>
-              </button>
-              <div />
-            </div>
-
-            {/* Center Coin Icon & Big Amount */}
-            <div className="text-center space-y-2 py-2">
-              <div className="flex justify-center">
-                <CryptoIcon
-                  symbol={selectedToken.symbol}
-                  logoUrl={selectedToken.logoUrl}
-                  address={selectedToken.address}
-                  networkId={selectedToken.networkId}
-                  size={56}
-                  chainBadge={selectedToken.symbol === 'BNB' ? 'BSC' : undefined}
-                />
-              </div>
-
-              <div className="text-3xl sm:text-4xl font-extrabold text-white font-mono tracking-tight">
-                - {amount} {selectedToken.symbol}
-              </div>
-
-              <div className="text-xs text-slate-400 font-mono">
-                ≈ {formattedFiatEstimate}
-              </div>
-            </div>
-
-            {/* Card 1: Receiving address */}
-            <div className="p-4 bg-[#161c24] border border-[#212835] rounded-3xl space-y-1.5 shadow-sm">
-              <div className="text-xs text-slate-400 font-medium">{t('destinationAddress')}</div>
-              <div className="flex items-start justify-between gap-2">
-                <div className="text-xs text-slate-200 font-mono break-all leading-snug">
-                  {toAddress || (isSolana ? '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU' : '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a')}
+            <div className="space-y-4">
+              {/* Hero Transfer Review */}
+              <div className="p-5 bg-[#131922] border border-[#212936] rounded-2xl text-center space-y-2.5">
+                <div className="flex justify-center">
+                  <CryptoIcon
+                    symbol={selectedToken.symbol}
+                    logoUrl={selectedToken.logoUrl}
+                    address={selectedToken.address}
+                    networkId={selectedToken.networkId}
+                    size={52}
+                  />
                 </div>
-                <button
-                  onClick={() => handleCopy(toAddress || (isSolana ? '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU' : '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a'))}
-                  className="text-slate-400 hover:text-white shrink-0 p-1"
-                >
-                  <Copy className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            {/* Card 2: Sending address & Network fee */}
-            <div className="p-4 bg-[#161c24] border border-[#212835] rounded-3xl space-y-3 shadow-sm">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-400">{t('fromYourWallet')}</span>
-                <div className="flex items-center gap-1.5 text-slate-200 font-mono font-semibold">
-                  <span>{formatAddress(effectiveSenderAddress, 6, 6)}</span>
-                  <button onClick={() => handleCopy(effectiveSenderAddress)} className="text-slate-400 hover:text-white">
-                    <Copy className="w-3.5 h-3.5" />
-                  </button>
+                <div className={`${heroAmountSizeClass} font-extrabold text-white font-mono tabular-nums tracking-tight break-all`}>
+                  -{amount} {selectedToken.symbol}
+                </div>
+                <div className="text-xs text-slate-400 font-mono tabular-nums">
+                  ≈ {formattedFiatEstimate}
                 </div>
               </div>
 
-              <div className="flex items-center justify-between text-xs pt-2 border-t border-[#212835]">
-                <span className="text-slate-400">{t('gasFee')}</span>
-                <div className="flex items-center gap-1 text-emerald-400 font-mono font-semibold">
-                  <span>{`<0.0001 ${selectedToken.symbol} (<$0.01)`}</span>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between text-xs pt-2 border-t border-[#212835]">
-                <span className="text-slate-400">{t('securityVerification')}</span>
-                <div className="flex items-center gap-1 text-[#00f0ff] font-semibold">
-                  <ShieldCheck className="w-4 h-4" />
-                  <span>{t('pinRequired')}</span>
-                </div>
-              </div>
-            </div>
-
-            {error && (
-              <div className="text-xs text-rose-400 bg-rose-500/10 p-3 rounded-2xl border border-rose-500/20">
-                {error}
-              </div>
-            )}
-
-            {isSolana && realOnChainSolBalance !== null && realOnChainSolBalance < parseFloat(amount || '0') && (
-              <div className="p-3.5 bg-amber-500/10 border border-amber-500/30 rounded-2xl space-y-2 text-xs text-left">
-                <div className="flex items-center gap-1.5 text-amber-300 font-bold text-xs">
-                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span>{isId ? 'Perhatian: Transaksi ke Exchange (Bitget)' : 'Notice: Exchange Transfer (Bitget)'}</span>
-                </div>
-                <p className="text-slate-300 text-[11px] leading-relaxed">
-                  {isId ? (
-                    <>Saldo On-Chain akun Solana Anda di blockchain adalah <strong>{realOnChainSolBalance.toFixed(4)} SOL</strong>. Bitget hanya menerima deposit yang disiarkan di blockchain publik Solana Mainnet.</>
-                  ) : (
-                    <>Your Solana account on-chain balance is <strong>{realOnChainSolBalance.toFixed(4)} SOL</strong>. Bitget only accepts deposits broadcast on Solana Mainnet.</>
-                  )}
-                </p>
-                <div className="flex items-center gap-2 pt-1">
+              {/* Recipient Card */}
+              <div className="p-4 bg-[#131922] border border-[#212936] rounded-2xl space-y-1.5">
+                <div className="text-xs text-slate-400 font-medium">{t('destinationAddress')}</div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs text-slate-200 font-mono break-all leading-relaxed">
+                    {toAddress}
+                  </div>
                   <button
                     type="button"
-                    onClick={() => handleCopy(effectiveSenderAddress)}
-                    className="px-3 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-colors"
+                    onClick={() => handleCopy(toAddress, 'rev_to')}
+                    className="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-400 hover:text-white shrink-0"
                   >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>{isId ? 'Salin Alamat Solana Anda' : 'Copy Your Solana Address'}</span>
+                    {copiedKey === 'rev_to' ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
                   </button>
-                  <a
-                    href={`https://solscan.io/account/${effectiveSenderAddress}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="px-3 py-1.5 bg-[#1c2430] hover:bg-[#252e3e] text-slate-300 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition-colors"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    <span>{isId ? 'Cek Solscan' : 'Check Solscan'}</span>
-                  </a>
                 </div>
               </div>
-            )}
 
-            {/* Primary Action Button: Konfirmasi & Masukkan PIN */}
+              {/* Sender & Network Details Card */}
+              <div className="p-4 bg-[#131922] border border-[#212936] rounded-2xl space-y-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">{t('fromYourWallet')}</span>
+                  <div className="flex items-center gap-1.5 text-slate-200 font-mono font-semibold">
+                    <span>{formatAddress(effectiveSenderAddress, 6, 6)}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(effectiveSenderAddress, 'rev_from')}
+                      className="text-slate-400 hover:text-white"
+                    >
+                      {copiedKey === 'rev_from' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between pt-2.5 border-t border-[#212936]">
+                  <span className="text-slate-400">{t('network')}</span>
+                  <span className="text-white font-semibold">{currentNetwork.name}</span>
+                </div>
+
+                <div className="flex items-center justify-between pt-2.5 border-t border-[#212936]">
+                  <span className="text-slate-400">{t('gasFee')}</span>
+                  <span className="text-emerald-400 font-mono tabular-nums font-semibold">
+                    {formattedFeeText}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between pt-2.5 border-t border-[#212936]">
+                  <span className="text-slate-400">{t('securityVerification')}</span>
+                  <div className="flex items-center gap-1 text-[#00f0ff] font-semibold">
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>{t('pinRequired')}</span>
+                  </div>
+                </div>
+              </div>
+
+              {error && (
+                <div className="text-xs text-rose-300 bg-rose-500/10 p-3 rounded-xl border border-rose-500/25 flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span>{error}</span>
+                </div>
+              )}
+            </div>
+
             <button
+              type="button"
               disabled={loading}
               onClick={handleOpenPinVerification}
-              className="w-full py-4 bg-[#00f0ff] hover:bg-[#00d8e6] active:scale-[0.98] text-black font-extrabold text-base rounded-full shadow-lg shadow-[#00f0ff]/20 transition-all text-center flex items-center justify-center gap-2"
+              className="w-full min-h-[48px] bg-[#00f0ff] hover:bg-[#00d8e6] active:scale-[0.98] disabled:opacity-60 text-slate-950 font-bold text-sm rounded-2xl transition-all text-center flex items-center justify-center gap-2"
             >
               {loading ? (
                 <>
-                  <RefreshCw className="w-5 h-5 animate-spin" />
+                  <RefreshCw className="w-4 h-4 animate-spin" />
                   <span>{t('processingTransaction')}</span>
                 </>
               ) : (
@@ -1145,59 +1430,56 @@ export const SendModal: React.FC<SendModalProps> = ({
           </div>
         )}
 
-        {/* Multi-Chain Token Selector Modal */}
+        {/* Token Selector Modal */}
         {showTokenSelector && (
           <TokenSelectModal
             title={isId ? 'Pilih Token untuk Dikirim' : 'Select Token to Send'}
             selectedTokenSymbol={selectedToken.symbol}
-            onSelectToken={(tok) => {
+            onSelectToken={tok => {
               setSelectedToken(tok);
+              setAmount('');
+              setError('');
               setShowTokenSelector(false);
             }}
             onClose={() => setShowTokenSelector(false)}
           />
         )}
 
-        {/* ========================================================================= */}
-        {/* PIN SECURITY VERIFICATION MODAL POPUP                                     */}
-        {/* ========================================================================= */}
+        {/* PIN Verification Modal */}
         {showPinModal && (
           <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 select-none animate-fade-in">
-            <div className="w-full max-w-sm bg-[#161c24] border-t sm:border border-[#212835] rounded-t-[32px] sm:rounded-3xl p-6 space-y-5 shadow-2xl animate-slide-up">
-              
-              {/* Header */}
-              <div className="flex items-center justify-between border-b border-[#212835] pb-3">
+            <div className="w-full max-w-sm bg-[#131922] border-t sm:border border-[#212936] rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-5 shadow-2xl animate-slide-up">
+              <div className="flex items-center justify-between border-b border-[#212936] pb-3">
                 <div className="flex items-center gap-2 text-white font-bold text-base">
                   <ShieldCheck className="w-5 h-5 text-[#00f0ff]" />
                   <span>{t('verifyWalletPin')}</span>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setShowPinModal(false)}
-                  className="w-8 h-8 rounded-full bg-[#1c2430] text-slate-400 hover:text-white flex items-center justify-center"
+                  className="min-w-[40px] min-h-[40px] rounded-xl bg-[#1a222e] text-slate-400 hover:text-white flex items-center justify-center"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              {/* Transfer Details Hint */}
-              <div className="p-3 bg-[#0e1218] border border-[#212835] rounded-2xl text-center space-y-0.5">
+              <div className="p-3 bg-[#0b0f17] border border-[#212936] rounded-2xl text-center space-y-0.5">
                 <div className="text-xs text-slate-400">{t('sendingAssets')}</div>
-                <div className="text-sm font-black text-white font-mono">
+                <div className="text-sm font-bold text-white font-mono tabular-nums break-all">
                   {amount} {selectedToken.symbol}
                 </div>
-                <div className="text-[10px] text-slate-500 font-mono">
-                  {t('to')} {formatAddress(toAddress || '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a', 6, 6)}
+                <div className="text-[11px] text-slate-500 font-mono">
+                  {t('to')} {formatAddress(toAddress, 6, 6)}
                 </div>
               </div>
 
-              {/* Masked PIN Indicator (6 Dots) */}
-              <div className="flex justify-center gap-3 py-2">
+              <div className="flex justify-center gap-3 py-1">
                 {[0, 1, 2, 3, 4, 5].map(idx => (
                   <div
                     key={idx}
-                    className={`w-4 h-4 rounded-full border-2 transition-all ${
+                    className={`w-3.5 h-3.5 rounded-full border-2 transition-all ${
                       pinInput.length > idx
-                        ? 'bg-[#00f0ff] border-[#00f0ff] shadow-md shadow-[#00f0ff]/40 scale-110'
+                        ? 'bg-[#00f0ff] border-[#00f0ff] scale-110'
                         : 'border-slate-600 bg-transparent'
                     }`}
                   />
@@ -1205,40 +1487,40 @@ export const SendModal: React.FC<SendModalProps> = ({
               </div>
 
               {pinError && (
-                <div className="text-center text-xs text-rose-400 font-medium animate-shake">
-                  {pinError}
-                </div>
+                <div className="text-center text-xs text-rose-400 font-medium">{pinError}</div>
               )}
 
-              {/* Custom Numeric PIN Keypad */}
-              <div className="grid grid-cols-3 gap-2.5 font-mono text-xl font-bold text-white pt-1">
+              <div className="grid grid-cols-3 gap-2 font-mono text-xl font-bold text-white">
                 {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(num => (
                   <button
                     key={num}
+                    type="button"
                     disabled={pinLoading}
                     onClick={() => handlePinKeypad(num)}
-                    className="py-3.5 bg-[#1c2430] hover:bg-[#252e3e] active:scale-95 border border-[#2b3749] rounded-2xl flex items-center justify-center transition-all disabled:opacity-50"
+                    className="min-h-[48px] bg-[#1a222e] hover:bg-[#232d3d] active:scale-95 border border-[#283242] rounded-xl flex items-center justify-center transition-all disabled:opacity-50"
                   >
                     {num}
                   </button>
                 ))}
 
-                <div className="flex items-center justify-center text-xs text-slate-500">
+                <div className="min-h-[48px] flex items-center justify-center">
                   <Lock className="w-4 h-4 text-slate-600" />
                 </div>
 
                 <button
+                  type="button"
                   disabled={pinLoading}
                   onClick={() => handlePinKeypad('0')}
-                  className="py-3.5 bg-[#1c2430] hover:bg-[#252e3e] active:scale-95 border border-[#2b3749] rounded-2xl flex items-center justify-center transition-all disabled:opacity-50"
+                  className="min-h-[48px] bg-[#1a222e] hover:bg-[#232d3d] active:scale-95 border border-[#283242] rounded-xl flex items-center justify-center transition-all disabled:opacity-50"
                 >
                   0
                 </button>
 
                 <button
+                  type="button"
                   disabled={pinLoading}
                   onClick={() => handlePinKeypad('backspace')}
-                  className="py-3.5 bg-[#1c2430] hover:bg-[#252e3e] active:scale-95 border border-[#2b3749] rounded-2xl flex items-center justify-center text-slate-300 transition-all disabled:opacity-50"
+                  className="min-h-[48px] bg-[#1a222e] hover:bg-[#232d3d] active:scale-95 border border-[#283242] rounded-xl flex items-center justify-center text-slate-300 transition-all disabled:opacity-50"
                 >
                   <Delete className="w-5 h-5" />
                 </button>
@@ -1253,7 +1535,6 @@ export const SendModal: React.FC<SendModalProps> = ({
             </div>
           </div>
         )}
-
       </div>
     </div>
   );

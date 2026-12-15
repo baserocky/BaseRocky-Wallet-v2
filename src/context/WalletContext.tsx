@@ -5190,15 +5190,27 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const trimmedTo = to.trim();
     const isSolana =
       targetNetworkId === 'solana' ||
-      (token.symbol.toUpperCase() === 'SOL' && (!trimmedTo || isValidSolanaAddress(trimmedTo))) ||
+      (token.symbol.toUpperCase() === 'SOL' && (!token.address || !token.address.startsWith('0x')) && (!trimmedTo || isValidSolanaAddress(trimmedTo))) ||
       (!trimmedTo.startsWith('0x') && isValidSolanaAddress(trimmedTo));
 
     const formatTxDecimalAmount = (rawAmt: string, dec: number): string => {
       const cleaned = String(rawAmt || '').replace(/,/g, '').trim();
-      const n = Number(cleaned);
-      if (!Number.isFinite(n) || n <= 0) return '0';
+      if (!cleaned || cleaned.startsWith('-')) return '0';
       const safeDec = Math.max(0, Math.min(18, Math.floor(dec || 18)));
-      return n.toFixed(safeDec).replace(/\.?0+$/, '') || '0';
+      const normalized = /[eE]/.test(cleaned)
+        ? (Number(cleaned) || 0).toFixed(safeDec)
+        : cleaned;
+      const parts = normalized.split('.');
+      const whole = (parts[0] || '0').replace(/\D/g, '') || '0';
+      const frac = (parts[1] || '').replace(/\D/g, '').slice(0, safeDec);
+      const joined = frac ? `${whole}.${frac}` : whole;
+      return joined.includes('.') ? (joined.replace(/\.?0+$/, '') || '0') : (whole.replace(/^0+(?=\d)/, '') || '0');
+    };
+
+    const formatTrimmedNum = (val: number, maxDec: number): string => {
+      if (!Number.isFinite(val) || val <= 0) return '0';
+      const safeDec = Math.max(0, Math.min(18, maxDec));
+      return val.toFixed(safeDec).replace(/\.?0+$/, '') || '0';
     };
 
     // Global real-time pending toast
@@ -5229,9 +5241,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
 
         const senderSolAddr = deriveSolanaAddress(currentAcc.address);
-        const requiredAmount = parseFloat(amount || '0');
+        const tokenDecimals = Math.max(0, Math.min(9, token.decimals || 9));
+        const cleanSolAmtStr = formatTxDecimalAmount(amount, tokenDecimals);
+        const requiredAmount = parseFloat(cleanSolAmtStr || '0');
 
-        if (isNaN(requiredAmount) || requiredAmount <= 0) {
+        if (!Number.isFinite(requiredAmount) || requiredAmount <= 0) {
           throw new Error(isId ? 'Nominal transfer harus lebih besar dari 0.' : 'Transfer amount must be greater than 0.');
         }
 
@@ -5247,28 +5261,35 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           tokBal > 0 ? tokBal : 0
         );
 
-        if (effectiveBal < requiredAmount && (effectiveBal + 0.000001) < requiredAmount) {
+        const solTolerance = Math.max(1e-9, effectiveBal * 1e-6);
+        if (effectiveBal + solTolerance < requiredAmount) {
           throw new Error(
             isId
-              ? `Saldo ${token.symbol} di jaringan ${network.name} tidak mencukupi. Saldo dompet: ${effectiveBal < 0.0001 ? effectiveBal.toFixed(6) : effectiveBal.toFixed(4)} ${token.symbol}, dibutuhkan: ${amount} ${token.symbol}.`
-              : `Insufficient ${token.symbol} balance on ${network.name}. Wallet balance: ${effectiveBal < 0.0001 ? effectiveBal.toFixed(6) : effectiveBal.toFixed(4)} ${token.symbol}, required: ${amount} ${token.symbol}.`
+              ? `Saldo ${token.symbol} di jaringan ${network.name} tidak mencukupi. Saldo dompet: ${formatTrimmedNum(effectiveBal, tokenDecimals)} ${token.symbol}, dibutuhkan: ${cleanSolAmtStr} ${token.symbol}.`
+              : `Insufficient ${token.symbol} balance on ${network.name}. Wallet balance: ${formatTrimmedNum(effectiveBal, tokenDecimals)} ${token.symbol}, required: ${cleanSolAmtStr} ${token.symbol}.`
           );
         }
 
         // Attempt real Solana on-chain transaction broadcast
         let solanaTxSig = '';
         let isRealSolBroadcast = false;
+        let finalSolAmountStr = cleanSolAmtStr;
+        const isNativeSol =
+          token.isNative ||
+          (token.symbol.toUpperCase() === 'SOL' && (!token.address || !token.address.startsWith('0x')));
 
-        if (token.isNative || token.symbol.toUpperCase() === 'SOL') {
-          if (onChainSolBal >= requiredAmount) {
+        if (isNativeSol) {
+          if (onChainSolBal + 1e-9 >= requiredAmount && onChainSolBal > 0) {
+            const sendArgStr = requiredAmount > onChainSolBal ? formatTrimmedNum(onChainSolBal, 9) : cleanSolAmtStr;
             try {
               const solTx = await sendRealSolanaTransaction(
                 currentAcc.privateKey,
                 cleanTo,
-                requiredAmount
+                sendArgStr
               );
               solanaTxSig = solTx.signature;
               isRealSolBroadcast = true;
+              finalSolAmountStr = sendArgStr;
             } catch (solErr: any) {
               console.error('Real Solana RPC broadcast error:', solErr);
               throw new Error(
@@ -5280,35 +5301,40 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           } else {
             throw new Error(
               isId
-                ? `Saldo On-Chain di Solana Mainnet (${onChainSolBal.toFixed(4)} SOL) tidak mencukupi untuk dikirim ke alamat eksternal (${cleanTo.slice(0, 4)}...${cleanTo.slice(-4)}). Silakan isi dompet Anda dengan SOL asli terlebih dahulu melalui menu 'Terima' (Receive).`
-                : `Insufficient On-Chain SOL balance on Solana Mainnet (${onChainSolBal.toFixed(4)} SOL) to send to (${cleanTo.slice(0, 4)}...${cleanTo.slice(-4)}). Please top up native SOL via Receive first.`
+                ? `Saldo On-Chain di Solana Mainnet (${formatTrimmedNum(onChainSolBal, 9)} SOL) tidak mencukupi untuk mengirim ${cleanSolAmtStr} SOL ke alamat eksternal (${cleanTo.slice(0, 4)}...${cleanTo.slice(-4)}).`
+                : `Insufficient On-Chain SOL balance on Solana Mainnet (${formatTrimmedNum(onChainSolBal, 9)} SOL) to send ${cleanSolAmtStr} SOL to (${cleanTo.slice(0, 4)}...${cleanTo.slice(-4)}).`
             );
           }
         } else if (token.address && isValidSolanaAddress(token.address)) {
           const splInfo = await fetchSolanaSplTokenBalance(token.address, senderSolAddr);
           const onChainSplBal = splInfo?.uiAmount || 0;
-          if (onChainSplBal >= requiredAmount) {
-            if (onChainSolBal < 0.00001) {
+          const splDec = splInfo?.decimals ?? token.decimals ?? 6;
+          if (onChainSplBal + Math.max(1e-9, onChainSplBal * 1e-6) >= requiredAmount && onChainSplBal > 0) {
+            if (onChainSolBal < 0.000005) {
               throw new Error(
                 isId
-                  ? `Saldo gas SOL On-Chain (${onChainSolBal.toFixed(6)} SOL) tidak mencukupi untuk membayar fee jaringan Solana saat mengirim ${token.symbol}.`
-                  : `Insufficient On-Chain SOL gas balance (${onChainSolBal.toFixed(6)} SOL) to cover Solana network fee when sending ${token.symbol}.`
+                  ? `Saldo gas SOL On-Chain (${formatTrimmedNum(onChainSolBal, 9)} SOL) tidak mencukupi untuk membayar biaya jaringan Solana (minimal 0.000005 SOL) saat mengirim ${token.symbol}.`
+                  : `Insufficient On-Chain SOL gas balance (${formatTrimmedNum(onChainSolBal, 9)} SOL) to cover Solana network fee (min 0.000005 SOL) when sending ${token.symbol}.`
               );
             }
+            const sendSplStr = requiredAmount > onChainSplBal
+              ? formatTrimmedNum(onChainSplBal, splDec)
+              : formatTxDecimalAmount(amount, splDec);
             const splTx = await sendRealSolanaSplTransaction(
               currentAcc.privateKey,
               token.address,
               cleanTo,
-              requiredAmount,
-              splInfo?.decimals ?? token.decimals ?? 6
+              sendSplStr,
+              splDec
             );
             solanaTxSig = splTx.signature;
             isRealSolBroadcast = true;
+            finalSolAmountStr = sendSplStr;
           } else {
             throw new Error(
               isId
-                ? `Saldo On-Chain token SPL ${token.symbol} (${onChainSplBal.toFixed(4)} ${token.symbol}) tidak mencukupi untuk broadcast ke Solana Mainnet.`
-                : `Insufficient On-Chain SPL ${token.symbol} balance (${onChainSplBal.toFixed(4)} ${token.symbol}) to broadcast to Solana Mainnet.`
+                ? `Saldo On-Chain token SPL ${token.symbol} (${formatTrimmedNum(onChainSplBal, splDec)} ${token.symbol}) tidak mencukupi untuk broadcast ke Solana Mainnet.`
+                : `Insufficient On-Chain SPL ${token.symbol} balance (${formatTrimmedNum(onChainSplBal, splDec)} ${token.symbol}) to broadcast to Solana Mainnet.`
             );
           }
         } else {
@@ -5324,13 +5350,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           hash: solanaTxSig,
           from: senderSolAddr,
           to: cleanTo,
-          amount,
+          amount: finalSolAmountStr,
           symbol: token.symbol,
           type: 'send',
           status: 'confirmed',
           timestamp: Date.now(),
           networkId: 'solana',
-          gasFee: '<0.000005 SOL',
+          gasFee: '0.000005 SOL',
           explorerUrl: `https://solscan.io/tx/${solanaTxSig}`,
           isOnChain: isRealSolBroadcast,
           settlementType: isRealSolBroadcast ? 'onchain' : 'internal',
@@ -5346,32 +5372,26 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         updateToast(toastId, {
           type: 'success',
           title: isId ? 'Transfer Berhasil Dikirim!' : 'Transfer Sent Successfully!',
-          message: isId ? `Berhasil mengirim ${amount} ${token.symbol} di ${network.name}` : `Sent ${amount} ${token.symbol} on ${network.name}`,
+          message: isId ? `Berhasil mengirim ${finalSolAmountStr} ${token.symbol} di ${network.name}` : `Sent ${finalSolAmountStr} ${token.symbol} on ${network.name}`,
           txHash: solanaTxSig,
           explorerUrl: `https://solscan.io/tx/${solanaTxSig}`,
           duration: 6000
         });
 
         NotificationService.addNotification({
-          title: isId ? `Transfer Terkirim: -${amount} ${token.symbol}` : `Transfer Sent: -${amount} ${token.symbol}`,
+          title: isId ? `Transfer Terkirim: -${finalSolAmountStr} ${token.symbol}` : `Transfer Sent: -${finalSolAmountStr} ${token.symbol}`,
           body: isId ? `Berhasil dikirim ke ${cleanTo.slice(0, 6)}...${cleanTo.slice(-4)} (${network.name})` : `Sent to ${cleanTo.slice(0, 6)}...${cleanTo.slice(-4)} (${network.name})`,
           category: 'tx',
           type: 'tx_outgoing',
-          amount: `-${amount} ${token.symbol}`,
+          amount: `-${finalSolAmountStr} ${token.symbol}`,
           txHash: solanaTxSig,
           networkId: 'solana'
         });
 
-        const newBalNum = Math.max(0, effectiveBal - requiredAmount);
-        const newBalStr = newBalNum === 0
-          ? '0.00'
-          : newBalNum < 0.0001
-          ? newBalNum.toFixed(8).replace(/\.?0+$/, '')
-          : newBalNum < 1
-          ? newBalNum.toFixed(6).replace(/\.?0+$/, '')
-          : newBalNum.toFixed(4).replace(/\.?0+$/, '');
+        const newBalNum = Math.max(0, effectiveBal - parseFloat(finalSolAmountStr || '0'));
+        const newBalStr = newBalNum === 0 ? '0' : formatTrimmedNum(newBalNum, tokenDecimals);
 
-        if (token.isNative || token.symbol.toUpperCase() === 'SOL') {
+        if (isNativeSol) {
           updateCachedSolanaBalance(senderSolAddr, newBalStr);
           updateCachedSolanaBalance(currentAcc.address, newBalStr);
         }
@@ -5411,14 +5431,18 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     // ------------------------------------------------------------------------
-    // EVM SEND TRANSACTION LOGIC (MULTI-CHAIN + SERVER RELAY + RPC FALLBACK)
+    // EVM SEND TRANSACTION LOGIC (MULTI-CHAIN + REAL GAS SWEEP + RPC FALLBACK)
     // ------------------------------------------------------------------------
     const speedMultiplier = gasSpeed === 'fast' ? 1.25 : gasSpeed === 'slow' ? 0.9 : 1.0;
     let txResponse: ethers.TransactionResponse;
     let isRealEvmBroadcast = false;
     let resolvedEffectiveBal = 0;
+    let actualSentAmountStr = formatTxDecimalAmount(amount, token.decimals || 18);
+    let actualGasFeeLabel = `<0.0001 ${network.currencySymbol}`;
 
-    const buildChainFeeOverrides = async (provider: ethers.JsonRpcProvider): Promise<Record<string, any>> => {
+    const buildChainFeeOverrides = async (
+      provider: ethers.JsonRpcProvider
+    ): Promise<{ overrides: Record<string, any>; minGasPriceWei: bigint }> => {
       const fd = await provider.getFeeData().catch(() => null);
       const chainId = network.chainId || 1;
       const forceLegacy = targetNetworkId === 'bsc' || chainId === 56 || targetNetworkId === 'fantom' || chainId === 250 || !fd?.maxFeePerGas;
@@ -5433,42 +5457,51 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           chainId === 137 ? '25' :
           chainId === 43114 ? '25' :
           chainId === 56 ? '0.1' :
-          '0.05';
+          '0.01';
         const fallbackGwei =
           chainId === 137 ? '35' :
           chainId === 43114 ? '25' :
           chainId === 56 ? '1' :
-          chainId === 1 ? '5' :
-          '0.1';
+          chainId === 1 ? '3' :
+          '0.05';
         const floorWei = ethers.parseUnits(minGwei, 'gwei');
         const baseGasPrice = fd?.gasPrice && fd.gasPrice > 0n ? fd.gasPrice : ethers.parseUnits(fallbackGwei, 'gwei');
+        const minPrice = baseGasPrice > floorWei ? baseGasPrice : floorWei;
         const scaled = scaleBigInt(baseGasPrice, speedMultiplier);
         return {
-          type: 0,
-          gasPrice: scaled > floorWei ? scaled : floorWei
+          overrides: {
+            type: 0,
+            gasPrice: scaled > floorWei ? scaled : floorWei
+          },
+          minGasPriceWei: minPrice
         };
       }
 
       const priorityFloor =
         chainId === 137 ? ethers.parseUnits('25', 'gwei') :
-        chainId === 43114 ? ethers.parseUnits('1.5', 'gwei') :
-        ethers.parseUnits('0.001', 'gwei');
+        chainId === 43114 ? ethers.parseUnits('1', 'gwei') :
+        ethers.parseUnits('0.0001', 'gwei');
 
       let maxPriority = fd?.maxPriorityFeePerGas && fd.maxPriorityFeePerGas > 0n
         ? scaleBigInt(fd.maxPriorityFeePerGas, speedMultiplier)
         : priorityFloor;
       if (maxPriority < priorityFloor) maxPriority = priorityFloor;
 
+      const liveBaseGas = fd?.gasPrice && fd.gasPrice > 0n ? fd.gasPrice : maxPriority;
       let maxFee = fd?.maxFeePerGas && fd.maxFeePerGas > 0n
         ? scaleBigInt(fd.maxFeePerGas, speedMultiplier)
-        : (fd?.gasPrice && fd.gasPrice > 0n ? scaleBigInt(fd.gasPrice, speedMultiplier) : maxPriority * 2n);
+        : scaleBigInt(liveBaseGas, speedMultiplier);
       if (maxFee < maxPriority) {
-        maxFee = maxPriority + (maxPriority / 2n);
+        maxFee = maxPriority + (maxPriority / 4n);
       }
 
+      const minRealisticPrice = liveBaseGas > priorityFloor ? liveBaseGas : priorityFloor;
       return {
-        maxFeePerGas: maxFee,
-        maxPriorityFeePerGas: maxPriority
+        overrides: {
+          maxFeePerGas: maxFee,
+          maxPriorityFeePerGas: maxPriority
+        },
+        minGasPriceWei: minRealisticPrice
       };
     };
 
@@ -5482,7 +5515,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         );
       }
 
-      const requiredAmount = parseFloat(amount || '0');
+      const evmTokenDec = Math.max(0, Math.min(18, token.decimals || 18));
+      const cleanReqAmtStr = formatTxDecimalAmount(amount, evmTokenDec);
+      const requiredAmount = parseFloat(cleanReqAmtStr || '0');
       if (!Number.isFinite(requiredAmount) || requiredAmount <= 0) {
         throw new Error(isId ? 'Nominal transfer harus lebih besar dari 0.' : 'Transfer amount must be greater than 0.');
       }
@@ -5502,65 +5537,142 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
       resolvedEffectiveBal = effectiveBal;
 
-      if (effectiveBal < requiredAmount && (effectiveBal + 0.000001) < requiredAmount) {
+      const evmTolerance = Math.max(1e-18, effectiveBal * 1e-6);
+      if (effectiveBal + evmTolerance < requiredAmount) {
         throw new Error(
           isId
-            ? `Saldo ${token.symbol} di jaringan ${network.name} tidak mencukupi. Saldo aktual dompet: ${effectiveBal.toFixed(4)} ${token.symbol}, dibutuhkan: ${amount} ${token.symbol}.`
-            : `Insufficient ${token.symbol} balance on ${network.name}. Wallet balance: ${effectiveBal.toFixed(4)} ${token.symbol}, required: ${amount} ${token.symbol}.`
+            ? `Saldo ${token.symbol} di jaringan ${network.name} tidak mencukupi. Saldo aktual dompet: ${formatTrimmedNum(effectiveBal, evmTokenDec)} ${token.symbol}, dibutuhkan: ${cleanReqAmtStr} ${token.symbol}.`
+            : `Insufficient ${token.symbol} balance on ${network.name}. Wallet balance: ${formatTrimmedNum(effectiveBal, evmTokenDec)} ${token.symbol}, required: ${cleanReqAmtStr} ${token.symbol}.`
         );
       }
 
       if (token.isNative) {
-        const cleanAmtStr = formatTxDecimalAmount(amount, token.decimals || 18);
-        const valueWei = ethers.parseEther(cleanAmtStr);
+        const requestedWei = ethers.parseEther(cleanReqAmtStr);
+        if (requestedWei <= 0n) {
+          throw new Error(isId ? 'Nominal transfer native terlalu kecil (< 1 wei).' : 'Native transfer amount is below 1 wei.');
+        }
 
         txResponse = await executeWithRpcFallback(targetNetworkId, async (provider) => {
           const signer = new ethers.Wallet(currentAcc.privateKey, provider);
-          const [liveBalWei, feeOverrides, nonce] = await Promise.all([
+          const [liveBalWei, feePack, nonce] = await Promise.all([
             provider.getBalance(currentAcc.address),
             buildChainFeeOverrides(provider),
             provider.getTransactionCount(currentAcc.address, 'pending')
           ]);
 
-          if (liveBalWei < valueWei) {
-            const availStr = Number(ethers.formatEther(liveBalWei)).toFixed(6).replace(/\.?0+$/, '') || '0';
+          if (liveBalWei <= 0n) {
             throw new Error(
               isId
-                ? `Saldo on-chain ${network.currencySymbol} di jaringan ${network.name} (${availStr} ${network.currencySymbol}) tidak mencukupi untuk mengirim ${cleanAmtStr} ${network.currencySymbol} + biaya gas.`
-                : `Insufficient on-chain ${network.currencySymbol} balance on ${network.name} (${availStr} ${network.currencySymbol}) to send ${cleanAmtStr} ${network.currencySymbol} + gas fee.`
+                ? `Saldo on-chain ${network.currencySymbol} di jaringan ${network.name} kosong (0 ${network.currencySymbol}).`
+                : `On-chain ${network.currencySymbol} balance on ${network.name} is empty (0 ${network.currencySymbol}).`
             );
+          }
+
+          // Clamp tiny proportional float rounding drift (up to 0.1%)
+          let sendValueWei = requestedWei;
+          if (sendValueWei > liveBalWei) {
+            if ((sendValueWei - liveBalWei) * 1000n <= liveBalWei) {
+              sendValueWei = liveBalWei;
+            } else {
+              const availStr = formatTrimmedNum(Number(ethers.formatEther(liveBalWei)), 12);
+              throw new Error(
+                isId
+                  ? `Saldo on-chain ${network.currencySymbol} di jaringan ${network.name} (${availStr} ${network.currencySymbol}) tidak mencukupi untuk mengirim ${cleanReqAmtStr} ${network.currencySymbol}.`
+                  : `Insufficient on-chain ${network.currencySymbol} balance on ${network.name} (${availStr} ${network.currencySymbol}) to send ${cleanReqAmtStr} ${network.currencySymbol}.`
+              );
+            }
           }
 
           let estimatedGas = targetNetworkId === 'arbitrum' ? 65000n : 21000n;
           try {
+            const probeVal = sendValueWei < liveBalWei ? sendValueWei : (liveBalWei > 1n ? liveBalWei / 2n : 1n);
             const est = await provider.estimateGas({
               from: currentAcc.address,
               to: trimmedTo,
-              value: valueWei
+              value: probeVal
             });
-            estimatedGas = est > 21000n ? (est * 120n) / 100n : 21000n;
+            estimatedGas = est > 21000n ? (est * 105n) / 100n : 21000n;
           } catch {
             estimatedGas = targetNetworkId === 'arbitrum' ? 65000n : 21000n;
           }
 
-          const effectivePriceWei: bigint = feeOverrides.gasPrice || feeOverrides.maxFeePerGas || 0n;
-          const estimatedGasCostWei = estimatedGas * effectivePriceWei;
-          if (valueWei + estimatedGasCostWei > liveBalWei) {
-            const totalNeeded = Number(ethers.formatEther(valueWei + estimatedGasCostWei)).toFixed(6);
-            const availStr = Number(ethers.formatEther(liveBalWei)).toFixed(6);
+          let txOverrides = { ...feePack.overrides };
+          const minGasCostWei = estimatedGas * feePack.minGasPriceWei;
+          if (liveBalWei <= minGasCostWei) {
+            const availStr = formatTrimmedNum(Number(ethers.formatEther(liveBalWei)), 12);
+            const needGasStr = formatTrimmedNum(Number(ethers.formatEther(minGasCostWei)), 12);
             throw new Error(
               isId
-                ? `Saldo on-chain ${network.currencySymbol} (${availStr}) tidak cukup untuk membayar nominal + biaya gas jaringan ${network.name} (total dibutuhkan ~${totalNeeded} ${network.currencySymbol}). Kurangi nominal sedikit untuk menyisakan gas.`
-                : `On-chain ${network.currencySymbol} balance (${availStr}) is insufficient to cover amount + ${network.name} gas fee (total ~${totalNeeded} ${network.currencySymbol}). Reduce amount slightly to leave room for gas.`
+                ? `Saldo on-chain ${network.currencySymbol} (${availStr}) lebih kecil dari biaya gas minimum jaringan ${network.name} (~${needGasStr} ${network.currencySymbol}).`
+                : `On-chain ${network.currencySymbol} balance (${availStr}) is below minimum ${network.name} network gas (~${needGasStr} ${network.currencySymbol}).`
             );
           }
 
+          let currentMaxPriceWei: bigint = txOverrides.gasPrice || txOverrides.maxFeePerGas || feePack.minGasPriceWei;
+          let maxGasCostWei = estimatedGas * currentMaxPriceWei;
+
+          if (sendValueWei + maxGasCostWei > liveBalWei) {
+            // Check if user wants a MAX / near-full sweep OR if capping inflated EIP-1559 maxFeePerGas lets the exact amount through
+            const isMaxOrNearMax =
+              sendValueWei === liveBalWei ||
+              sendValueWei + minGasCostWei > liveBalWei ||
+              sendValueWei * 1000n >= liveBalWei * 990n;
+
+            if (sendValueWei + minGasCostWei <= liveBalWei && !isMaxOrNearMax) {
+              // Tight-fit the maxFeePerGas / gasPrice ceiling so exact sendValueWei goes through while still >= minGasPriceWei
+              const affordablePrice = (liveBalWei - sendValueWei) / estimatedGas;
+              const clampedPrice = affordablePrice >= feePack.minGasPriceWei ? affordablePrice : feePack.minGasPriceWei;
+              if (txOverrides.gasPrice !== undefined) {
+                txOverrides.gasPrice = clampedPrice;
+              } else {
+                txOverrides.maxFeePerGas = clampedPrice;
+                if (txOverrides.maxPriorityFeePerGas && txOverrides.maxPriorityFeePerGas > clampedPrice) {
+                  txOverrides.maxPriorityFeePerGas = clampedPrice;
+                }
+              }
+              currentMaxPriceWei = clampedPrice;
+              maxGasCostWei = estimatedGas * currentMaxPriceWei;
+            } else {
+              // Auto-sweep maximum sendable native balance after reserving realistic gas
+              const gasReserve = liveBalWei > maxGasCostWei ? maxGasCostWei : minGasCostWei;
+              if (liveBalWei <= maxGasCostWei && liveBalWei > minGasCostWei) {
+                const clampedPrice = feePack.minGasPriceWei;
+                if (txOverrides.gasPrice !== undefined) {
+                  txOverrides.gasPrice = clampedPrice;
+                } else {
+                  txOverrides.maxFeePerGas = clampedPrice;
+                  if (txOverrides.maxPriorityFeePerGas && txOverrides.maxPriorityFeePerGas > clampedPrice) {
+                    txOverrides.maxPriorityFeePerGas = clampedPrice;
+                  }
+                }
+                currentMaxPriceWei = clampedPrice;
+                maxGasCostWei = estimatedGas * currentMaxPriceWei;
+              }
+              sendValueWei = liveBalWei - gasReserve;
+            }
+          }
+
+          if (sendValueWei <= 0n || sendValueWei + estimatedGas * (txOverrides.gasPrice || txOverrides.maxFeePerGas || 0n) > liveBalWei) {
+            const totalNeeded = formatTrimmedNum(Number(ethers.formatEther(sendValueWei + maxGasCostWei)), 12);
+            const availStr = formatTrimmedNum(Number(ethers.formatEther(liveBalWei)), 12);
+            throw new Error(
+              isId
+                ? `Saldo on-chain ${network.currencySymbol} (${availStr}) tidak cukup untuk nominal + biaya gas jaringan ${network.name} (~${totalNeeded} ${network.currencySymbol}).`
+                : `On-chain ${network.currencySymbol} balance (${availStr}) is insufficient for amount + ${network.name} gas fee (~${totalNeeded} ${network.currencySymbol}).`
+            );
+          }
+
+          const finalEthStr = ethers.formatEther(sendValueWei).replace(/\.?0+$/, '') || '0';
+          actualSentAmountStr = finalEthStr;
+          const estFeeNum = Number(ethers.formatEther(estimatedGas * (txOverrides.gasPrice || feePack.minGasPriceWei)));
+          actualGasFeeLabel = `${formatTrimmedNum(estFeeNum, 10)} ${network.currencySymbol}`;
+
           const txData: any = {
             to: trimmedTo,
-            value: valueWei,
+            value: sendValueWei,
             nonce,
             gasLimit: estimatedGas,
-            ...feeOverrides
+            ...txOverrides
           };
 
           const sentTx = await signer.sendTransaction(txData);
@@ -5575,19 +5687,22 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               : `Invalid token smart contract address for ${token.symbol} on ${network.name}.`
           );
         }
-        const decimals = token.decimals || 18;
+        const decimals = evmTokenDec;
         const cleanAmtStr = formatTxDecimalAmount(amount, decimals);
-        const tokenUnits = ethers.parseUnits(cleanAmtStr, decimals);
+        let tokenUnits = ethers.parseUnits(cleanAmtStr, decimals);
+        if (tokenUnits <= 0n) {
+          throw new Error(isId ? 'Nominal token terlalu kecil (< 1 unit terkecil token).' : 'Token amount is smaller than 1 smallest unit.');
+        }
+
         const erc20Interface = new ethers.Interface([
           'function transfer(address to, uint256 amount) returns (bool)',
           'function balanceOf(address owner) view returns (uint256)'
         ]);
-        const data = erc20Interface.encodeFunctionData('transfer', [trimmedTo, tokenUnits]);
 
         txResponse = await executeWithRpcFallback(targetNetworkId, async (provider) => {
           const signer = new ethers.Wallet(currentAcc.privateKey, provider);
           const tokenContract = new ethers.Contract(token.address, erc20Interface, provider);
-          const [liveNativeWei, liveTokenBal, feeOverrides, nonce] = await Promise.all([
+          const [liveNativeWei, liveTokenBal, feePack, nonce] = await Promise.all([
             provider.getBalance(currentAcc.address),
             tokenContract.balanceOf(currentAcc.address).catch(() => null),
             buildChainFeeOverrides(provider),
@@ -5595,12 +5710,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ]);
 
           if (liveTokenBal !== null && liveTokenBal < tokenUnits) {
-            const availTok = Number(ethers.formatUnits(liveTokenBal, decimals)).toFixed(4).replace(/\.?0+$/, '') || '0';
-            throw new Error(
-              isId
-                ? `Saldo on-chain token ${token.symbol} di jaringan ${network.name} (${availTok} ${token.symbol}) tidak mencukupi untuk transfer ${cleanAmtStr} ${token.symbol}.`
-                : `Insufficient on-chain ${token.symbol} balance on ${network.name} (${availTok} ${token.symbol}) to transfer ${cleanAmtStr} ${token.symbol}.`
-            );
+            if ((tokenUnits - liveTokenBal) * 1000n <= liveTokenBal) {
+              tokenUnits = liveTokenBal;
+            } else {
+              const availTok = formatTrimmedNum(Number(ethers.formatUnits(liveTokenBal, decimals)), Math.min(12, decimals));
+              throw new Error(
+                isId
+                  ? `Saldo on-chain token ${token.symbol} di jaringan ${network.name} (${availTok} ${token.symbol}) tidak mencukupi untuk transfer ${cleanAmtStr} ${token.symbol}.`
+                  : `Insufficient on-chain ${token.symbol} balance on ${network.name} (${availTok} ${token.symbol}) to transfer ${cleanAmtStr} ${token.symbol}.`
+              );
+            }
           }
           if (liveNativeWei === 0n) {
             throw new Error(
@@ -5610,6 +5729,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             );
           }
 
+          const data = erc20Interface.encodeFunctionData('transfer', [trimmedTo, tokenUnits]);
           let estimatedGas = targetNetworkId === 'arbitrum' ? 140000n : 85000n;
           try {
             const est = await provider.estimateGas({
@@ -5617,17 +5737,37 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               to: token.address,
               data
             });
-            estimatedGas = (est * 125n) / 100n;
+            estimatedGas = (est * 115n) / 100n;
           } catch {
             estimatedGas = targetNetworkId === 'arbitrum' ? 140000n : 85000n;
           }
+
+          const txOverrides = { ...feePack.overrides };
+          const maxPrice: bigint = txOverrides.gasPrice || txOverrides.maxFeePerGas || feePack.minGasPriceWei;
+          if (liveNativeWei < estimatedGas * maxPrice && liveNativeWei >= estimatedGas * feePack.minGasPriceWei) {
+            const affordablePrice = liveNativeWei / estimatedGas;
+            const clamped = affordablePrice >= feePack.minGasPriceWei ? affordablePrice : feePack.minGasPriceWei;
+            if (txOverrides.gasPrice !== undefined) {
+              txOverrides.gasPrice = clamped;
+            } else {
+              txOverrides.maxFeePerGas = clamped;
+              if (txOverrides.maxPriorityFeePerGas && txOverrides.maxPriorityFeePerGas > clamped) {
+                txOverrides.maxPriorityFeePerGas = clamped;
+              }
+            }
+          }
+
+          const finalTokStr = ethers.formatUnits(tokenUnits, decimals).replace(/\.?0+$/, '') || '0';
+          actualSentAmountStr = finalTokStr;
+          const estFeeNum = Number(ethers.formatEther(estimatedGas * (txOverrides.gasPrice || feePack.minGasPriceWei)));
+          actualGasFeeLabel = `${formatTrimmedNum(estFeeNum, 10)} ${network.currencySymbol}`;
 
           const txData: any = {
             to: token.address,
             data,
             nonce,
             gasLimit: estimatedGas,
-            ...feeOverrides
+            ...txOverrides
           };
 
           const sentTx = await signer.sendTransaction(txData);
@@ -5687,13 +5827,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       hash: txResponse.hash,
       from: currentAcc.address,
       to: trimmedTo,
-      amount,
+      amount: actualSentAmountStr,
       symbol: token.symbol,
       type: 'send',
       status: 'confirmed',
       timestamp: Date.now(),
       networkId: targetNetworkId,
-      gasFee: `<0.0001 ${network.currencySymbol}`,
+      gasFee: actualGasFeeLabel,
       explorerUrl: `${explorerBase}/tx/${txResponse.hash}`,
       isOnChain: isRealEvmBroadcast,
       settlementType: isRealEvmBroadcast ? 'onchain' : 'internal',
@@ -5709,18 +5849,18 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     updateToast(toastId, {
       type: 'success',
       title: isId ? 'Transfer Berhasil Dikirim!' : 'Transfer Sent Successfully!',
-      message: isId ? `Berhasil mengirim ${amount} ${token.symbol} di ${network.name}` : `Sent ${amount} ${token.symbol} on ${network.name}`,
+      message: isId ? `Berhasil mengirim ${actualSentAmountStr} ${token.symbol} di ${network.name}` : `Sent ${actualSentAmountStr} ${token.symbol} on ${network.name}`,
       txHash: txResponse.hash,
       explorerUrl: `${explorerBase}/tx/${txResponse.hash}`,
       duration: 6000
     });
 
     NotificationService.addNotification({
-      title: isId ? `Transfer Terkirim: -${amount} ${token.symbol}` : `Transfer Sent: -${amount} ${token.symbol}`,
+      title: isId ? `Transfer Terkirim: -${actualSentAmountStr} ${token.symbol}` : `Transfer Sent: -${actualSentAmountStr} ${token.symbol}`,
       body: isId ? `Berhasil dikirim ke ${trimmedTo.slice(0, 6)}...${trimmedTo.slice(-4)} (${network.name})` : `Sent to ${trimmedTo.slice(0, 6)}...${trimmedTo.slice(-4)} (${network.name})`,
       category: 'tx',
       type: 'tx_outgoing',
-      amount: `-${amount} ${token.symbol}`,
+      amount: `-${actualSentAmountStr} ${token.symbol}`,
       txHash: txResponse.hash,
       networkId: targetNetworkId
     });
@@ -5730,10 +5870,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const activeAccAddr = activeAcc?.address ? ethers.getAddress(activeAcc.address) : (activeAccountId || 'default_account');
 
     const baseBal = Math.max(resolvedEffectiveBal, parseFloat(token.balance || '0'));
-    const nextBalNum = Math.max(0, baseBal - parseFloat(amount || '0'));
+    const nextBalNum = Math.max(0, baseBal - parseFloat(actualSentAmountStr || '0'));
     const newBalStr = nextBalNum === 0
-      ? '0.00'
-      : nextBalNum.toFixed(token.decimals <= 6 ? 4 : 6).replace(/\.?0+$/, '') || '0.00';
+      ? '0'
+      : formatTrimmedNum(nextBalNum, Math.min(12, token.decimals || 12));
     saveAccountTokenBalance(activeAccAddr, targetNetworkId, token.symbol, newBalStr);
 
     setTokens(prev =>

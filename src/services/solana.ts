@@ -3,7 +3,7 @@
  * Provides real Solana JSON-RPC endpoints, Base58 encoding/decoding,
  * deterministic address derivation, and SPL token balance queries.
  */
-import { Connection, PublicKey, Transaction, TransactionInstruction, SystemProgram, Keypair, LAMPORTS_PER_SOL } from '@solana/web3.js';
+import { Connection, PublicKey, Transaction, TransactionInstruction, SystemProgram, Keypair, LAMPORTS_PER_SOL, SendTransactionError } from '@solana/web3.js';
 import { getStoredAppLanguage } from './i18n';
 
 // Base58 Alphabet for Solana
@@ -435,10 +435,10 @@ export async function fetchSolanaNativeBalance(address: string): Promise<string>
       const sol = result.value / 1e9;
       if (sol > 0) {
         const formatted = sol < 0.0001
-          ? sol.toFixed(8).replace(/\.?0+$/, '')
+          ? sol.toFixed(9).replace(/\.?0+$/, '')
           : sol < 1
-          ? sol.toFixed(6).replace(/\.?0+$/, '')
-          : sol.toFixed(4).replace(/\.?0+$/, '');
+          ? sol.toFixed(7).replace(/\.?0+$/, '')
+          : sol.toFixed(5).replace(/\.?0+$/, '');
         verifiedSolanaBalances.set(solAddress, formatted);
         return formatted;
       } else {
@@ -735,10 +735,77 @@ function isDeterministicSolanaError(err: any): boolean {
   return (
     msg.includes('insufficient lamports') ||
     msg.includes('insufficient funds') ||
+    msg.includes('insufficient balance') ||
     msg.includes('attempt to debit an account') ||
     msg.includes('custom program error') ||
-    msg.includes('accountnotfound')
+    msg.includes('accountnotfound') ||
+    msg.includes('rent-exempt') ||
+    msg.includes('rent exempt') ||
+    msg.includes('saldo sol') ||
+    msg.includes('saldo gas') ||
+    msg.includes('alamat tujuan')
   );
+}
+
+function decimalToRawUnits(amount: number | string, decimals: number): bigint {
+  const safeDec = Math.max(0, Math.min(18, Math.floor(decimals)));
+  const rawStr = typeof amount === 'number'
+    ? amount.toFixed(safeDec)
+    : String(amount || '').replace(/,/g, '').trim();
+  if (!rawStr || rawStr.startsWith('-')) return 0n;
+  // Handle scientific notation if string passed in exponential form
+  const normalized = /[eE]/.test(rawStr)
+    ? (Number(rawStr) || 0).toFixed(safeDec)
+    : rawStr;
+  const parts = normalized.split('.');
+  const whole = (parts[0] || '0').replace(/\D/g, '') || '0';
+  const fracRaw = (parts[1] || '').replace(/\D/g, '');
+  const fracPadded = (fracRaw + '0'.repeat(safeDec)).slice(0, safeDec);
+  try {
+    return BigInt(whole) * (10n ** BigInt(safeDec)) + BigInt(fracPadded || '0');
+  } catch {
+    return 0n;
+  }
+}
+
+async function formatSolanaSimulationError(err: any, connection?: Connection): Promise<Error> {
+  const isId = getStoredAppLanguage() === 'id';
+  let logs: string[] = Array.isArray(err?.logs) ? err.logs : [];
+  if ((!logs || logs.length === 0) && connection && typeof err?.getLogs === 'function') {
+    try {
+      const fetchedLogs = await err.getLogs(connection);
+      if (Array.isArray(fetchedLogs)) logs = fetchedLogs;
+    } catch {}
+  } else if ((!logs || logs.length === 0) && err instanceof SendTransactionError && connection) {
+    try {
+      const fetchedLogs = await err.getLogs(connection);
+      if (Array.isArray(fetchedLogs)) logs = fetchedLogs;
+    } catch {}
+  }
+
+  const rawMsg = String(err?.message || err || '');
+  const combined = `${rawMsg}\n${logs.join('\n')}`.toLowerCase();
+
+  if (combined.includes('insufficient funds for rent') || combined.includes('rent')) {
+    return new Error(
+      isId
+        ? 'Saldo tujuan atau biaya rent Solana tidak mencukupi. Alamat Solana baru (0 SOL) membutuhkan minimal ~0.000891 SOL untuk aktivasi akun, sedangkan alamat yang sudah aktif bisa menerima mulai dari 0.000000001 SOL.'
+        : 'Insufficient funds for Solana account rent. A brand-new empty Solana address (0 SOL) requires at least ~0.000891 SOL to initialize, whereas active addresses can receive any amount down to 0.000000001 SOL.'
+    );
+  }
+  if (combined.includes('insufficient lamports') || combined.includes('attempt to debit an account') || combined.includes('insufficient funds')) {
+    return new Error(
+      isId
+        ? 'Saldo SOL di jaringan Solana tidak mencukupi untuk nominal transfer ditambah biaya transaksi jaringan (0.000005 SOL).'
+        : 'Insufficient SOL balance on Solana to cover transfer amount plus network transaction fee (0.000005 SOL).'
+    );
+  }
+
+  const cleanMsg = rawMsg
+    .replace(/Catch the `SendTransactionError` and call `getLogs\(\)` on it for full details\.?/gi, '')
+    .trim();
+  const logHint = logs.length > 0 ? ` (${logs[logs.length - 1]})` : '';
+  return new Error(`${cleanMsg || (isId ? 'Simulasi transaksi Solana gagal.' : 'Solana transaction simulation failed.')}${logHint}`);
 }
 
 /**
@@ -747,14 +814,19 @@ function isDeterministicSolanaError(err: any): boolean {
 export async function sendRealSolanaTransaction(
   senderPrivateKeyHex: string,
   toSolanaAddress: string,
-  amountSol: number
+  amountSol: number | string
 ): Promise<{ signature: string; explorerUrl: string }> {
+  const isId = getStoredAppLanguage() === 'id';
   const cleanTo = toSolanaAddress.trim();
   const keypair = getSolanaKeypairFromPrivateKey(senderPrivateKeyHex);
   const toPubkey = new PublicKey(cleanTo);
-  const lamports = Math.round(amountSol * LAMPORTS_PER_SOL);
-  if (!Number.isFinite(lamports) || lamports <= 0) {
-    throw new Error(getStoredAppLanguage() === 'id' ? 'Nominal lamports SOL tidak valid.' : 'Invalid SOL lamports amount.');
+  const requestedLamportsBig = decimalToRawUnits(amountSol, 9);
+  if (requestedLamportsBig <= 0n) {
+    throw new Error(isId ? 'Nominal SOL harus minimal 0.000000001 SOL (1 lamport).' : 'SOL amount must be at least 0.000000001 SOL (1 lamport).');
+  }
+  const requestedLamports = Number(requestedLamportsBig);
+  if (!Number.isSafeInteger(requestedLamports) || requestedLamports <= 0) {
+    throw new Error(isId ? 'Nominal lamports SOL tidak valid.' : 'Invalid SOL lamports amount.');
   }
 
   let lastErr: any = null;
@@ -762,27 +834,68 @@ export async function sendRealSolanaTransaction(
   for (const endpoint of broadcastPool) {
     try {
       const connection = makeSafeSolanaConnection(endpoint, 9000);
-      const { blockhash } = await connection.getLatestBlockhash('confirmed');
+      const [senderLamports, toAccountInfo, blockhashRes] = await Promise.all([
+        connection.getBalance(keypair.publicKey, 'confirmed'),
+        connection.getAccountInfo(toPubkey, 'confirmed').catch(() => null),
+        connection.getLatestBlockhash('confirmed')
+      ]);
+
+      const BASE_TX_FEE_LAMPORTS = 5000;
+      let sendLamports = requestedLamports;
+
+      // Auto-sweep exact max sendable when user sends full/near-full SOL balance
+      if (senderLamports > BASE_TX_FEE_LAMPORTS && requestedLamports <= senderLamports && requestedLamports + BASE_TX_FEE_LAMPORTS > senderLamports) {
+        sendLamports = senderLamports - BASE_TX_FEE_LAMPORTS;
+      }
+
+      if (sendLamports <= 0 || senderLamports < sendLamports + BASE_TX_FEE_LAMPORTS) {
+        const availSol = (senderLamports / LAMPORTS_PER_SOL).toFixed(9).replace(/\.?0+$/, '') || '0';
+        const needSol = ((sendLamports + BASE_TX_FEE_LAMPORTS) / LAMPORTS_PER_SOL).toFixed(9).replace(/\.?0+$/, '');
+        throw new Error(
+          isId
+            ? `Saldo SOL on-chain (${availSol} SOL) tidak cukup untuk mengirim + biaya transaksi Solana 0.000005 SOL (total dibutuhkan ${needSol} SOL).`
+            : `On-chain SOL balance (${availSol} SOL) is insufficient to cover amount + 0.000005 SOL Solana fee (total needed ${needSol} SOL).`
+        );
+      }
+
+      // Check Solana protocol rent-exempt rule when recipient address has 0 SOL
+      if (!toAccountInfo || toAccountInfo.lamports === 0) {
+        const rentExemptMin = await connection.getMinimumBalanceForRentExemption(0).catch(() => 890880);
+        if (sendLamports < rentExemptMin) {
+          const minSolStr = (rentExemptMin / LAMPORTS_PER_SOL).toFixed(6).replace(/\.?0+$/, '');
+          throw new Error(
+            isId
+              ? `Alamat tujuan belum pernah aktif di Solana (0 SOL), sehingga protokol Solana mewajibkan minimal ${minSolStr} SOL untuk mengaktifkan akun baru. Untuk kirim saldo kecil (<${minSolStr} SOL), gunakan alamat tujuan yang sudah aktif memiliki SOL.`
+              : `Destination address is new/uninitialized on Solana (0 SOL), so Solana protocol requires at least ${minSolStr} SOL for account rent-exemption. Smaller amounts can be sent to any already-active Solana address.`
+          );
+        }
+      }
+
       const transaction = new Transaction({
-        recentBlockhash: blockhash,
+        recentBlockhash: blockhashRes.blockhash,
         feePayer: keypair.publicKey
       }).add(
         SystemProgram.transfer({
           fromPubkey: keypair.publicKey,
           toPubkey,
-          lamports
+          lamports: sendLamports
         })
       );
       transaction.sign(keypair);
       const rawTx = transaction.serialize();
-      const signature = await connection.sendRawTransaction(rawTx, {
-        skipPreflight: false,
-        preflightCommitment: 'confirmed'
-      });
-      return {
-        signature,
-        explorerUrl: `https://solscan.io/tx/${signature}`
-      };
+      try {
+        const signature = await connection.sendRawTransaction(rawTx, {
+          skipPreflight: false,
+          preflightCommitment: 'confirmed'
+        });
+        return {
+          signature,
+          explorerUrl: `https://solscan.io/tx/${signature}`
+        };
+      } catch (sendErr: any) {
+        const parsedErr = await formatSolanaSimulationError(sendErr, connection);
+        throw parsedErr;
+      }
     } catch (err: any) {
       if (isDeterministicSolanaError(err)) {
         throw err;
@@ -792,7 +905,7 @@ export async function sendRealSolanaTransaction(
     }
   }
   throw lastErr || new Error(
-    getStoredAppLanguage() === 'id'
+    isId
       ? 'Gagal menyiarkan transaksi ke RPC Solana Mainnet.'
       : 'Failed to broadcast transaction to Solana Mainnet RPC.'
   );
@@ -805,9 +918,10 @@ export async function sendRealSolanaSplTransaction(
   senderPrivateKeyHex: string,
   mintAddress: string,
   toSolanaAddress: string,
-  amountUi: number,
+  amountUi: number | string,
   decimals: number = 6
 ): Promise<{ signature: string; explorerUrl: string }> {
+  const isId = getStoredAppLanguage() === 'id';
   const keypair = getSolanaKeypairFromPrivateKey(senderPrivateKeyHex);
   const mintPubkey = new PublicKey(mintAddress.trim());
   const toPubkey = new PublicKey(toSolanaAddress.trim());
@@ -822,9 +936,9 @@ export async function sendRealSolanaSplTransaction(
   );
 
   const safeDec = Math.max(0, Math.min(9, Math.floor(decimals)));
-  const rawAmount = BigInt(Math.round(amountUi * Math.pow(10, safeDec)));
+  const rawAmount = decimalToRawUnits(amountUi, safeDec);
   if (rawAmount <= 0n) {
-    throw new Error(getStoredAppLanguage() === 'id' ? 'Nominal token SPL tidak valid.' : 'Invalid SPL token amount.');
+    throw new Error(isId ? 'Nominal token SPL tidak valid.' : 'Invalid SPL token amount.');
   }
 
   // SPL Token TransferChecked instruction: discriminator = 12, amount u64 LE, decimals u8
@@ -840,10 +954,22 @@ export async function sendRealSolanaSplTransaction(
   for (const endpoint of broadcastPool) {
     try {
       const connection = makeSafeSolanaConnection(endpoint, 10000);
-      const [toAtaInfo, blockhashRes] = await Promise.all([
+      const [senderLamports, toAtaInfo, blockhashRes] = await Promise.all([
+        connection.getBalance(keypair.publicKey, 'confirmed'),
         connection.getAccountInfo(toAta, 'confirmed'),
         connection.getLatestBlockhash('confirmed')
       ]);
+
+      const neededSolLamports = toAtaInfo ? 5000 : 2044280;
+      if (senderLamports < neededSolLamports) {
+        const availSol = (senderLamports / LAMPORTS_PER_SOL).toFixed(6).replace(/\.?0+$/, '') || '0';
+        const reqSol = (neededSolLamports / LAMPORTS_PER_SOL).toFixed(5).replace(/\.?0+$/, '');
+        throw new Error(
+          isId
+            ? `Saldo gas SOL (${availSol} SOL) tidak cukup. Diperlukan ~${reqSol} SOL ${toAtaInfo ? 'untuk biaya jaringan' : 'untuk aktivasi akun token tujuan'}.`
+            : `Insufficient SOL gas (${availSol} SOL). Need ~${reqSol} SOL ${toAtaInfo ? 'for network fee' : 'to initialize recipient token account'}.`
+        );
+      }
 
       const tx = new Transaction({
         recentBlockhash: blockhashRes.blockhash,
@@ -884,14 +1010,19 @@ export async function sendRealSolanaSplTransaction(
 
       tx.sign(keypair);
       const rawTx = tx.serialize();
-      const signature = await connection.sendRawTransaction(rawTx, {
-        skipPreflight: false,
-        preflightCommitment: 'confirmed'
-      });
-      return {
-        signature,
-        explorerUrl: `https://solscan.io/tx/${signature}`
-      };
+      try {
+        const signature = await connection.sendRawTransaction(rawTx, {
+          skipPreflight: false,
+          preflightCommitment: 'confirmed'
+        });
+        return {
+          signature,
+          explorerUrl: `https://solscan.io/tx/${signature}`
+        };
+      } catch (sendErr: any) {
+        const parsedErr = await formatSolanaSimulationError(sendErr, connection);
+        throw parsedErr;
+      }
     } catch (err: any) {
       if (isDeterministicSolanaError(err)) {
         throw err;
@@ -902,7 +1033,7 @@ export async function sendRealSolanaSplTransaction(
   }
 
   throw lastErr || new Error(
-    getStoredAppLanguage() === 'id'
+    isId
       ? 'Gagal menyiarkan transaksi SPL Token ke RPC Solana Mainnet.'
       : 'Failed to broadcast SPL Token transaction to Solana Mainnet RPC.'
   );

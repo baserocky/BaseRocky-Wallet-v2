@@ -487,12 +487,22 @@ export function getExplorerTxUrl(networkId: NetworkId, txHash: string): string {
   return `${base}/tx/${txHash}`;
 }
 
+function trimDecimalPrecision(raw: string, maxDecimals = 12): string {
+  if (!raw || Number(raw) === 0) return '0.00';
+  const dotIdx = raw.indexOf('.');
+  if (dotIdx === -1) return raw;
+  const intPart = raw.slice(0, dotIdx);
+  const fracPart = raw.slice(dotIdx + 1, dotIdx + 1 + maxDecimals).replace(/0+$/, '');
+  return fracPart ? `${intPart}.${fracPart}` : intPart;
+}
+
 export async function fetchMainnetNativeBalance(address: string, networkId: NetworkId): Promise<string> {
   if (!address || !ethers.isAddress(address)) return '0.00';
   try {
     return await executeWithRpcFallback(networkId, async (provider) => {
       const balWei = await provider.getBalance(address);
-      return parseFloat(ethers.formatEther(balWei)).toFixed(4);
+      if (balWei === 0n) return '0.00';
+      return trimDecimalPrecision(ethers.formatEther(balWei), 18);
     });
   } catch {
     return '0.00';
@@ -513,7 +523,8 @@ export async function fetchMainnetErc20Balance(
     return await executeWithRpcFallback(networkId, async (provider) => {
       const contract = new ethers.Contract(tokenAddress, abi, provider);
       const bal: bigint = await contract.balanceOf(walletAddress);
-      return parseFloat(ethers.formatUnits(bal, decimals)).toFixed(2);
+      if (bal === 0n) return '0.00';
+      return trimDecimalPrecision(ethers.formatUnits(bal, decimals), Math.min(18, Math.max(2, decimals)));
     });
   } catch {
     return '0.00';

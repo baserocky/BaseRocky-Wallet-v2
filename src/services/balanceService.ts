@@ -41,17 +41,23 @@ const CACHE_TTL_MS = 6000; // 6 seconds memory cache for rapid UI responsiveness
  * Accurately formats balance numbers without truncating dust/small values or adding unnecessary zeroes
  */
 export function formatBalancePrecise(val: string | number): string {
-  const num = typeof val === 'number' ? val : parseFloat(val || '0');
-  if (isNaN(num) || num === 0) return '0.00';
-  if (num < 0.00000001) return '0.00';
+  const str = typeof val === 'string' ? val.trim() : '';
+  const num = typeof val === 'number' ? val : parseFloat(str || '0');
+  if (!Number.isFinite(num) || num <= 0) return '0.00';
   if (num < 0.0001) {
-    return num.toFixed(8).replace(/\.?0+$/, '');
+    if (str && !/[eE]/.test(str) && str.includes('.')) {
+      const dotIdx = str.indexOf('.');
+      const trimmed = `${str.slice(0, dotIdx)}.${str.slice(dotIdx + 1, dotIdx + 19).replace(/0+$/, '')}`;
+      const cleaned = trimmed.replace(/\.$/, '');
+      if (parseFloat(cleaned) > 0) return cleaned;
+    }
+    return num.toFixed(12).replace(/\.?0+$/, '') || '0.00';
   }
   if (num < 1) {
-    return num.toFixed(6).replace(/\.?0+$/, '');
+    return num.toFixed(8).replace(/\.?0+$/, '');
   }
   if (num < 1000) {
-    return num.toFixed(4).replace(/\.?0+$/, '');
+    return num.toFixed(6).replace(/\.?0+$/, '');
   }
   return num.toFixed(2);
 }

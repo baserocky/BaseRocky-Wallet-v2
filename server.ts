@@ -4,8 +4,6 @@ import fs from 'fs';
 import { randomBytes, createHash, scryptSync, timingSafeEqual } from 'crypto';
 import webpush from 'web-push';
 import { ethers } from 'ethers';
-import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getFirestore, doc, getDoc, type Firestore } from 'firebase/firestore/lite';
 
 // Prevent uncaught errors or rejections from terminating the dev server process
 process.on('uncaughtException', (err) => {
@@ -1799,26 +1797,168 @@ interface ServerUserLiquidityPosition {
 
 let serverUserLiquidityPositions: ServerUserLiquidityPosition[] = [];
 
-// Database loading & persistence logic
-let dbInstance: Firestore | null = null;
-function getDb(): Firestore | null {
-  if (dbInstance) return dbInstance;
+// Server Firestore REST API configuration & lightweight decoder (avoids gRPC/RestConnection proxy failures)
+interface FirestoreRestConfig {
+  projectId: string;
+  apiKey: string;
+  databaseId: string;
+}
+
+interface FirestoreRestDocSnap {
+  exists: () => boolean;
+  data: () => Record<string, any>;
+}
+
+let cachedFirestoreRestConfig: FirestoreRestConfig | null | undefined = undefined;
+function getFirestoreRestConfig(): FirestoreRestConfig | null {
+  if (cachedFirestoreRestConfig !== undefined) return cachedFirestoreRestConfig;
   try {
     const configPath = path.join(process.cwd(), 'firebase-applet-config.json');
     if (!fs.existsSync(configPath)) {
       console.warn('[Server Firestore] firebase-applet-config.json not found');
+      cachedFirestoreRestConfig = null;
       return null;
     }
-    const configRaw = fs.readFileSync(configPath, 'utf-8');
-    const config = JSON.parse(configRaw);
-    const app = !getApps().length ? initializeApp(config) : getApp();
-    const dbId = config.firestoreDatabaseId || config.databaseId;
-    dbInstance = dbId ? getFirestore(app, dbId) : getFirestore(app);
-    return dbInstance;
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+    const projectId = String(config?.projectId || '').trim();
+    const apiKey = String(config?.apiKey || '').trim();
+    const databaseId = String(config?.firestoreDatabaseId || config?.databaseId || '(default)').trim();
+    if (!projectId || !apiKey) {
+      cachedFirestoreRestConfig = null;
+      return null;
+    }
+    cachedFirestoreRestConfig = { projectId, apiKey, databaseId };
+    return cachedFirestoreRestConfig;
   } catch (err) {
-    console.error('[Server Firestore] Failed to initialize Firestore:', err);
+    console.error('[Server Firestore] Failed to read Firestore config:', err);
+    cachedFirestoreRestConfig = null;
     return null;
   }
+}
+
+function decodeFirestoreRestValue(val: any): any {
+  if (!val || typeof val !== 'object') return undefined;
+  if ('nullValue' in val) return null;
+  if ('booleanValue' in val) return Boolean(val.booleanValue);
+  if ('integerValue' in val) {
+    const n = Number(val.integerValue);
+    return Number.isSafeInteger(n) ? n : Number(val.integerValue);
+  }
+  if ('doubleValue' in val) return Number(val.doubleValue);
+  if ('stringValue' in val) return String(val.stringValue);
+  if ('bytesValue' in val) return String(val.bytesValue);
+  if ('referenceValue' in val) return String(val.referenceValue);
+  if ('timestampValue' in val) {
+    const parsed = Date.parse(String(val.timestampValue));
+    return Number.isFinite(parsed) ? parsed : String(val.timestampValue);
+  }
+  if ('geoPointValue' in val) return val.geoPointValue;
+  if ('arrayValue' in val) {
+    const arr = Array.isArray(val.arrayValue?.values) ? val.arrayValue.values : [];
+    return arr.map((item: any) => decodeFirestoreRestValue(item));
+  }
+  if ('mapValue' in val) {
+    const out: Record<string, any> = {};
+    const fields = val.mapValue?.fields;
+    if (fields && typeof fields === 'object') {
+      Object.entries(fields).forEach(([k, v]) => {
+        const decoded = decodeFirestoreRestValue(v);
+        if (decoded !== undefined) out[k] = decoded;
+      });
+    }
+    return out;
+  }
+  return undefined;
+}
+
+function decodeFirestoreRestFields(fields: any): Record<string, any> {
+  const out: Record<string, any> = {};
+  if (!fields || typeof fields !== 'object') return out;
+  Object.entries(fields).forEach(([k, v]) => {
+    const decoded = decodeFirestoreRestValue(v);
+    if (decoded !== undefined) out[k] = decoded;
+  });
+  return out;
+}
+
+async function fetchFirestoreRestDoc(collectionName: string, docId: string): Promise<FirestoreRestDocSnap> {
+  const empty: FirestoreRestDocSnap = { exists: () => false, data: () => ({}) };
+  const cfg = getFirestoreRestConfig();
+  if (!cfg) return empty;
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.databaseId)}/documents/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}?key=${encodeURIComponent(cfg.apiKey)}`;
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(8000)
+    });
+    if (res.status === 404) return empty;
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      if (res.status === 429 || /resource[_-]?exhausted|quota/i.test(errText)) {
+        markServerFirestoreQuotaExhausted();
+      }
+      return empty;
+    }
+    const json: any = await res.json().catch(() => null);
+    if (!json || typeof json !== 'object' || !json.fields) return empty;
+    const decoded = decodeFirestoreRestFields(json.fields);
+    return { exists: () => true, data: () => decoded };
+  } catch {
+    return empty;
+  }
+}
+
+async function batchGetFirestoreRestDocs(
+  collectionName: string,
+  docIds: string[]
+): Promise<Record<string, FirestoreRestDocSnap>> {
+  const result: Record<string, FirestoreRestDocSnap> = {};
+  const empty: FirestoreRestDocSnap = { exists: () => false, data: () => ({}) };
+  docIds.forEach((id) => {
+    result[id] = empty;
+  });
+
+  const cfg = getFirestoreRestConfig();
+  if (!cfg || docIds.length === 0) return result;
+
+  try {
+    const docPrefix = `projects/${cfg.projectId}/databases/${cfg.databaseId}/documents/${collectionName}/`;
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.databaseId)}/documents:batchGet?key=${encodeURIComponent(cfg.apiKey)}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        documents: docIds.map((id) => `${docPrefix}${id}`)
+      }),
+      signal: AbortSignal.timeout(12000)
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      if (res.status === 429 || /resource[_-]?exhausted|quota/i.test(errText)) {
+        markServerFirestoreQuotaExhausted();
+      }
+      return result;
+    }
+
+    const items: any = await res.json().catch(() => null);
+    if (!Array.isArray(items)) return result;
+
+    items.forEach((entry: any) => {
+      const found = entry?.found;
+      if (found && typeof found.name === 'string') {
+        const docId = found.name.split('/').pop() || '';
+        if (docId) {
+          const decoded = decodeFirestoreRestFields(found.fields);
+          result[docId] = { exists: () => true, data: () => decoded };
+        }
+      }
+    });
+  } catch {
+    // Transient proxy/network errors gracefully fall back to local disk DB
+  }
+  return result;
 }
 
 function isReservedFirestoreKey(k: string): boolean {
@@ -2211,32 +2351,32 @@ function mergeSupportTicketsList(incoming: any[], existing: any[]): any[] {
 }
 
 async function loadStateFromFirestore(): Promise<any | null> {
-  const db = getDb();
-  if (!db) return null;
+  if (!getFirestoreRestConfig()) return null;
   try {
-    // Read only public catalog & market config docs from Firestore (private docs require Admin Auth)
-    const settledSnaps = await Promise.allSettled([
-      getDoc(doc(db, 'system_config', 'developer_control')),
-      getDoc(doc(db, 'system_config', 'presale_campaigns')),
-      getDoc(doc(db, 'system_config', 'custom_tokens')),
-      getDoc(doc(db, 'system_config', 'qris')),
-      getDoc(doc(db, 'system_config', 'system_features')),
-      getDoc(doc(db, 'system_config', 'token_creation_fees')),
-      getDoc(doc(db, 'system_config', 'protocol_fee')),
-      getDoc(doc(db, 'system_config', 'futures_config')),
-      getDoc(doc(db, 'system_config', 'futures_pairs')),
-      getDoc(doc(db, 'system_config', 'price_overrides')),
-      getDoc(doc(db, 'system_config', 'dapps')),
-      getDoc(doc(db, 'system_config', 'bot_config')),
-      getDoc(doc(db, 'system_config', 'earn_config')),
-      getDoc(doc(db, 'system_config', 'loan_config')),
-      getDoc(doc(db, 'system_config', 'support_config')),
-      getDoc(doc(db, 'system_config', 'stock_market_config')),
-      getDoc(doc(db, 'system_config', 'futures_market_config')),
-      getDoc(doc(db, 'system_config', 'pulse_index_config'))
-    ]);
+    // Read all public catalog & market config docs in ONE batchGet REST request
+    const docIds = [
+      'developer_control',
+      'presale_campaigns',
+      'custom_tokens',
+      'qris',
+      'system_features',
+      'token_creation_fees',
+      'protocol_fee',
+      'futures_config',
+      'futures_pairs',
+      'price_overrides',
+      'dapps',
+      'bot_config',
+      'earn_config',
+      'loan_config',
+      'support_config',
+      'stock_market_config',
+      'futures_market_config',
+      'pulse_index_config'
+    ];
+    const snaps = await batchGetFirestoreRestDocs('system_config', docIds);
     const emptySnap: any = { exists: () => false, data: () => ({}) };
-    const snapAt = (idx: number) => settledSnaps[idx]?.status === 'fulfilled' ? (settledSnaps[idx] as PromiseFulfilledResult<any>).value : emptySnap;
+    const snapOf = (id: string) => snaps[id] || emptySnap;
     const [
       devDocSnap,
       presaleSnap,
@@ -2256,7 +2396,7 @@ async function loadStateFromFirestore(): Promise<any | null> {
       stockMarketSnap,
       futuresMarketSnap,
       pulseIndexSnap
-    ] = Array.from({ length: 18 }, (_, i) => snapAt(i));
+    ] = docIds.map((id) => snapOf(id));
     const depSnap = emptySnap;
     const wdSnap = emptySnap;
     const balSnap = emptySnap;
@@ -2821,8 +2961,7 @@ async function saveStateToFirestore(_data: any): Promise<boolean> {
 }
 
 function setupFirestoreServerListener(onUpdate: (field: string, payload: { value: any; updatedAt: number; deletedSymbols?: string[] }) => void): (() => void) {
-  const db = getDb();
-  if (!db) return () => {};
+  if (!getFirestoreRestConfig()) return () => {};
   const docTs = (d: any) => sanitizeCloudSectionTs(d?.updatedAt || d?.savedAt || 0);
   let lastSeenDevTs = sanitizeServerTimestamp(serverConfig.updatedAt, 0);
   let isPolling = false;
@@ -2832,7 +2971,7 @@ function setupFirestoreServerListener(onUpdate: (field: string, payload: { value
     if (stopped || isPolling || isServerFirestoreWritePaused()) return;
     isPolling = true;
     try {
-      const snap = await getDoc(doc(db, 'system_config', 'developer_control'));
+      const snap = await fetchFirestoreRestDoc('system_config', 'developer_control');
       if (snap.exists()) {
         const d = snap.data();
         const ts = docTs(d);
@@ -2841,18 +2980,14 @@ function setupFirestoreServerListener(onUpdate: (field: string, payload: { value
           onUpdate('developer_control', { value: d, updatedAt: ts });
         }
       }
-    } catch (err: any) {
-      const msg = String(err?.message || err || '');
-      if (msg.toLowerCase().includes('resource_exhausted') || msg.toLowerCase().includes('quota exceeded')) {
-        markServerFirestoreQuotaExhausted();
-      }
+    } catch {
+      // Transient proxy errors ignored cleanly
     } finally {
       isPolling = false;
     }
   };
 
-  // Use lightweight periodic REST polling instead of 18 gRPC onSnapshot Listen streams
-  // (Node.js gRPC fails behind HTTP proxies with 502 / 14 UNAVAILABLE and exhausts Listen quota).
+  // Use lightweight periodic REST polling instead of gRPC/RestConnection SDK clients
   const timer = setInterval(() => {
     void pollDeveloperControl();
   }, 60_000);

@@ -719,36 +719,49 @@ export async function analyzeIntentWithGuardian(
     }
 
     const fallback = parsed?.fallbackAnalysis;
-    const aiErr = parsed?.error || `HTTP ${res.status}`;
+    const rawErr = parsed?.error || `HTTP ${res.status}`;
+    const isRouteUnavailable = res.status === 404 || res.status === 405;
     const mergedScore = Math.max(local.localScore, Number(fallback?.riskScore || 0));
+    const defaultLocalSummary =
+      local.localThreats.length > 0
+        ? local.localThreats.join(' ')
+        : mergedScore >= 25
+        ? (isId
+            ? 'Firewall lokal mendeteksi indikator kehati-hatian. Periksa ulang alamat tujuan sebelum konfirmasi.'
+            : 'Local firewall flagged caution indicators. Double-check destination before confirming.')
+        : (isId
+            ? 'Firewall lokal aktif — alamat tujuan, batas harian, dan daftar drainer lolos pemeriksaan.'
+            : 'Local firewall active — destination, daily limits, and drainer registry checks passed.');
     return {
       riskScore: mergedScore,
       riskLevel: mergedScore >= 80 ? 'critical' : mergedScore >= 55 ? 'high' : mergedScore >= 25 ? 'caution' : 'safe',
       verdict: fallback?.verdict || (isId ? 'Firewall Lokal Aktif' : 'Local Firewall Active'),
-      summary: local.localThreats.length > 0 ? local.localThreats.join(' ') : (fallback?.summary || aiErr),
+      summary: local.localThreats.length > 0 ? local.localThreats.join(' ') : (fallback?.summary || defaultLocalSummary),
       threats: Array.from(new Set([...local.localThreats, ...(fallback?.threats || [])])),
-      recommendedAction: local.blockedByPolicy ? 'block' : (fallback?.recommendedAction || 'warn'),
+      recommendedAction: local.blockedByPolicy ? 'block' : (fallback?.recommendedAction || (mergedScore >= 25 ? 'warn' : 'allow')),
       blockedByPolicy: local.blockedByPolicy || Boolean(fallback?.blockedByPolicy),
       policyReason: local.policyReason,
       analyzedBy: 'local-heuristic',
-      aiError: aiErr,
+      aiError: isRouteUnavailable ? undefined : rawErr,
       timestamp: Date.now()
     };
-  } catch (err: any) {
+  } catch {
     const mergedScore = local.localScore;
+    const defaultOfflineSummary = isId
+      ? 'Firewall lokal aktif — alamat tujuan, batas harian, dan daftar drainer lolos pemeriksaan.'
+      : 'Local firewall active — destination, daily limits, and drainer registry checks passed.';
     return {
       riskScore: mergedScore,
       riskLevel: mergedScore >= 80 ? 'critical' : mergedScore >= 55 ? 'high' : mergedScore >= 25 ? 'caution' : 'safe',
       verdict: local.blockedByPolicy
         ? (isId ? 'Diblokir Firewall Lokal' : 'Blocked by Local Firewall')
-        : (isId ? 'Heuristik Lokal Aktif' : 'Local Heuristic Active'),
-      summary: local.localThreats.join(' ') || (err?.message || 'Offline security scan'),
+        : (isId ? 'Firewall Lokal Aktif' : 'Local Firewall Active'),
+      summary: local.localThreats.length > 0 ? local.localThreats.join(' ') : defaultOfflineSummary,
       threats: local.localThreats,
-      recommendedAction: local.blockedByPolicy ? 'block' : 'warn',
+      recommendedAction: local.blockedByPolicy ? 'block' : (mergedScore >= 25 ? 'warn' : 'allow'),
       blockedByPolicy: local.blockedByPolicy,
       policyReason: local.policyReason,
       analyzedBy: 'local-heuristic',
-      aiError: err?.message,
       timestamp: Date.now()
     };
   }

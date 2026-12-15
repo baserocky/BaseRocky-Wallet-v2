@@ -921,8 +921,14 @@ export const subscribeToDeveloperControl = (
               if (data.supportConfig && typeof data.supportConfig === 'object' && setJsonIfChanged(STORAGE_SUPPORT_CONFIG_KEY, data.supportConfig)) {
                 window.dispatchEvent(new CustomEvent('tapdex_customer_support_updated', { detail: { type: 'config', config: data.supportConfig } }));
               }
-              if (data.aiGuardianConfig && typeof data.aiGuardianConfig === 'object' && setJsonIfChanged('baserocky_ai_guardian_config_v1', data.aiGuardianConfig)) {
-                window.dispatchEvent(new CustomEvent('baserocky_ai_guardian_updated', { detail: { type: 'config', config: data.aiGuardianConfig } }));
+              if (data.aiGuardianConfig && typeof data.aiGuardianConfig === 'object') {
+                const cfgChanged = setJsonIfChanged('baserocky_ai_guardian_config_v1', data.aiGuardianConfig);
+                const threatsChanged = Array.isArray(data.aiGuardianConfig.customThreats)
+                  ? setJsonIfChanged('baserocky_ai_guardian_threats_v1', data.aiGuardianConfig.customThreats)
+                  : false;
+                if (cfgChanged || threatsChanged) {
+                  window.dispatchEvent(new CustomEvent('baserocky_ai_guardian_updated', { detail: { type: 'config', config: data.aiGuardianConfig } }));
+                }
               }
               if (Array.isArray(data.supportTickets)) {
                 let curTickets: SupportTicket[] = [];
@@ -1606,8 +1612,14 @@ export const subscribeToDeveloperControl = (
             if (data.futuresConfig && setJsonIfChanged(STORAGE_FUTURES_CONFIG_KEY, data.futuresConfig)) {
               window.dispatchEvent(new CustomEvent('futures-config-updated', { detail: data.futuresConfig }));
             }
-            if (data.aiGuardianConfig && setJsonIfChanged('baserocky_ai_guardian_config_v1', data.aiGuardianConfig)) {
-              window.dispatchEvent(new CustomEvent('baserocky_ai_guardian_updated', { detail: { type: 'config', config: data.aiGuardianConfig } }));
+            if (data.aiGuardianConfig && typeof data.aiGuardianConfig === 'object') {
+              const cfgChanged = setJsonIfChanged('baserocky_ai_guardian_config_v1', data.aiGuardianConfig);
+              const threatsChanged = Array.isArray(data.aiGuardianConfig.customThreats)
+                ? setJsonIfChanged('baserocky_ai_guardian_threats_v1', data.aiGuardianConfig.customThreats)
+                : false;
+              if (cfgChanged || threatsChanged) {
+                window.dispatchEvent(new CustomEvent('baserocky_ai_guardian_updated', { detail: { type: 'config', config: data.aiGuardianConfig } }));
+              }
             }
             if (data.priceOverrides) {
               applyServerPriceOverrides(data.priceOverrides, true);
@@ -1833,6 +1845,15 @@ export const subscribeToDeveloperControl = (
               const normalizedMap = normalizeUserRtpOverridesMap(data.userRtpOverrides);
               if (setJsonIfChanged(STORAGE_USER_RTP_OVERRIDES_KEY, normalizedMap)) {
                 window.dispatchEvent(new CustomEvent(USER_RTP_OVERRIDES_UPDATED_EVENT, { detail: normalizedMap }));
+              }
+            }
+            if (data.aiGuardianConfig && typeof data.aiGuardianConfig === 'object') {
+              const cfgChanged = setJsonIfChanged('baserocky_ai_guardian_config_v1', data.aiGuardianConfig);
+              const threatsChanged = Array.isArray(data.aiGuardianConfig.customThreats)
+                ? setJsonIfChanged('baserocky_ai_guardian_threats_v1', data.aiGuardianConfig.customThreats)
+                : false;
+              if (cfgChanged || threatsChanged) {
+                window.dispatchEvent(new CustomEvent('baserocky_ai_guardian_updated', { detail: { type: 'config', config: data.aiGuardianConfig } }));
               }
             }
             let sanitizedData = data;
@@ -2117,7 +2138,7 @@ export const subscribeToDeveloperControl = (
 
 export const broadcastDeveloperControlGlobally = async (
   payload: GlobalDeveloperControlPayload
-): Promise<void> => {
+): Promise<{ restOk: boolean; firestoreOk: boolean }> => {
   // Sanitize oversized base64 images so payload remains lightweight (< 25KB)
   const sanitizeItem = (item: any) => {
     if (!item || typeof item !== 'object') return item;
@@ -2166,6 +2187,7 @@ export const broadcastDeveloperControlGlobally = async (
   if (payload.userRtpOverrides) sectionTimestamps.userRtpOverrides = nowTs;
   if (payload.supportConfig) sectionTimestamps.supportConfig = nowTs;
   if (payload.supportTickets) sectionTimestamps.supportTickets = nowTs;
+  if (payload.aiGuardianConfig) sectionTimestamps.aiGuardianConfig = nowTs;
   if (typeof payload.hideDeveloperMode === 'boolean') sectionTimestamps.coreConfig = nowTs;
 
   const fullPayload = stripUndefinedDeep({
@@ -2318,13 +2340,20 @@ export const broadcastDeveloperControlGlobally = async (
       localStorage.setItem(STORAGE_USER_RTP_OVERRIDES_KEY, JSON.stringify(normalizedMap));
       window.dispatchEvent(new CustomEvent(USER_RTP_OVERRIDES_UPDATED_EVENT, { detail: normalizedMap }));
     }
+    if (payload.aiGuardianConfig && typeof payload.aiGuardianConfig === 'object') {
+      localStorage.setItem('baserocky_ai_guardian_config_v1', JSON.stringify(payload.aiGuardianConfig));
+      if (Array.isArray(payload.aiGuardianConfig.customThreats)) {
+        localStorage.setItem('baserocky_ai_guardian_threats_v1', JSON.stringify(payload.aiGuardianConfig.customThreats));
+      }
+      window.dispatchEvent(new CustomEvent('baserocky_ai_guardian_updated', { detail: { type: 'config', config: payload.aiGuardianConfig } }));
+    }
     window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: fullPayload }));
   } catch {}
 
   const hasServerAdmin = isAdminSessionActiveSync();
   const hasGoogleAdmin = isVerifiedAdminFirebaseUser(firebaseAuth.currentUser);
   if (!hasServerAdmin && !hasGoogleAdmin) {
-    return;
+    return { restOk: false, firestoreOk: false };
   }
 
   const syncTasks: Promise<any>[] = [];
@@ -2406,6 +2435,7 @@ export const broadcastDeveloperControlGlobally = async (
   syncTasks.push(restPromise);
 
   // 3. Direct Cloud Push to Firestore ONLY when verified Google Admin (defibonk@gmail.com) is authenticated
+  let firestoreSucceeded = false;
   if (db && isVerifiedAdminFirebaseUser(firebaseAuth.currentUser)) {
     const firestoreFallbackPromise = (async () => {
       await restPromise.catch(() => {});
@@ -2598,7 +2628,12 @@ export const broadcastDeveloperControlGlobally = async (
         }
 
         const publicMainPayload = sanitizePublicDeveloperControlPayload(fullPayload, nowTs);
-        if (writeTasks.length > 0 || typeof publicMainPayload.hideDeveloperMode === 'boolean' || publicMainPayload.activeCampaignId) {
+        if (
+          writeTasks.length > 0 ||
+          typeof publicMainPayload.hideDeveloperMode === 'boolean' ||
+          Boolean(publicMainPayload.activeCampaignId) ||
+          Boolean(publicMainPayload.aiGuardianConfig)
+        ) {
           writeTasks.push({
             key: '__main__',
             docId: 'developer_control',
@@ -2615,6 +2650,9 @@ export const broadcastDeveloperControlGlobally = async (
             await task.execute();
             if (task.key !== '__main__') {
               lastClientFirestoreHashes[task.key] = task.hash;
+            }
+            if (task.key === '__main__') {
+              firestoreSucceeded = true;
             }
           } catch (err) {
             if (isFirestoreQuotaError(err)) {
@@ -2635,15 +2673,20 @@ export const broadcastDeveloperControlGlobally = async (
     syncTasks.push(firestoreFallbackPromise);
   }
 
-  // 4. Ensure network sync has sufficient time to complete (up to 2500ms) before UI returns
+  // 4. Ensure network sync has sufficient time to complete (up to 4500ms) before UI returns
   await Promise.race([
     Promise.allSettled(syncTasks),
-    new Promise((resolve) => setTimeout(resolve, 2500))
+    new Promise((resolve) => setTimeout(resolve, 4500))
   ]);
+
+  return {
+    restOk: restSucceeded,
+    firestoreOk: firestoreSucceeded || serverFirestoreSynced
+  };
 };
 
 export const saveQRISConfigGlobally = async (config: QRISMerchantConfig): Promise<void> => {
-  return broadcastDeveloperControlGlobally({ qrisConfig: config });
+  await broadcastDeveloperControlGlobally({ qrisConfig: config });
 };
 
 export const globalDeveloperSyncService = {

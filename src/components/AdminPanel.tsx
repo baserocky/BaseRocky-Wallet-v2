@@ -4266,18 +4266,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const handleSaveAiGuardian = async () => {
     setIsSavingGuardian(true);
     try {
-      const normalized = normalizeAiGuardianConfig(guardianForm);
+      const normalized = normalizeAiGuardianConfig({
+        ...guardianForm,
+        customThreats: guardianThreats
+      });
       const res = await saveAiGuardianGlobalConfig(normalized);
       setGuardianForm(res.config);
-      await broadcastDeveloperControlGlobally({ aiGuardianConfig: res.config });
-      setGuardianSavedOk(true);
-      setTimeout(() => setGuardianSavedOk(false), 3000);
+      const syncRes = await broadcastDeveloperControlGlobally({ aiGuardianConfig: res.config });
+      const syncedGlobally = res.ok || Boolean(syncRes?.restOk) || Boolean(syncRes?.firestoreOk);
+      setGuardianSavedOk(syncedGlobally);
+      if (syncedGlobally) {
+        setTimeout(() => setGuardianSavedOk(false), 3000);
+      }
       showToast({
-        type: res.ok ? 'success' : 'warning',
-        title: res.ok ? 'AI Guardian Tersimpan Global!' : 'Tersimpan Lokal',
-        message: res.ok
+        type: syncedGlobally ? 'success' : 'warning',
+        title: syncedGlobally ? 'AI Guardian Tersimpan Global!' : 'Tersimpan Lokal',
+        message: syncedGlobally
           ? 'Tarif fee pengelola, diskon swap/rekber & reward BROCK telah disinkronkan ke seluruh perangkat.'
-          : (res.error || 'Tersimpan lokal, gagal sinkron server.')
+          : (res.error || 'Tersimpan lokal, gagal sinkron server & cloud global.')
       });
     } finally {
       setIsSavingGuardian(false);
@@ -4294,16 +4300,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       reportedBy: 'admin'
     });
     setGuardianThreats(res.threats);
-    if (res.ok) {
+    const cfgToSync = res.config || normalizeAiGuardianConfig({ ...guardianForm, customThreats: res.threats });
+    const syncRes = await broadcastDeveloperControlGlobally({ aiGuardianConfig: cfgToSync });
+    const syncedGlobally = res.ok || Boolean(syncRes?.restOk) || Boolean(syncRes?.firestoreOk);
+    if (syncedGlobally) {
       setNewThreatAddr('');
       setNewThreatLabel('');
       showToast({ type: 'success', title: 'Drainer Ditambahkan ke Blacklist Global', message: newThreatAddr.trim() });
+    } else {
+      showToast({ type: 'warning', title: 'Tersimpan Lokal', message: res.error || 'Gagal sinkron blacklist global.' });
     }
   };
 
   const handleRemoveGuardianThreat = async (address: string) => {
     const res = await deleteThreatFromServer(address);
     setGuardianThreats(res.threats);
+    const cfgToSync = res.config || normalizeAiGuardianConfig({ ...guardianForm, customThreats: res.threats });
+    await broadcastDeveloperControlGlobally({ aiGuardianConfig: cfgToSync });
   };
 
   const handleSaveQRIS = async () => {

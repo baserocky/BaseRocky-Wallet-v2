@@ -1723,6 +1723,7 @@ export interface AiGuardianGlobalConfig {
   shieldPointsPerScan: number;
   totalFeesCollectedUsd: number;
   totalRewardsDistributedBrock: number;
+  customThreats?: AiGuardianThreatEntry[];
   updatedAt?: number;
 }
 

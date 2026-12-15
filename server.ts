@@ -556,6 +556,7 @@ let serverConfig = {
     shieldPointsPerScan: 10,
     totalFeesCollectedUsd: 0,
     totalRewardsDistributedBrock: 0,
+    customThreats: [] as any[],
     updatedAt: 0
   },
   tokenCreationFees: {
@@ -2600,6 +2601,10 @@ async function loadStateFromFirestore(): Promise<any | null> {
         result.config.userRtpOverrides = normalizeUserRtpOverridesMapServer(devData.userRtpOverrides);
         secTs.userRtpOverrides = getDevSecTs('userRtpOverrides');
       }
+      if (devData.aiGuardianConfig && typeof devData.aiGuardianConfig === 'object') {
+        result.config.aiGuardianConfig = { ...serverConfig.aiGuardianConfig, ...devData.aiGuardianConfig };
+        secTs.aiGuardianConfig = getDevSecTs('aiGuardianConfig');
+      }
       if (devData.config && typeof devData.config === 'object') {
         const { masterDeveloperPin: _omitPin, ...cleanInnerCfg } = devData.config;
         result.config = {
@@ -3272,6 +3277,14 @@ async function syncFromCloudFirestore() {
           serverSectionTimestamps.userRtpOverrides = safeAdoptedTs(cloudSecTs.userRtpOverrides);
           adoptedFromCloud = true;
         }
+        if (cloudState.config.aiGuardianConfig && typeof cloudState.config.aiGuardianConfig === 'object' && shouldTakeSection('aiGuardianConfig')) {
+          serverConfig.aiGuardianConfig = { ...serverConfig.aiGuardianConfig, ...cloudState.config.aiGuardianConfig };
+          if (Array.isArray(cloudState.config.aiGuardianConfig.customThreats)) {
+            serverAiGuardianThreats = cloudState.config.aiGuardianConfig.customThreats.slice(0, 500);
+          }
+          serverSectionTimestamps.aiGuardianConfig = safeAdoptedTs(cloudSecTs.aiGuardianConfig);
+          adoptedFromCloud = true;
+        }
         if (typeof cloudState.config.hideDeveloperMode === 'boolean' && shouldTakeSection('coreConfig')) {
           serverConfig.hideDeveloperMode = cloudState.config.hideDeveloperMode;
           serverSectionTimestamps.coreConfig = safeAdoptedTs(cloudSecTs.coreConfig);
@@ -3537,6 +3550,14 @@ async function syncFromCloudFirestore() {
         if (val.userRtpOverrides && typeof val.userRtpOverrides === 'object' && allowDevSection('userRtpOverrides')) {
           serverConfig.userRtpOverrides = normalizeUserRtpOverridesMapServer(val.userRtpOverrides);
           serverSectionTimestamps.userRtpOverrides = safeSnapTs(incomingSecTs.userRtpOverrides);
+          changed = true;
+        }
+        if (val.aiGuardianConfig && typeof val.aiGuardianConfig === 'object' && allowDevSection('aiGuardianConfig')) {
+          serverConfig.aiGuardianConfig = { ...serverConfig.aiGuardianConfig, ...val.aiGuardianConfig };
+          if (Array.isArray(val.aiGuardianConfig.customThreats)) {
+            serverAiGuardianThreats = val.aiGuardianConfig.customThreats.slice(0, 500);
+          }
+          serverSectionTimestamps.aiGuardianConfig = safeSnapTs(incomingSecTs.aiGuardianConfig);
           changed = true;
         }
         if (changed) {
@@ -6344,9 +6365,18 @@ async function startServer() {
       broadcastSupportStreamEvent('support_tickets', { supportTickets: serverSupportTickets, updatedAt: nowTs });
     }
     if (aiGuardianConfig && typeof aiGuardianConfig === 'object') {
+      const nextCustomThreats = Array.isArray(aiGuardianConfig.customThreats)
+        ? stripUndefinedDeep(aiGuardianConfig.customThreats).slice(0, 500)
+        : (Array.isArray(serverConfig.aiGuardianConfig?.customThreats)
+            ? serverConfig.aiGuardianConfig.customThreats
+            : serverAiGuardianThreats);
+      if (Array.isArray(aiGuardianConfig.customThreats)) {
+        serverAiGuardianThreats = nextCustomThreats;
+      }
       serverConfig.aiGuardianConfig = {
         ...serverConfig.aiGuardianConfig,
         ...aiGuardianConfig,
+        customThreats: nextCustomThreats,
         updatedAt: nowTs
       };
       markSectionUpdated('aiGuardianConfig', nowTs);
@@ -6459,7 +6489,8 @@ async function startServer() {
       loanConfig ||
       pulseIndexConfig ||
       limboConfig ||
-      userRtpOverrides
+      userRtpOverrides ||
+      aiGuardianConfig
     );
     const firestoreSynced = hasCriticalCatalogChange ? await flushCloudSaveNow(5000) : false;
 
@@ -12817,7 +12848,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/ai-guardian/config', requireAdminAuth, (req, res) => {
+  app.post('/api/ai-guardian/config', requireAdminAuth, async (req, res) => {
     const incoming = req.body?.config || req.body?.aiGuardianConfig || req.body || {};
     const nowTs = Date.now();
     const clampNum = (v: any, min: number, max: number, fallback: number) => {
@@ -12825,6 +12856,12 @@ async function startServer() {
       return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
     };
     const cur = serverConfig.aiGuardianConfig;
+    const nextCustomThreats = Array.isArray(incoming.customThreats)
+      ? stripUndefinedDeep(incoming.customThreats).slice(0, 500)
+      : (Array.isArray(cur?.customThreats) ? cur.customThreats : serverAiGuardianThreats);
+    if (Array.isArray(incoming.customThreats)) {
+      serverAiGuardianThreats = nextCustomThreats;
+    }
     serverConfig.aiGuardianConfig = {
       ...cur,
       enabled: typeof incoming.enabled === 'boolean' ? incoming.enabled : cur.enabled,
@@ -12842,11 +12879,14 @@ async function startServer() {
       rewardBrockPerReport: clampNum(incoming.rewardBrockPerReport, 0, 10000, cur.rewardBrockPerReport),
       rewardBrockHealthBonus: clampNum(incoming.rewardBrockHealthBonus, 0, 10000, cur.rewardBrockHealthBonus),
       shieldPointsPerScan: clampNum(incoming.shieldPointsPerScan, 0, 1000, cur.shieldPointsPerScan),
+      customThreats: nextCustomThreats,
       updatedAt: nowTs
     };
     markSectionUpdated('aiGuardianConfig', nowTs);
+    serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), nowTs);
     saveDatabase(true, true);
-    return res.json({ success: true, config: serverConfig.aiGuardianConfig, updatedAt: nowTs });
+    const firestoreSynced = await flushCloudSaveNow(5000);
+    return res.json({ success: true, config: serverConfig.aiGuardianConfig, firestoreSynced, updatedAt: nowTs });
   });
 
   app.post('/api/ai-guardian/threats', (req, res) => {
@@ -12873,8 +12913,15 @@ async function startServer() {
     } else {
       serverAiGuardianThreats = [entry, ...serverAiGuardianThreats].slice(0, 500);
     }
+    const nowTs = Date.now();
+    serverConfig.aiGuardianConfig = {
+      ...serverConfig.aiGuardianConfig,
+      customThreats: serverAiGuardianThreats,
+      updatedAt: nowTs
+    };
+    markSectionUpdated('aiGuardianConfig', nowTs);
     saveDatabase(false, false);
-    return res.json({ success: true, entry, threats: serverAiGuardianThreats });
+    return res.json({ success: true, entry, threats: serverAiGuardianThreats, config: serverConfig.aiGuardianConfig });
   });
 
   app.delete('/api/ai-guardian/threats/:address', requireAdminAuth, (req, res) => {
@@ -12882,8 +12929,15 @@ async function startServer() {
     serverAiGuardianThreats = serverAiGuardianThreats.filter(
       (t: any) => String(t?.address || '').toLowerCase() !== target
     );
+    const nowTs = Date.now();
+    serverConfig.aiGuardianConfig = {
+      ...serverConfig.aiGuardianConfig,
+      customThreats: serverAiGuardianThreats,
+      updatedAt: nowTs
+    };
+    markSectionUpdated('aiGuardianConfig', nowTs);
     saveDatabase(false, false);
-    return res.json({ success: true, threats: serverAiGuardianThreats });
+    return res.json({ success: true, threats: serverAiGuardianThreats, config: serverConfig.aiGuardianConfig });
   });
 
   app.post('/api/ai-guardian/ledger', (req, res) => {

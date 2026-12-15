@@ -68,6 +68,11 @@ export function normalizeAiGuardianConfig(raw?: Partial<AiGuardianGlobalConfig> 
     const n = Number(v);
     return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
   };
+  const sanitizedThreats = Array.isArray(src.customThreats)
+    ? src.customThreats
+        .filter((t: any) => t && typeof t.address === 'string' && t.address.trim().length > 0)
+        .slice(0, 200)
+    : undefined;
   return {
     enabled: typeof src.enabled === 'boolean' ? src.enabled : DEFAULT_AI_GUARDIAN_GLOBAL_CONFIG.enabled,
     proUpgradeFeeUsd: num(src.proUpgradeFeeUsd, DEFAULT_AI_GUARDIAN_GLOBAL_CONFIG.proUpgradeFeeUsd, 0, 500),
@@ -87,6 +92,7 @@ export function normalizeAiGuardianConfig(raw?: Partial<AiGuardianGlobalConfig> 
     shieldPointsPerScan: num(src.shieldPointsPerScan, DEFAULT_AI_GUARDIAN_GLOBAL_CONFIG.shieldPointsPerScan, 0, 1000),
     totalFeesCollectedUsd: num(src.totalFeesCollectedUsd, 0, 0, 1e12),
     totalRewardsDistributedBrock: num(src.totalRewardsDistributedBrock, 0, 0, 1e12),
+    ...(sanitizedThreats ? { customThreats: sanitizedThreats } : {}),
     updatedAt: Number(src.updatedAt || 0)
   };
 }
@@ -108,6 +114,9 @@ export function applyAiGuardianConfigLocal(cfg: Partial<AiGuardianGlobalConfig>)
   });
   try {
     localStorage.setItem(AI_GUARDIAN_CONFIG_KEY, JSON.stringify(normalized));
+    if (Array.isArray(normalized.customThreats) && normalized.customThreats.length > 0) {
+      localStorage.setItem(AI_GUARDIAN_THREATS_KEY, JSON.stringify(normalized.customThreats));
+    }
   } catch {}
   emitGuardianUpdate({ type: 'config', config: normalized });
   return normalized;
@@ -115,8 +124,9 @@ export function applyAiGuardianConfigLocal(cfg: Partial<AiGuardianGlobalConfig>)
 
 export async function saveAiGuardianGlobalConfig(
   cfg: Partial<AiGuardianGlobalConfig>
-): Promise<{ ok: boolean; config: AiGuardianGlobalConfig; error?: string }> {
+): Promise<{ ok: boolean; config: AiGuardianGlobalConfig; via?: 'dedicated' | 'admin_config'; error?: string }> {
   const next = applyAiGuardianConfigLocal({ ...cfg, updatedAt: Date.now() });
+  let primaryError = '';
   try {
     const res = await adminFetch('/api/ai-guardian/config', {
       method: 'POST',
@@ -126,11 +136,30 @@ export async function saveAiGuardianGlobalConfig(
     const parsed = await parseValidApiJson(res);
     if (res.ok && parsed?.success && parsed.config) {
       const synced = applyAiGuardianConfigLocal(parsed.config);
-      return { ok: true, config: synced };
+      return { ok: true, config: synced, via: 'dedicated' };
     }
-    return { ok: false, config: next, error: parsed?.message || parsed?.error || `HTTP ${res.status}` };
+    primaryError = parsed?.message || parsed?.error || `HTTP ${res.status}`;
   } catch (err: any) {
-    return { ok: false, config: next, error: err?.message || 'Network error' };
+    primaryError = err?.message || 'Network error';
+  }
+
+  // Fallback to universal /api/admin/config when connected backend has not yet exposed /api/ai-guardian/config (404)
+  try {
+    const fallbackRes = await adminFetch('/api/admin/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ aiGuardianConfig: next })
+    });
+    const fallbackParsed = await parseValidApiJson(fallbackRes);
+    const serverCfg = fallbackParsed?.config?.aiGuardianConfig || fallbackParsed?.aiGuardianConfig;
+    if (fallbackRes.ok && fallbackParsed?.success) {
+      const synced = applyAiGuardianConfigLocal(serverCfg || next);
+      return { ok: true, config: synced, via: 'admin_config' };
+    }
+    const fallbackErr = fallbackParsed?.message || fallbackParsed?.error || `HTTP ${fallbackRes.status}`;
+    return { ok: false, config: next, error: fallbackErr || primaryError };
+  } catch (err: any) {
+    return { ok: false, config: next, error: primaryError || err?.message || 'Network error' };
   }
 }
 
@@ -251,6 +280,10 @@ export function getThreatRegistry(): AiGuardianThreatEntry[] {
       if (Array.isArray(parsed) && parsed.length > 0) return parsed;
     }
   } catch {}
+  const cfg = getAiGuardianGlobalConfig();
+  if (Array.isArray(cfg.customThreats) && cfg.customThreats.length > 0) {
+    return cfg.customThreats;
+  }
   return BUILTIN_THREATS;
 }
 
@@ -309,6 +342,25 @@ export async function syncAiGuardianStateFromServer(userAddress?: string): Promi
       return { config: cfg, threats, events: getGuardianActivityLogs(userAddress) };
     }
   } catch {}
+
+  // Fallback to /api/config when /api/ai-guardian/state is not available yet (e.g. un-republished server)
+  try {
+    const cfgRes = await apiFetch('/api/config');
+    const cfgParsed = await parseValidApiJson(cfgRes);
+    const remoteCfg = cfgParsed?.aiGuardianConfig || cfgParsed?.config?.aiGuardianConfig;
+    if (cfgRes.ok && remoteCfg && typeof remoteCfg === 'object') {
+      const cfg = applyAiGuardianConfigLocal(remoteCfg);
+      const threats = Array.isArray(cfg.customThreats) && cfg.customThreats.length > 0
+        ? cfg.customThreats
+        : getThreatRegistry();
+      try {
+        localStorage.setItem(AI_GUARDIAN_THREATS_KEY, JSON.stringify(threats));
+      } catch {}
+      emitGuardianUpdate({ type: 'sync', config: cfg, threats });
+      return { config: cfg, threats, events: getGuardianActivityLogs(userAddress) };
+    }
+  } catch {}
+
   return {
     config: getAiGuardianGlobalConfig(),
     threats: getThreatRegistry(),
@@ -370,7 +422,7 @@ export async function reportThreatToServer(params: {
   category: AiGuardianThreatEntry['category'];
   severity?: AiGuardianThreatEntry['severity'];
   reportedBy?: string;
-}): Promise<{ ok: boolean; threats: AiGuardianThreatEntry[]; error?: string }> {
+}): Promise<{ ok: boolean; threats: AiGuardianThreatEntry[]; config?: AiGuardianGlobalConfig; error?: string }> {
   try {
     const res = await apiFetch('/api/ai-guardian/threats', {
       method: 'POST',
@@ -382,16 +434,46 @@ export async function reportThreatToServer(params: {
       try {
         localStorage.setItem(AI_GUARDIAN_THREATS_KEY, JSON.stringify(parsed.threats));
       } catch {}
+      const syncedCfg = parsed.config
+        ? applyAiGuardianConfigLocal(parsed.config)
+        : applyAiGuardianConfigLocal({ customThreats: parsed.threats });
       emitGuardianUpdate({ type: 'threats', threats: parsed.threats });
-      return { ok: true, threats: parsed.threats };
+      return { ok: true, threats: parsed.threats, config: syncedCfg };
     }
-    return { ok: false, threats: getThreatRegistry(), error: parsed?.error || `HTTP ${res.status}` };
-  } catch (err: any) {
-    return { ok: false, threats: getThreatRegistry(), error: err?.message || 'Failed to report threat' };
+  } catch {}
+
+  // Fallback for admin / offline or 404 server: persist into aiGuardianConfig.customThreats + /api/admin/config
+  const cleanAddr = String(params.address || '').trim();
+  if (!cleanAddr || cleanAddr.length < 10) {
+    return { ok: false, threats: getThreatRegistry(), error: 'Alamat kontrak / domain tidak valid.' };
   }
+  const current = getThreatRegistry();
+  const entry: AiGuardianThreatEntry = {
+    address: cleanAddr,
+    label: String(params.label || 'Suspicious Drainer Contract').slice(0, 120),
+    category: params.category || 'drainer',
+    severity: params.severity || 'critical',
+    source: params.reportedBy === 'admin' ? 'admin' : 'community',
+    reportedBy: params.reportedBy,
+    createdAt: Date.now()
+  };
+  const nextThreats = [
+    entry,
+    ...current.filter(t => String(t.address || '').toLowerCase() !== cleanAddr.toLowerCase())
+  ].slice(0, 200);
+  try {
+    localStorage.setItem(AI_GUARDIAN_THREATS_KEY, JSON.stringify(nextThreats));
+  } catch {}
+  emitGuardianUpdate({ type: 'threats', threats: nextThreats });
+
+  if (params.reportedBy === 'admin') {
+    const savedCfg = await saveAiGuardianGlobalConfig({ customThreats: nextThreats });
+    return { ok: savedCfg.ok, threats: nextThreats, config: savedCfg.config, error: savedCfg.error };
+  }
+  return { ok: true, threats: nextThreats, config: applyAiGuardianConfigLocal({ customThreats: nextThreats }) };
 }
 
-export async function deleteThreatFromServer(address: string): Promise<{ ok: boolean; threats: AiGuardianThreatEntry[] }> {
+export async function deleteThreatFromServer(address: string): Promise<{ ok: boolean; threats: AiGuardianThreatEntry[]; config?: AiGuardianGlobalConfig }> {
   try {
     const res = await adminFetch(`/api/ai-guardian/threats/${encodeURIComponent(address)}`, {
       method: 'DELETE'
@@ -401,11 +483,22 @@ export async function deleteThreatFromServer(address: string): Promise<{ ok: boo
       try {
         localStorage.setItem(AI_GUARDIAN_THREATS_KEY, JSON.stringify(parsed.threats));
       } catch {}
+      const syncedCfg = parsed.config
+        ? applyAiGuardianConfigLocal(parsed.config)
+        : applyAiGuardianConfigLocal({ customThreats: parsed.threats });
       emitGuardianUpdate({ type: 'threats', threats: parsed.threats });
-      return { ok: true, threats: parsed.threats };
+      return { ok: true, threats: parsed.threats, config: syncedCfg };
     }
   } catch {}
-  return { ok: false, threats: getThreatRegistry() };
+
+  const target = String(address || '').trim().toLowerCase();
+  const nextThreats = getThreatRegistry().filter(t => String(t.address || '').toLowerCase() !== target);
+  try {
+    localStorage.setItem(AI_GUARDIAN_THREATS_KEY, JSON.stringify(nextThreats));
+  } catch {}
+  emitGuardianUpdate({ type: 'threats', threats: nextThreats });
+  const savedCfg = await saveAiGuardianGlobalConfig({ customThreats: nextThreats });
+  return { ok: savedCfg.ok, threats: nextThreats, config: savedCfg.config };
 }
 
 export interface GuardianInspectionInput {

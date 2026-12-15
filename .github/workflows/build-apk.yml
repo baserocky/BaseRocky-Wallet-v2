@@ -14,6 +14,8 @@ concurrency:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       FTP_SERVER: ${{ secrets.FTP_SERVER }}
       FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
@@ -149,6 +151,7 @@ jobs:
         fi
 
     - name: Prepare APK Distribution Files
+      id: prepare_dist
       run: |
         mkdir -p dist/api public/api
         cp built-baserocky.apk dist/baserocky-wallet.apk
@@ -168,40 +171,76 @@ jobs:
         retention-days: 7
 
     - name: Publish Direct Public GitHub Release for APK Download
-      uses: softprops/action-gh-release@v2
+      id: gh_release
       if: startsWith(github.ref, 'refs/heads/main') || startsWith(github.ref, 'refs/tags/')
-      with:
-        tag_name: v6.4.0
-        name: "BaseRocky Wallet v6.4.0 (Android APK - Official Cyber Shiba)"
-        draft: false
-        prerelease: false
-        make_latest: true
-        fail_on_unmatched_files: false
-        files: |
-          dist/BaseRocky-Wallet-v6.4.0.apk
-          dist/baserocky-wallet.apk
-        body: |
-          ## 🚀 BaseRocky Wallet v6.4.0 Official Release
-
-          ### 📱 Direct APK Download for Android:
-          - **File:** `BaseRocky-Wallet-v6.4.0.apk`
-          - **Icon:** Official Cyber Shiba Mascot (High DPI)
-          - **Splash:** Dark Web3 Theme (#0a0d14)
-          - **Package:** `com.baserocky.wallet`
-          - **Min Android:** 8.0 (Oreo) or higher
-          - **Architecture:** Universal (ARM64, x86_64, armeabi-v7a)
-
-          ### ⚡ Features:
-          - Fast automatic download when clicking "Get APK" on your Android device.
-          - Full Multi-Language support (English & Bahasa Indonesia).
-          - Non-Custodial Base L2 Swaps & 100x Perpetual Futures.
-          - Native L2 Web3 Engine with sub-second block finality.
       env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        set -euo pipefail
+
+        if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+          RELEASE_TAG="${{ github.ref_name }}"
+        else
+          # Unique tag per build/attempt prevents GitHub Immutable Release / policy conflicts on static v6.4.0
+          RELEASE_TAG="v6.4.0-b${{ github.run_number }}.${{ github.run_attempt }}"
+        fi
+
+        RELEASE_TITLE="BaseRocky Wallet v6.4.0 (Build #${{ github.run_number }})"
+        cat <<'EOF' > /tmp/release-notes.md
+        ## 🚀 BaseRocky Wallet v6.4.0 Official Release
+
+        ### 📱 Direct APK Download for Android:
+        - **File:** `BaseRocky-Wallet-v6.4.0.apk`
+        - **Icon:** Official Cyber Shiba Mascot (High DPI)
+        - **Splash:** Dark Web3 Theme (#0a0d14)
+        - **Package:** `com.baserocky.wallet`
+        - **Min Android:** 8.0 (Oreo) or higher
+        - **Architecture:** Universal (ARM64, x86_64, armeabi-v7a)
+
+        ### ⚡ Features:
+        - Fast automatic download when clicking "Get APK" on your Android device.
+        - Full Multi-Language support (English & Bahasa Indonesia).
+        - Non-Custodial Base L2 Swaps & 100x Perpetual Futures.
+        - Native L2 Web3 Engine with sub-second block finality.
+        EOF
+
+        echo "🏷️ Preparing GitHub Release tag: ${RELEASE_TAG}"
+
+        # Create as draft first -> upload assets -> publish as latest (100% compatible with Immutable Releases & repository policies)
+        if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+          echo "ℹ️ Release ${RELEASE_TAG} already exists, updating assets cleanly..."
+          gh release upload "${RELEASE_TAG}" \
+            dist/BaseRocky-Wallet-v6.4.0.apk \
+            dist/baserocky-wallet.apk \
+            --clobber
+          gh release edit "${RELEASE_TAG}" \
+            --title "${RELEASE_TITLE}" \
+            --notes-file /tmp/release-notes.md \
+            --draft=false \
+            --latest || gh release edit "${RELEASE_TAG}" --draft=false || true
+        else
+          gh release create "${RELEASE_TAG}" \
+            --draft \
+            --target "${{ github.sha }}" \
+            --title "${RELEASE_TITLE}" \
+            --notes-file /tmp/release-notes.md
+
+          gh release upload "${RELEASE_TAG}" \
+            dist/BaseRocky-Wallet-v6.4.0.apk \
+            dist/baserocky-wallet.apk \
+            --clobber
+
+          gh release edit "${RELEASE_TAG}" \
+            --draft=false \
+            --latest || gh release edit "${RELEASE_TAG}" --draft=false
+        fi
+
+        echo "✅ Published GitHub Release ${RELEASE_TAG} (latest download URL remains /releases/latest/download/BaseRocky-Wallet-v6.4.0.apk)"
 
     # Upload APK & release metadata to IDwebhost via cURL with keep-alive
     - name: Upload Android APK & Release JSON to IDwebhost via cURL (Robust Keepalive & Resume)
-      if: env.FTP_SERVER != '' && env.FTP_USERNAME != ''
+      if: always() && steps.prepare_dist.outcome == 'success' && env.FTP_SERVER != '' && env.FTP_USERNAME != ''
       continue-on-error: true
       run: |
         echo "🚀 Uploading apk-release.json to IDwebhost..."

@@ -45,34 +45,51 @@ jobs:
         VITE_API_BASE_URL: ${{ secrets.BACKEND_API_URL || vars.BACKEND_API_URL || '' }}
       run: |
         npm run build
-        # Strip unused chat debug screenshots (~18MB) from Android WebView assets so APK stays lean (~19MB)
-        rm -rf dist/assets/aistudio dist/test_center.png dist/test_logo_center.png dist/running_dogs.png
+        # Strip Node backend bundles & unused debug screenshots from Android WebView assets
+        rm -rf dist/assets/aistudio dist/test_center.png dist/test_logo_center.png dist/running_dogs.png \
+               dist/server.cjs dist/server.cjs.map dist/api dist/*.apk
 
     - name: Initialize & Sync Android Platform
       run: |
         rm -rf android
         npx --yes @capacitor/cli add android
-        # Monotonic versionCode based on Unix minutes (~29.9M, well below 32-bit int max 2.14B and always > prior 604xx builds)
+        # Monotonic versionCode based on Unix minutes (~29.9M, well below 32-bit int max 2.14B and always > prior builds)
         VERSION_CODE=$(($(date +%s) / 60))
         echo "📱 Setting Android versionCode=${VERSION_CODE}, versionName=6.4.0"
         sed -i -E "s/versionCode[[:space:]]*=*[[:space:]]*1/versionCode ${VERSION_CODE}/g" android/app/build.gradle
         sed -i -E 's/versionName[[:space:]]*=*[[:space:]]*"1\.0"/versionName "6.4.0"/g' android/app/build.gradle
-        grep -E "versionCode|versionName" android/app/build.gradle
+
+        # Use stable Android 15 targetSdkVersion=35 while keeping compileSdkVersion=36 for maximum OEM installer compatibility (Android 7-16)
+        if [ -f "android/variables.gradle" ]; then
+          sed -i -E 's/targetSdkVersion[[:space:]]*=[[:space:]]*36/targetSdkVersion = 35/g' android/variables.gradle
+          grep -E "minSdkVersion|compileSdkVersion|targetSdkVersion" android/variables.gradle || true
+        fi
+
+        # Harden AndroidManifest.xml: disable stale auto-backup & ensure release non-testOnly manifest
+        MANIFEST="android/app/src/main/AndroidManifest.xml"
+        if [ -f "$MANIFEST" ]; then
+          sed -i -E 's/android:allowBackup="true"/android:allowBackup="false"/g' "$MANIFEST"
+        fi
+
+        grep -E "applicationId|namespace|versionCode|versionName" android/app/build.gradle
         npx --yes @capacitor/cli sync android
 
     - name: Inject Official BaseRocky Logo & Splash
       run: |
         chmod +x ./scripts/prepare-android-assets.sh 2>/dev/null || true
-        bash ./scripts/prepare-android-assets.sh || true
+        bash ./scripts/prepare-android-assets.sh
 
     - name: Restore Cached Release Keystore (Fallback When Secret Not Set)
       uses: actions/cache@v4
       with:
         path: android-keystore
         key: baserocky-android-keystore-v1
+        restore-keys: |
+          baserocky-android-keystore-
 
-    - name: Accept Android SDK Licenses & Build Signed Release APK (v1+v2+v3)
+    - name: Accept Android SDK Licenses & Build Signed Release APK (Gradle v1+v2 + Strict Verify)
       run: |
+        set -euo pipefail
         echo "Using Java JDK:"
         java -version
         echo "JAVA_HOME=$JAVA_HOME"
@@ -81,23 +98,25 @@ jobs:
         BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)
         ZIPALIGN="$BUILD_TOOLS_DIR/zipalign"
         APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
+        AAPT2="$BUILD_TOOLS_DIR/aapt2"
 
         cd android
         chmod +x gradlew
 
         if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
           echo "🔐 Decoding persistent Android Release Keystore from GitHub Secrets..."
-          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > app/release.keystore
+          printf '%s' "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | tr -d '\r\n ' | base64 -d > app/release.keystore
           KEYSTORE_PASS="${{ secrets.ANDROID_KEYSTORE_PASSWORD }}"
           KEY_ALIAS="${{ secrets.ANDROID_KEY_ALIAS }}"
           KEY_PASS="${{ secrets.ANDROID_KEY_PASSWORD }}"
+          keytool -list -keystore app/release.keystore -storepass "$KEYSTORE_PASS" -alias "$KEY_ALIAS" >/dev/null
         else
           mkdir -p ../android-keystore
           KEYSTORE_PASS="baserocky2026release"
           KEY_ALIAS="baserocky"
           KEY_PASS="baserocky2026release"
           if [ -f "../android-keystore/release.keystore" ]; then
-            echo "🔐 Reusing cached persistent Release Keystore (prevents INSTALL_FAILED_UPDATE_INCOMPATIBLE across updates)..."
+            echo "🔐 Reusing cached persistent Release Keystore..."
             cp ../android-keystore/release.keystore app/release.keystore
           else
             echo "🔐 Creating persistent RSA 2048 Release Keystore and caching it for future updates..."
@@ -115,32 +134,64 @@ jobs:
           fi
         fi
 
+        # Inject Gradle release signingConfig so AGP handles uncompressed resources.arsc alignment, 16KB page alignment & v1+v2 signing atomically
+        node -e '
+          const fs = require("fs");
+          const p = "app/build.gradle";
+          let g = fs.readFileSync(p, "utf8");
+          if (!g.includes("signingConfigs")) {
+            g = g.replace(
+              /buildTypes\s*\{\s*release\s*\{/,
+              `signingConfigs {\n        release {\n            storeFile file("release.keystore")\n            storePassword System.getenv("BR_STORE_PASS")\n            keyAlias System.getenv("BR_KEY_ALIAS")\n            keyPassword System.getenv("BR_KEY_PASS")\n            enableV1Signing = true\n            enableV2Signing = true\n            enableV3Signing = false\n            enableV4Signing = false\n        }\n    }\n    buildTypes {\n        release {\n            signingConfig signingConfigs.release`
+            );
+            if (!g.includes("signingConfig signingConfigs.release")) {
+              throw new Error("Failed to inject signingConfigs.release into app/build.gradle");
+            }
+            fs.writeFileSync(p, g, "utf8");
+          }
+        '
+
+        BR_STORE_PASS="$KEYSTORE_PASS" \
+        BR_KEY_ALIAS="$KEY_ALIAS" \
+        BR_KEY_PASS="$KEY_PASS" \
         ./gradlew assembleRelease --no-daemon --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
 
-        RAW_APK=""
-        if [ -f "app/build/outputs/apk/release/app-release-unsigned.apk" ]; then
-          RAW_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
-        elif [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
-          RAW_APK="app/build/outputs/apk/release/app-release.apk"
+        if [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
+          cp app/build/outputs/apk/release/app-release.apk ../built-baserocky.apk
+        elif [ -f "app/build/outputs/apk/release/app-release-unsigned.apk" ]; then
+          echo "⚠️ Gradle produced unsigned APK; running zipalign + apksigner fallback..."
+          ("$ZIPALIGN" -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk ../aligned-baserocky.apk 2>/dev/null || \
+           "$ZIPALIGN" -p -f 4 app/build/outputs/apk/release/app-release-unsigned.apk ../aligned-baserocky.apk)
+          "$APKSIGNER" sign \
+            --ks app/release.keystore \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "pass:$KEYSTORE_PASS" \
+            --key-pass "pass:$KEY_PASS" \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled false \
+            --out ../built-baserocky.apk \
+            ../aligned-baserocky.apk
         else
           echo "❌ Release APK output not found!"
           ls -la app/build/outputs/apk/release/ || true
           exit 1
         fi
 
-        "$ZIPALIGN" -p -f 4 "$RAW_APK" ../aligned-baserocky.apk
-        "$APKSIGNER" sign \
-          --ks app/release.keystore \
-          --ks-key-alias "$KEY_ALIAS" \
-          --ks-pass "pass:$KEYSTORE_PASS" \
-          --key-pass "pass:$KEY_PASS" \
-          --v1-signing-enabled true \
-          --v2-signing-enabled true \
-          --v3-signing-enabled true \
-          --out ../built-baserocky.apk \
-          ../aligned-baserocky.apk
-
+        echo "🔍 Verifying APK alignment & signatures..."
+        ("$ZIPALIGN" -c -P 16 -v 4 ../built-baserocky.apk >/dev/null 2>&1 && echo "✅ 16KB page alignment verified") || \
+          ("$ZIPALIGN" -c -v 4 ../built-baserocky.apk >/dev/null && echo "✅ 4-byte zipalign verified")
         "$APKSIGNER" verify --verbose --print-certs ../built-baserocky.apk
+
+        if [ -x "$AAPT2" ]; then
+          BADGING=$("$AAPT2" dump badging ../built-baserocky.apk)
+          echo "$BADGING" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|application-label:|launchable-activity:|testOnly)" || true
+          if echo "$BADGING" | grep -q "testOnly='-1'"; then
+            echo "❌ APK has testOnly flag set — Android devices reject manual installs!"
+            exit 1
+          fi
+        fi
+
         cd ..
 
         APK_SIZE=$(wc -c < built-baserocky.apk)
@@ -173,6 +224,7 @@ jobs:
     - name: Publish Direct Public GitHub Release for APK Download
       id: gh_release
       if: startsWith(github.ref, 'refs/heads/main') || startsWith(github.ref, 'refs/tags/')
+      continue-on-error: true
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -192,22 +244,20 @@ jobs:
 
         ### 📱 Direct APK Download for Android:
         - **File:** `BaseRocky-Wallet-v6.4.0.apk`
-        - **Icon:** Official Cyber Shiba Mascot (High DPI)
-        - **Splash:** Dark Web3 Theme (#0a0d14)
         - **Package:** `com.baserocky.wallet`
-        - **Min Android:** 8.0 (Oreo) or higher
+        - **Min Android:** 7.0 (Nougat / API 24) or higher
+        - **Target SDK:** Android 15 (API 35)
         - **Architecture:** Universal (ARM64, x86_64, armeabi-v7a)
 
         ### ⚡ Features:
         - Fast automatic download when clicking "Get APK" on your Android device.
         - Full Multi-Language support (English & Bahasa Indonesia).
-        - Non-Custodial Base L2 Swaps & 100x Perpetual Futures.
-        - Native L2 Web3 Engine with sub-second block finality.
+        - Non-Custodial Base L2 Swaps, AI Security Guardian & 100x Perpetual Futures.
         EOF
 
         echo "🏷️ Preparing GitHub Release tag: ${RELEASE_TAG}"
 
-        # Create as draft first -> upload assets -> publish as latest (100% compatible with Immutable Releases & repository policies)
+        # Create as draft first -> upload assets -> publish as latest (compatible with Immutable Releases & repository policies)
         if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
           echo "ℹ️ Release ${RELEASE_TAG} already exists, updating assets cleanly..."
           gh release upload "${RELEASE_TAG}" \
@@ -233,7 +283,7 @@ jobs:
 
           gh release edit "${RELEASE_TAG}" \
             --draft=false \
-            --latest || gh release edit "${RELEASE_TAG}" --draft=false
+            --latest || gh release edit "${RELEASE_TAG}" --draft=false || true
         fi
 
         echo "✅ Published GitHub Release ${RELEASE_TAG} (latest download URL remains /releases/latest/download/BaseRocky-Wallet-v6.4.0.apk)"

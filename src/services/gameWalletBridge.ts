@@ -817,9 +817,461 @@ export interface AppliedAssetTarget {
   symbol: string;
 }
 
+export interface AppliedAssetDeltaItem {
+  networkId: NetworkId;
+  symbol: string;
+  tokenAmount: number;
+  usdValue: number;
+}
+
+export const ONCHAIN_GAME_OFFSETS_STORAGE_KEY = 'baserocky_onchain_game_offsets_v1';
+export const PENDING_TREASURY_SWEEPS_STORAGE_KEY = 'baserocky_pending_treasury_sweeps_v1';
+
+export interface GameOffsetRecord {
+  offset: number;
+  updatedAt: number;
+}
+
+function getCanonicalGameAddressKey(address?: string | null): string {
+  const raw = String(address || '').trim();
+  if (!raw) return '';
+  if (ethers.isAddress(raw)) return ethers.getAddress(raw).toLowerCase();
+  return String(raw).toLowerCase();
+}
+
+function resolveAddressLookupVariants(address?: string | null): string[] {
+  const raw = String(address || '').trim();
+  if (!raw) return [];
+  const variants = new Set<string>([raw, raw.toLowerCase()]);
+  if (ethers.isAddress(raw)) {
+    variants.add(ethers.getAddress(raw));
+    variants.add(ethers.getAddress(raw).toLowerCase());
+    try {
+      const sol = deriveSolanaAddress(raw);
+      if (sol) {
+        variants.add(sol);
+        variants.add(sol.toLowerCase());
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return Array.from(variants);
+}
+
+function readOffsetsStore(): Record<string, Record<string, Record<string, GameOffsetRecord>>> {
+  try {
+    const raw = localStorage.getItem(ONCHAIN_GAME_OFFSETS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeOffsetsStore(store: Record<string, Record<string, Record<string, GameOffsetRecord>>>): void {
+  try {
+    localStorage.setItem(ONCHAIN_GAME_OFFSETS_STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // ignore
+  }
+}
+
+export function getOnChainGameOffset(
+  address: string | null | undefined,
+  networkId: NetworkId,
+  symbol: string
+): number {
+  if (!address || !symbol) return 0;
+  const normNet = normalizeNetworkId(networkId || 'base-mainnet');
+  const upperSym = String(symbol || '').toUpperCase().trim();
+  if (!upperSym) return 0;
+  const store = readOffsetsStore();
+  const variants = resolveAddressLookupVariants(address);
+  let bestEntry: GameOffsetRecord | null = null;
+  for (const accKey of variants) {
+    const rec = store[accKey]?.[normNet]?.[upperSym];
+    if (rec && Number.isFinite(Number(rec.offset))) {
+      if (!bestEntry || (rec.updatedAt || 0) >= (bestEntry.updatedAt || 0)) {
+        bestEntry = rec;
+      }
+    }
+  }
+  if (!bestEntry) return 0;
+  const val = Number(bestEntry.offset);
+  return Number.isFinite(val) && Math.abs(val) > 1e-12 ? val : 0;
+}
+
+export function setLocalOnChainGameOffset(
+  address: string | null | undefined,
+  networkId: NetworkId,
+  symbol: string,
+  offset: number,
+  updatedAt: number = Date.now()
+): void {
+  if (!address || !symbol) return;
+  const normNet = normalizeNetworkId(networkId || 'base-mainnet');
+  const upperSym = String(symbol || '').toUpperCase().trim();
+  const canon = getCanonicalGameAddressKey(address);
+  if (!canon || !upperSym) return;
+  const store = readOffsetsStore();
+  const variants = resolveAddressLookupVariants(address);
+  const cleanOffset = Math.abs(offset) < 1e-12 ? 0 : Number(offset.toFixed(12));
+
+  // Keep canonical + any derived Solana key aligned
+  const writeKeys = new Set<string>([canon]);
+  variants.forEach((v) => {
+    if (v && !v.startsWith('0x') && v.length >= 32) {
+      writeKeys.add(v.toLowerCase());
+    }
+  });
+
+  writeKeys.forEach((wk) => {
+    if (!store[wk] || typeof store[wk] !== 'object') store[wk] = {};
+    if (!store[wk][normNet] || typeof store[wk][normNet] !== 'object') store[wk][normNet] = {};
+    store[wk][normNet][upperSym] = { offset: cleanOffset, updatedAt };
+  });
+
+  writeOffsetsStore(store);
+}
+
+export function adjustLocalOnChainGameOffset(
+  address: string | null | undefined,
+  networkId: NetworkId,
+  symbol: string,
+  deltaTokens: number
+): number {
+  if (!address || !symbol || !Number.isFinite(deltaTokens) || deltaTokens === 0) {
+    return getOnChainGameOffset(address, networkId, symbol);
+  }
+  const current = getOnChainGameOffset(address, networkId, symbol);
+  const next = current + deltaTokens;
+  setLocalOnChainGameOffset(address, networkId, symbol, next, Date.now());
+  return next;
+}
+
+export function mergeServerGameOffsetsForAddress(
+  address: string | null | undefined,
+  serverOffsets?: Record<string, Record<string, { offset?: number; updatedAt?: number } | number>> | null
+): boolean {
+  if (!address || !serverOffsets || typeof serverOffsets !== 'object') return false;
+  const store = readOffsetsStore();
+  const variants = resolveAddressLookupVariants(address);
+  const canon = getCanonicalGameAddressKey(address);
+  if (!canon) return false;
+  const now = Date.now();
+  let changed = false;
+
+  const writeKeys = new Set<string>([canon]);
+  variants.forEach((v) => {
+    if (v && !v.startsWith('0x') && v.length >= 32) {
+      writeKeys.add(v.toLowerCase());
+    }
+  });
+
+  Object.entries(serverOffsets).forEach(([rawNet, symMap]) => {
+    if (!symMap || typeof symMap !== 'object') return;
+    const normNet = normalizeNetworkId(rawNet as NetworkId);
+    Object.entries(symMap).forEach(([rawSym, rawEntry]) => {
+      const upperSym = String(rawSym || '').toUpperCase().trim();
+      if (!upperSym) return;
+      const srvOffset =
+        typeof rawEntry === 'number'
+          ? rawEntry
+          : Number((rawEntry as any)?.offset ?? 0);
+      const srvTs =
+        typeof rawEntry === 'number'
+          ? 0
+          : Number((rawEntry as any)?.updatedAt ?? 0);
+      if (!Number.isFinite(srvOffset)) return;
+
+      let localRec: GameOffsetRecord | null = null;
+      for (const ak of variants) {
+        const cand = store[ak]?.[normNet]?.[upperSym];
+        if (cand && (!localRec || (cand.updatedAt || 0) > (localRec.updatedAt || 0))) {
+          localRec = cand;
+        }
+      }
+
+      const localTs = localRec?.updatedAt || 0;
+      const isFreshLocal = localTs > 0 && now - localTs < 15000 && localTs > srvTs;
+      if (isFreshLocal) return;
+
+      if (!localRec || srvTs >= localTs || Math.abs((localRec.offset || 0) - srvOffset) > 1e-11) {
+        if (!localRec || srvTs >= localTs) {
+          const clean = Math.abs(srvOffset) < 1e-12 ? 0 : Number(srvOffset.toFixed(12));
+          writeKeys.forEach((wk) => {
+            if (!store[wk] || typeof store[wk] !== 'object') store[wk] = {};
+            if (!store[wk][normNet] || typeof store[wk][normNet] !== 'object') store[wk][normNet] = {};
+            store[wk][normNet][upperSym] = { offset: clean, updatedAt: Math.max(srvTs, localTs) };
+          });
+          changed = true;
+        }
+      }
+    });
+  });
+
+  if (changed) {
+    writeOffsetsStore(store);
+  }
+  return changed;
+}
+
+export function formatAdjustedTokenBalance(num: number, symbol: string): string {
+  const safe = Number.isFinite(num) && num > 0 ? num : 0;
+  const upper = String(symbol || '').toUpperCase().trim();
+  if (safe === 0) return '0.00';
+  if (upper === 'IDR') return safe.toFixed(2);
+  if (safe < 0.0001) {
+    return safe.toFixed(12).replace(/\.?0+$/, '') || '0.00';
+  }
+  if (safe < 1) {
+    return safe.toFixed(8).replace(/\.?0+$/, '') || '0.00';
+  }
+  if (safe < 1000) {
+    return safe.toFixed(6).replace(/\.?0+$/, '') || '0.00';
+  }
+  return safe.toFixed(2);
+}
+
+function readPendingSweepsStore(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(PENDING_TREASURY_SWEEPS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writePendingSweepsStore(store: Record<string, number>): void {
+  try {
+    localStorage.setItem(PENDING_TREASURY_SWEEPS_STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // ignore
+  }
+}
+
+function makeSweepKey(address: string, networkId: NetworkId, symbol: string): string {
+  const canon = getCanonicalGameAddressKey(address);
+  return `${canon}::${normalizeNetworkId(networkId || 'base-mainnet')}::${String(symbol || '').toUpperCase().trim()}`;
+}
+
+export function getPendingTreasurySweep(
+  address: string | null | undefined,
+  networkId: NetworkId,
+  symbol: string
+): number {
+  if (!address || !symbol) return 0;
+  const store = readPendingSweepsStore();
+  const val = Number(store[makeSweepKey(address, networkId, symbol)] || 0);
+  return Number.isFinite(val) && val > 1e-12 ? val : 0;
+}
+
+export function addPendingTreasurySweep(
+  address: string | null | undefined,
+  networkId: NetworkId,
+  symbol: string,
+  amount: number
+): number {
+  if (!address || !symbol || !Number.isFinite(amount) || amount <= 0) {
+    return getPendingTreasurySweep(address, networkId, symbol);
+  }
+  const store = readPendingSweepsStore();
+  const key = makeSweepKey(address, networkId, symbol);
+  const next = Math.max(0, Number(store[key] || 0) + amount);
+  store[key] = Number(next.toFixed(12));
+  writePendingSweepsStore(store);
+  return store[key];
+}
+
+export function consumePendingTreasurySweep(
+  address: string | null | undefined,
+  networkId: NetworkId,
+  symbol: string,
+  sweptAmount: number
+): number {
+  if (!address || !symbol || !Number.isFinite(sweptAmount) || sweptAmount <= 0) {
+    return getPendingTreasurySweep(address, networkId, symbol);
+  }
+  const store = readPendingSweepsStore();
+  const key = makeSweepKey(address, networkId, symbol);
+  const prev = Math.max(0, Number(store[key] || 0));
+  const next = Math.max(0, prev - sweptAmount);
+  if (next <= 1e-12) {
+    delete store[key];
+  } else {
+    store[key] = Number(next.toFixed(12));
+  }
+  writePendingSweepsStore(store);
+  return next > 1e-12 ? next : 0;
+}
+
+function syncGameDeltaToServer(params: {
+  address: string;
+  opId: string;
+  deltas: Array<{ networkId: NetworkId; symbol: string; deltaAmount: number }>;
+  note?: string;
+}): void {
+  if (!params.address || !params.deltas.length) return;
+  try {
+    void fetch('/api/wallet/game-delta', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+      keepalive: true
+    }).catch(() => {});
+  } catch {
+    // ignore background sync failures
+  }
+}
+
+export interface GameTreasurySettlementFnParams {
+  networkId: NetworkId;
+  symbol: string;
+  tokenAmount: number;
+  reason?: string;
+  roundId?: string;
+}
+
+export type GameTreasurySettlementFn = (
+  params: GameTreasurySettlementFnParams
+) => Promise<{
+  settledOnChain: boolean;
+  txHash?: string;
+  sweptAmount: number;
+  treasuryAddress?: string;
+  error?: string;
+}>;
+
+export function computeRoundLostAssets(params: {
+  betAmount: number;
+  payoutAmount: number;
+  houseFee?: number;
+  currency: GameBetCurrency | string;
+  idrPerUsd: number;
+  stakedDeltas?: AppliedAssetDeltaItem[] | null;
+  fallbackTarget?: AppliedAssetTarget | null;
+}): AppliedAssetDeltaItem[] {
+  const {
+    betAmount,
+    payoutAmount,
+    houseFee = 0,
+    currency,
+    idrPerUsd,
+    stakedDeltas,
+    fallbackTarget
+  } = params;
+
+  const upperCurr = String(currency || 'IDR').toUpperCase().trim();
+  if (upperCurr === 'DEMO') return [];
+
+  const safeBet = Math.max(0, Number(betAmount || 0) || 0);
+  const safePayout = Math.max(0, Number(payoutAmount || 0) || 0);
+  const safeFee = Math.max(0, Number(houseFee || 0) || 0);
+  const netLoss = Math.max(0, safeBet - safePayout);
+  const totalHouseTakeCurrency = netLoss + safeFee;
+
+  if (totalHouseTakeCurrency <= 0) return [];
+
+  const safeIdr = Number.isFinite(idrPerUsd) && idrPerUsd > 1000 ? idrPerUsd : 16350;
+  const totalTakeUsd = Math.max(
+    0,
+    convertGameCurrencyToUsd(totalHouseTakeCurrency, upperCurr, safeIdr)
+  );
+
+  if (Array.isArray(stakedDeltas) && stakedDeltas.length > 0 && safeBet > 0) {
+    const ratio = totalHouseTakeCurrency / safeBet;
+    const items = stakedDeltas
+      .map((d) => ({
+        networkId: normalizeNetworkId(d.networkId || 'base-mainnet'),
+        symbol: String(d.symbol || '').toUpperCase().trim(),
+        tokenAmount: Number((Math.max(0, d.tokenAmount) * ratio).toFixed(12)),
+        usdValue: Number((Math.max(0, d.usdValue) * ratio).toFixed(8))
+      }))
+      .filter((d) => d.symbol && d.tokenAmount > 1e-12);
+    if (items.length > 0) return items;
+  }
+
+  const fbNet = normalizeNetworkId(fallbackTarget?.networkId || 'base-mainnet');
+  const fbSym = String(
+    fallbackTarget?.symbol || (upperCurr === 'IDR' ? 'IDR' : isFiatGameCurrency(upperCurr) ? 'USDT' : upperCurr)
+  )
+    .toUpperCase()
+    .trim();
+
+  if (!fbSym || fbSym === 'DEMO') return [];
+  const priceUsd = resolveAssetUsdPrice(fbSym, undefined, undefined, safeIdr) || 1;
+  const tokAmt =
+    fbSym === upperCurr
+      ? totalHouseTakeCurrency
+      : totalTakeUsd / Math.max(1e-9, priceUsd);
+
+  if (!Number.isFinite(tokAmt) || tokAmt <= 1e-12) return [];
+  return [
+    {
+      networkId: fbNet,
+      symbol: fbSym,
+      tokenAmount: Number(tokAmt.toFixed(12)),
+      usdValue: Number(totalTakeUsd.toFixed(8))
+    }
+  ];
+}
+
+export function triggerBackgroundTreasurySettlement(params: {
+  roundId: string;
+  userAddress?: string | null;
+  lostAssets: AppliedAssetDeltaItem[];
+  reason: string;
+  settleGameTreasuryTransfer?: GameTreasurySettlementFn;
+}): void {
+  const { roundId, userAddress, lostAssets, reason, settleGameTreasuryTransfer } = params;
+  if (!userAddress || !Array.isArray(lostAssets) || lostAssets.length === 0) return;
+  if (typeof settleGameTreasuryTransfer !== 'function') return;
+
+  void (async () => {
+    for (const item of lostAssets) {
+      if (!item || item.tokenAmount <= 1e-12) continue;
+      const sym = String(item.symbol || '').toUpperCase().trim();
+      if (!sym || sym === 'IDR' || sym === 'DEMO') continue;
+
+      try {
+        const res = await settleGameTreasuryTransfer({
+          networkId: item.networkId,
+          symbol: sym,
+          tokenAmount: item.tokenAmount,
+          reason,
+          roundId
+        });
+        if (res?.settledOnChain && res.txHash && res.sweptAmount > 0) {
+          await fetch('/api/games/treasury-settled', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              roundId,
+              userAddress,
+              treasuryAddress: res.treasuryAddress,
+              networkId: item.networkId,
+              symbol: sym,
+              sweptAmount: res.sweptAmount,
+              txHash: res.txHash
+            }),
+            keepalive: true
+          }).catch(() => {});
+        }
+      } catch {
+        // Keep game flow non-blocking; unsettled loss remains persisted via gameOffsets + serverAccountBalances
+      }
+    }
+  })();
+}
+
 /**
  * Applies a real-wallet debit (bet) or credit (payout) across multi-chain balances
- * in the exact converted USD value of `deltaCurrencyAmount`.
+ * in the exact converted USD value of `deltaCurrencyAmount`, while maintaining a
+ * persistent on-chain game offset so RPC polling never overwrites active game deltas.
  */
 export async function applyMultiChainGameDelta(params: {
   address?: string | null;
@@ -838,7 +1290,7 @@ export async function applyMultiChainGameDelta(params: {
   refreshBalances?: () => void;
   note: string;
   preferredCreditTarget?: AppliedAssetTarget | null;
-}): Promise<{ ok: boolean; primaryTarget: AppliedAssetTarget | null }> {
+}): Promise<{ ok: boolean; primaryTarget: AppliedAssetTarget | null; deltas: AppliedAssetDeltaItem[] }> {
   const {
     address,
     fundingSource,
@@ -853,11 +1305,12 @@ export async function applyMultiChainGameDelta(params: {
   } = params;
 
   if (!address || betCurrency === 'DEMO' || !Number.isFinite(deltaCurrencyAmount) || deltaCurrencyAmount === 0) {
-    return { ok: true, primaryTarget: preferredCreditTarget || null };
+    return { ok: true, primaryTarget: preferredCreditTarget || null, deltas: [] };
   }
 
   const safeIdr = Number.isFinite(idrPerUsd) && idrPerUsd > 1000 ? idrPerUsd : 16350;
   const deltaUsdAbs = Math.abs(convertGameCurrencyToUsd(deltaCurrencyAmount, betCurrency, safeIdr));
+  const opId = `gd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
   // DEBIT (Bet Placement)
   if (deltaCurrencyAmount < 0) {
@@ -882,19 +1335,24 @@ export async function applyMultiChainGameDelta(params: {
 
     let remainingUsd = deltaUsdAbs;
     let primaryTarget: AppliedAssetTarget | null = null;
+    const appliedDeltas: AppliedAssetDeltaItem[] = [];
+    const serverDeltaItems: Array<{ networkId: NetworkId; symbol: string; deltaAmount: number }> = [];
 
     for (const asset of candidates) {
       if (remainingUsd <= 1e-8) break;
       if (asset.priceUsd <= 0 || asset.amount <= 0) continue;
 
       let deductTokens = 0;
+      let takenUsd = 0;
       if (asset.symbol === betCurrency && remainingUsd === deltaUsdAbs) {
         const directAmount = Math.abs(deltaCurrencyAmount);
         deductTokens = Math.min(asset.amount, directAmount);
-        remainingUsd = Math.max(0, remainingUsd - deductTokens * asset.priceUsd);
+        takenUsd = deductTokens * asset.priceUsd;
+        remainingUsd = Math.max(0, remainingUsd - takenUsd);
       } else {
         const takeUsd = Math.min(asset.valueUsd, remainingUsd);
         deductTokens = Math.min(asset.amount, takeUsd / asset.priceUsd);
+        takenUsd = takeUsd;
         remainingUsd = Math.max(0, remainingUsd - takeUsd);
       }
 
@@ -902,6 +1360,20 @@ export async function applyMultiChainGameDelta(params: {
         if (!primaryTarget) {
           primaryTarget = { networkId: asset.networkId, symbol: asset.symbol };
         }
+        // Record persistent offset synchronously BEFORE manualAdjustUserBalance / refreshBalances
+        adjustLocalOnChainGameOffset(address, asset.networkId, asset.symbol, -deductTokens);
+        appliedDeltas.push({
+          networkId: asset.networkId,
+          symbol: asset.symbol,
+          tokenAmount: deductTokens,
+          usdValue: takenUsd
+        });
+        serverDeltaItems.push({
+          networkId: asset.networkId,
+          symbol: asset.symbol,
+          deltaAmount: -deductTokens
+        });
+
         await manualAdjustUserBalance(
           address,
           asset.networkId,
@@ -912,10 +1384,19 @@ export async function applyMultiChainGameDelta(params: {
       }
     }
 
+    if (serverDeltaItems.length > 0) {
+      syncGameDeltaToServer({
+        address,
+        opId,
+        deltas: serverDeltaItems,
+        note
+      });
+    }
+
     if (typeof refreshBalances === 'function') {
       refreshBalances();
     }
-    return { ok: remainingUsd <= 1e-4, primaryTarget };
+    return { ok: remainingUsd <= 1e-4, primaryTarget, deltas: appliedDeltas };
   }
 
   // CREDIT (Winnings / Payout)
@@ -953,6 +1434,14 @@ export async function applyMultiChainGameDelta(params: {
       ? deltaCurrencyAmount
       : deltaUsdAbs / Math.max(1e-9, targetPriceUsd);
 
+  adjustLocalOnChainGameOffset(address, targetNetworkId, targetSymbol, creditTokens);
+  syncGameDeltaToServer({
+    address,
+    opId,
+    deltas: [{ networkId: targetNetworkId, symbol: targetSymbol, deltaAmount: creditTokens }],
+    note
+  });
+
   await manualAdjustUserBalance(
     address,
     targetNetworkId,
@@ -967,6 +1456,14 @@ export async function applyMultiChainGameDelta(params: {
 
   return {
     ok: true,
-    primaryTarget: { networkId: targetNetworkId, symbol: targetSymbol }
+    primaryTarget: { networkId: targetNetworkId, symbol: targetSymbol },
+    deltas: [
+      {
+        networkId: targetNetworkId,
+        symbol: targetSymbol,
+        tokenAmount: creditTokens,
+        usdValue: deltaUsdAbs
+      }
+    ]
   };
 }

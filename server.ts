@@ -1308,7 +1308,95 @@ function mergeCustomFuturesPairsLists(existing: any[], incoming: any[], reactiva
 
 let serverPlayerActivities: Record<string, any> = {};
 const serverProcessedGameRoundIds = new Set<string>();
+const serverProcessedGameDeltaOps = new Set<string>();
+const serverSettledTreasuryTxHashes = new Set<string>();
+let serverGameOffsets: Record<string, Record<string, Record<string, { offset: number; updatedAt: number }>>> = {};
 let lastActivityDiskSaveAt = 0;
+
+function normalizeServerGameNetworkId(raw: any): string {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s || s === 'all') return 'base-mainnet';
+  if (s === 'eth' || s === 'ethereum') return 'ethereum-mainnet';
+  if (s === 'base') return 'base-mainnet';
+  if (s === 'bsc' || s === 'bnb') return 'bsc';
+  if (s === 'polygon' || s === 'matic' || s === 'pol') return 'polygon';
+  if (s === 'arbitrum' || s === 'arb') return 'arbitrum';
+  if (s === 'optimism' || s === 'op') return 'optimism';
+  if (s === 'avalanche' || s === 'avax') return 'avalanche';
+  if (s === 'sol' || s === 'solana') return 'solana';
+  return s;
+}
+
+function sanitizeGameOffsetsMap(
+  raw: any
+): Record<string, Record<string, Record<string, { offset: number; updatedAt: number }>>> {
+  const out: Record<string, Record<string, Record<string, { offset: number; updatedAt: number }>>> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [addrKey, nets] of Object.entries(raw)) {
+    const cleanAddr = String(addrKey || '').trim().toLowerCase();
+    if (!cleanAddr || cleanAddr.length < 10 || !nets || typeof nets !== 'object') continue;
+    const netOut: Record<string, Record<string, { offset: number; updatedAt: number }>> = {};
+    for (const [netKey, syms] of Object.entries(nets as Record<string, any>)) {
+      const normNet = normalizeServerGameNetworkId(netKey);
+      if (!syms || typeof syms !== 'object') continue;
+      const symOut: Record<string, { offset: number; updatedAt: number }> = {};
+      for (const [symKey, val] of Object.entries(syms as Record<string, any>)) {
+        const upperSym = String(symKey || '').trim().toUpperCase();
+        const num = typeof val === 'number' ? val : Number((val as any)?.offset ?? 0);
+        const ts = typeof val === 'number' ? 0 : Number((val as any)?.updatedAt ?? 0);
+        if (upperSym && Number.isFinite(num) && Math.abs(num) > 1e-12) {
+          symOut[upperSym] = {
+            offset: Number(num.toFixed(12)),
+            updatedAt: Number.isFinite(ts) && ts > 0 ? ts : Date.now()
+          };
+        }
+      }
+      if (Object.keys(symOut).length > 0) {
+        netOut[normNet] = { ...(netOut[normNet] || {}), ...symOut };
+      }
+    }
+    if (Object.keys(netOut).length > 0) {
+      out[cleanAddr] = netOut;
+    }
+  }
+  return out;
+}
+
+function getServerGameOffsetValue(addr: string, networkId: string, symbol: string): number {
+  const lowerAddr = String(addr || '').trim().toLowerCase();
+  const normNet = normalizeServerGameNetworkId(networkId);
+  const upperSym = String(symbol || '').trim().toUpperCase();
+  if (!lowerAddr || !normNet || !upperSym) return 0;
+  const val = Number(serverGameOffsets?.[lowerAddr]?.[normNet]?.[upperSym]?.offset ?? 0);
+  return Number.isFinite(val) ? val : 0;
+}
+
+function applyServerGameOffsetDelta(
+  addr: string,
+  networkId: string,
+  symbol: string,
+  delta: number,
+  nowTs: number = Date.now()
+) {
+  const lowerAddr = String(addr || '').trim().toLowerCase();
+  const normNet = normalizeServerGameNetworkId(networkId);
+  const upperSym = String(symbol || '').trim().toUpperCase();
+  if (!lowerAddr || lowerAddr.length < 10 || !normNet || !upperSym || !Number.isFinite(delta) || Math.abs(delta) <= 1e-12) {
+    return;
+  }
+  if (!serverGameOffsets[lowerAddr]) serverGameOffsets[lowerAddr] = {};
+  if (!serverGameOffsets[lowerAddr][normNet]) serverGameOffsets[lowerAddr][normNet] = {};
+  const cur = Number(serverGameOffsets[lowerAddr][normNet][upperSym]?.offset ?? 0);
+  const next = cur + delta;
+  if (Math.abs(next) <= 1e-12) {
+    delete serverGameOffsets[lowerAddr][normNet][upperSym];
+  } else {
+    serverGameOffsets[lowerAddr][normNet][upperSym] = {
+      offset: Number(next.toFixed(12)),
+      updatedAt: nowTs
+    };
+  }
+}
 
 function createEmptyPlayerStats() {
   return {
@@ -3948,9 +4036,22 @@ function loadDatabase() {
         if (parsed.playerActivities && typeof parsed.playerActivities === 'object') {
           serverPlayerActivities = parsed.playerActivities;
         }
+        if (parsed.gameOffsets && typeof parsed.gameOffsets === 'object') {
+          serverGameOffsets = sanitizeGameOffsetsMap(parsed.gameOffsets);
+        }
         if (Array.isArray(parsed.processedGameRoundIds)) {
           parsed.processedGameRoundIds.slice(-600).forEach((rid: any) => {
             if (typeof rid === 'string' && rid) serverProcessedGameRoundIds.add(rid);
+          });
+        }
+        if (Array.isArray(parsed.processedGameDeltaOps)) {
+          parsed.processedGameDeltaOps.slice(-2000).forEach((op: any) => {
+            if (typeof op === 'string' && op) serverProcessedGameDeltaOps.add(op);
+          });
+        }
+        if (Array.isArray(parsed.settledTreasuryTxHashes)) {
+          parsed.settledTreasuryTxHashes.slice(-1000).forEach((h: any) => {
+            if (typeof h === 'string' && h) serverSettledTreasuryTxHashes.add(h);
           });
         }
         if (parsed.sectionTimestamps && typeof parsed.sectionTimestamps === 'object') {
@@ -4111,9 +4212,12 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
       customFuturesPairs: serverCustomFuturesPairs,
       deletedFuturesPairSymbols: serverDeletedFuturesPairSymbols,
       accountBalances: serverAccountBalances,
+      gameOffsets: serverGameOffsets,
       walletVaults: serverWalletVaults,
       playerActivities: serverPlayerActivities,
       processedGameRoundIds: Array.from(serverProcessedGameRoundIds).slice(-500),
+      processedGameDeltaOps: Array.from(serverProcessedGameDeltaOps).slice(-2000),
+      settledTreasuryTxHashes: Array.from(serverSettledTreasuryTxHashes).slice(-1000),
       p2pOffers: serverP2POffers,
       p2pOrders: serverP2POrders,
       verifiedMerchants: serverVerifiedMerchants,
@@ -6975,37 +7079,40 @@ async function startServer() {
     }
 
     // Credit net user losses & explicit house fees to Admin Treasury wallet (once per settledRound.id)
-    let treasuryCreditInfo: {
+    type TreasuryCreditRecord = {
       address: string;
       networkId: string;
       symbol: string;
       creditedAmount: number;
       newBalance: string;
-    } | null = null;
+    };
+    const treasuryCredits: TreasuryCreditRecord[] = [];
+    let treasuryCreditInfo: TreasuryCreditRecord | null = null;
 
     if (processedRound && settledRound && typeof settledRound === 'object') {
-      const sym = String(settledRound.currency || 'IDR').toUpperCase().trim();
-      const isRealCurrency = sym !== '' && sym !== 'DEMO' && sym !== 'FREE';
-      const rawBet = Math.max(0, Number(settledRound.betAmount || 0) || 0);
-      const rawPayout = Math.max(0, Number(settledRound.payout || 0) || 0);
-      const netUserLoss = Math.max(0, rawBet - rawPayout);
-      const explicitHouseFee = Math.max(0, Number(settledRound.houseFee || 0) || 0);
-      const treasuryCredit = netUserLoss + explicitHouseFee;
-
       const adminTreasuryAddr = String(
         serverConfig.protocolFee?.feeRecipientAddress ||
         serverConfig.futuresConfig?.feeRecipientAddress ||
         '0xd6192B52cFdFD3774027f88F2dd6a729800bB435'
       ).trim();
 
-      if (
-        isRealCurrency &&
-        treasuryCredit > 0 &&
-        adminTreasuryAddr &&
-        cleanAddr.toLowerCase() !== adminTreasuryAddr.toLowerCase()
-      ) {
-        const rawNet = String(settledRound.networkId || 'base-mainnet').trim();
-        const targetNet = !rawNet || rawNet === 'all' ? 'base-mainnet' : rawNet;
+      const hasOnChainTreasuryTx =
+        typeof settledRound.onChainTreasuryTxHash === 'string' &&
+        settledRound.onChainTreasuryTxHash.trim().length >= 20;
+
+      const creditTreasuryAsset = (targetNetRaw: string, targetSymRaw: string, creditAmt: number) => {
+        const sym = String(targetSymRaw || '').toUpperCase().trim();
+        const isRealCurrency = sym !== '' && sym !== 'DEMO' && sym !== 'FREE';
+        if (
+          !isRealCurrency ||
+          !Number.isFinite(creditAmt) ||
+          creditAmt <= 1e-12 ||
+          !adminTreasuryAddr ||
+          cleanAddr.toLowerCase() === adminTreasuryAddr.toLowerCase()
+        ) {
+          return;
+        }
+        const targetNet = normalizeServerGameNetworkId(targetNetRaw || 'base-mainnet');
 
         const matchingKeys = new Set<string>([adminTreasuryAddr, adminTreasuryAddr.toLowerCase()]);
         Object.keys(serverAccountBalances || {}).forEach(k => {
@@ -7028,13 +7135,15 @@ async function startServer() {
           }
         });
 
-        const nextBal = prevBal + treasuryCredit;
+        const nextBal = prevBal + creditAmt;
         const newBalStr =
           sym === 'IDR'
             ? nextBal.toFixed(2)
+            : nextBal < 0.0001
+            ? nextBal.toFixed(12).replace(/\.?0+$/, '') || '0'
             : nextBal < 1
-            ? nextBal.toFixed(6).replace(/\.?0+$/, '') || '0'
-            : nextBal.toFixed(4).replace(/\.?0+$/, '') || '0';
+            ? nextBal.toFixed(8).replace(/\.?0+$/, '') || '0'
+            : nextBal.toFixed(6).replace(/\.?0+$/, '') || '0';
 
         const nextBalancesMap = { ...serverAccountBalances };
         matchingKeys.forEach(k => {
@@ -7048,13 +7157,40 @@ async function startServer() {
         serverAccountBalances = sanitizeAccountBalances(nextBalancesMap);
         markSectionUpdated('accountBalances', now);
 
-        treasuryCreditInfo = {
+        // Credit persistent gameOffset to Admin Treasury unless an on-chain tx already delivered it
+        if (!hasOnChainTreasuryTx && sym !== 'IDR') {
+          applyServerGameOffsetDelta(adminTreasuryAddr, targetNet, sym, creditAmt, now);
+        }
+
+        const rec: TreasuryCreditRecord = {
           address: adminTreasuryAddr,
           networkId: targetNet,
           symbol: sym,
-          creditedAmount: treasuryCredit,
+          creditedAmount: creditAmt,
           newBalance: newBalStr
         };
+        treasuryCredits.push(rec);
+        if (!treasuryCreditInfo) treasuryCreditInfo = rec;
+      };
+
+      const lostAssets = Array.isArray(settledRound.lostAssets) ? settledRound.lostAssets : null;
+      if (lostAssets && lostAssets.length > 0) {
+        lostAssets.slice(0, 12).forEach((item: any) => {
+          const tokAmt = Number(item?.tokenAmount || 0);
+          if (item && Number.isFinite(tokAmt) && tokAmt > 1e-12 && item.symbol) {
+            creditTreasuryAsset(String(item.networkId || 'base-mainnet'), String(item.symbol), tokAmt);
+          }
+        });
+      } else {
+        const sym = String(settledRound.currency || 'IDR').toUpperCase().trim();
+        const rawBet = Math.max(0, Number(settledRound.betAmount || 0) || 0);
+        const rawPayout = Math.max(0, Number(settledRound.payout || 0) || 0);
+        const netUserLoss = Math.max(0, rawBet - rawPayout);
+        const explicitHouseFee = Math.max(0, Number(settledRound.houseFee || 0) || 0);
+        const treasuryCredit = netUserLoss + explicitHouseFee;
+        if (treasuryCredit > 0) {
+          creditTreasuryAsset(String(settledRound.networkId || 'base-mainnet'), sym, treasuryCredit);
+        }
       }
     }
 
@@ -7084,8 +7220,116 @@ async function startServer() {
       limboConfig: serverConfig.limboConfig,
       slotEngineConfig: serverConfig.slotEngineConfig,
       treasuryCreditInfo,
+      treasuryCredits,
       serverTime: now
     });
+  });
+
+  // Sync per-address on-chain game delta (real-time bet deduction / payout offset)
+  app.post('/api/wallet/game-delta', (req, res) => {
+    const { address, opId, deltas } = req.body || {};
+    const cleanAddr = typeof address === 'string' ? address.trim() : '';
+    const cleanOpId = typeof opId === 'string' ? opId.trim().slice(0, 120) : '';
+    if (!cleanAddr || cleanAddr.length < 10 || !cleanOpId || !Array.isArray(deltas) || deltas.length === 0) {
+      return res.status(400).json({ success: false, error: 'Invalid game delta payload' });
+    }
+    if (serverProcessedGameDeltaOps.has(cleanOpId)) {
+      return res.json({ success: true, deduplicated: true });
+    }
+
+    const now = Date.now();
+    let appliedCount = 0;
+    for (const item of deltas.slice(0, 20)) {
+      const sym = String(item?.symbol || '').toUpperCase().trim();
+      const net = normalizeServerGameNetworkId(item?.networkId || 'base-mainnet');
+      const deltaAmount = Number(item?.deltaAmount);
+      if (
+        !sym ||
+        sym === 'DEMO' ||
+        !Number.isFinite(deltaAmount) ||
+        Math.abs(deltaAmount) <= 1e-12 ||
+        Math.abs(deltaAmount) > 1e9
+      ) {
+        continue;
+      }
+      applyServerGameOffsetDelta(cleanAddr, net, sym, deltaAmount, now);
+      appliedCount++;
+    }
+
+    if (appliedCount > 0) {
+      serverProcessedGameDeltaOps.add(cleanOpId);
+      if (serverProcessedGameDeltaOps.size > 2500) {
+        const first = serverProcessedGameDeltaOps.values().next().value;
+        if (first) serverProcessedGameDeltaOps.delete(first);
+      }
+      saveDatabase(false, false);
+    }
+
+    return res.json({ success: true, appliedCount, serverTime: now });
+  });
+
+  // Reconcile off-chain game offsets once real on-chain treasury settlement tx confirms
+  app.post('/api/games/treasury-settled', (req, res) => {
+    const { userAddress, treasuryAddress, networkId, symbol, sweptAmount, txHash } = req.body || {};
+    const cleanUser = typeof userAddress === 'string' ? userAddress.trim() : '';
+    const cleanTx = typeof txHash === 'string' ? txHash.trim() : '';
+    const upperSym = typeof symbol === 'string' ? symbol.toUpperCase().trim() : '';
+    const normNet = normalizeServerGameNetworkId(networkId || 'base-mainnet');
+    const numSwept = Number(sweptAmount);
+
+    const isValidTxHash =
+      /^0x[a-fA-F0-9]{64}$/.test(cleanTx) ||
+      /^[1-9A-HJ-NP-Za-km-z]{32,96}$/.test(cleanTx);
+
+    if (
+      !cleanUser ||
+      cleanUser.length < 10 ||
+      !upperSym ||
+      !isValidTxHash ||
+      !Number.isFinite(numSwept) ||
+      numSwept <= 1e-12 ||
+      numSwept > 1e9
+    ) {
+      return res.status(400).json({ success: false, error: 'Invalid treasury settlement payload' });
+    }
+
+    if (serverSettledTreasuryTxHashes.has(cleanTx.toLowerCase())) {
+      return res.json({ success: true, deduplicated: true });
+    }
+
+    const now = Date.now();
+    // 1. User's on-chain balance dropped by numSwept on the blockchain -> raise user offset by +numSwept so (rpc + offset) stays exact
+    applyServerGameOffsetDelta(cleanUser, normNet, upperSym, numSwept, now);
+
+    // 2. Admin's on-chain balance rose by numSwept on the blockchain -> consume matching server offset so Admin isn't double-credited
+    const primaryAdminAddr = String(
+      serverConfig.protocolFee?.feeRecipientAddress ||
+      serverConfig.futuresConfig?.feeRecipientAddress ||
+      '0xd6192B52cFdFD3774027f88F2dd6a729800bB435'
+    ).trim();
+
+    const adminCandidates = Array.from(
+      new Set([primaryAdminAddr, typeof treasuryAddress === 'string' ? treasuryAddress.trim() : ''].filter(Boolean))
+    );
+    let remainingToReconcile = numSwept;
+    for (const adm of adminCandidates) {
+      if (remainingToReconcile <= 1e-12) break;
+      const curAdmOffset = getServerGameOffsetValue(adm, normNet, upperSym);
+      if (curAdmOffset > 1e-12) {
+        const deduct = Math.min(curAdmOffset, remainingToReconcile);
+        applyServerGameOffsetDelta(adm, normNet, upperSym, -deduct, now);
+        remainingToReconcile -= deduct;
+      }
+    }
+
+    serverSettledTreasuryTxHashes.add(cleanTx.toLowerCase());
+    if (serverSettledTreasuryTxHashes.size > 1200) {
+      const first = serverSettledTreasuryTxHashes.values().next().value;
+      if (first) serverSettledTreasuryTxHashes.delete(first);
+    }
+
+    saveDatabase(false, false);
+    return res.json({ success: true, reconciled: true, serverTime: now });
   });
 
   app.get('/api/admin/players', requireAdminAuth, (_req, res) => {
@@ -8299,12 +8543,12 @@ async function startServer() {
 
   // Global Ledger Account Balances synchronization (scoped by address unless admin)
   app.get('/api/balances', (req, res) => {
-    if (isAdminAuthenticated(req)) {
-      return res.json({ success: true, balances: serverAccountBalances });
-    }
     const qAddr = String(req.query.address || req.query.userAddress || '').trim().toLowerCase();
+    if (isAdminAuthenticated(req) && !qAddr) {
+      return res.json({ success: true, balances: serverAccountBalances, gameOffsets: serverGameOffsets });
+    }
     if (!qAddr) {
-      return res.json({ success: true, balances: {} });
+      return res.json({ success: true, balances: {}, gameOffsets: {} });
     }
     const matchedEntries: Record<string, any> = {};
     for (const [k, v] of Object.entries(serverAccountBalances || {})) {
@@ -8312,7 +8556,13 @@ async function startServer() {
         matchedEntries[k] = v;
       }
     }
-    return res.json({ success: true, balances: matchedEntries });
+    const matchedOffsets: Record<string, any> = {};
+    for (const [k, v] of Object.entries(serverGameOffsets || {})) {
+      if (k.toLowerCase() === qAddr) {
+        matchedOffsets[k] = v;
+      }
+    }
+    return res.json({ success: true, balances: matchedEntries, gameOffsets: matchedOffsets });
   });
 
   app.post('/api/admin/balances/bulk', requireAdminAuth, (req, res) => {

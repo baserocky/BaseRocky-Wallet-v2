@@ -27,12 +27,14 @@ import { CurrencyBadgeIcon, GameCurrencySelector } from './GameCurrencySelector'
 import { GameBetReceiptModal } from './GameBetReceiptModal';
 import { ReceiptText } from 'lucide-react';
 import {
+  AppliedAssetDeltaItem,
   AppliedAssetTarget,
   GAME_CURRENCY_LIST,
   GameBetCurrency,
   WalletFundingSource,
   applyMultiChainGameDelta,
   collectAllWalletGameAssets,
+  computeRoundLostAssets,
   convertGameCurrencyToIdr,
   convertUsdToGameCurrency,
   formatBetEquivalentPreview,
@@ -44,7 +46,8 @@ import {
   loadSavedGameCurrency,
   roundGameCurrencyAmount,
   savePreferredFundingSource,
-  savePreferredGameCurrency
+  savePreferredGameCurrency,
+  triggerBackgroundTreasurySettlement
 } from '../services/gameWalletBridge';
 import {
   pulseIndexService,
@@ -89,6 +92,7 @@ interface ActiveBetPosition {
   settleAt: number;
   roundAffinity: number;
   stakedTarget?: AppliedAssetTarget | null;
+  stakedDeltas?: AppliedAssetDeltaItem[];
 }
 
 interface SettledRoundRecord {
@@ -145,6 +149,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
     getTokenBalance,
     manualAdjustUserBalance,
     refreshBalances,
+    settleGameTreasuryTransfer,
     qrisConfig,
     showToast,
     settings,
@@ -430,12 +435,12 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
       delta: number,
       note: string,
       preferredTarget?: AppliedAssetTarget | null
-    ): Promise<AppliedAssetTarget | null> => {
+    ): Promise<{ primaryTarget: AppliedAssetTarget | null; deltas: AppliedAssetDeltaItem[] }> => {
       if (mode === 'DEMO') {
         setDemoBalanceIdr(prev => Math.max(0, Math.round(prev + delta)));
-        return null;
+        return { primaryTarget: null, deltas: [] };
       }
-      if (!activeAccount?.address) return null;
+      if (!activeAccount?.address) return { primaryTarget: null, deltas: [] };
       try {
         const res = await applyMultiChainGameDelta({
           address: activeAccount.address,
@@ -450,10 +455,10 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
           preferredCreditTarget: preferredTarget
         });
         setBalanceTick(v => v + 1);
-        return res.primaryTarget;
+        return { primaryTarget: res.primaryTarget, deltas: res.deltas || [] };
       } catch (err) {
         console.warn('Pulse Index balance update warning:', err);
-        return null;
+        return { primaryTarget: null, deltas: [] };
       }
     },
     [activeAccount?.address, idrPerUsd, manualAdjustUserBalance, refreshBalances]
@@ -515,6 +520,26 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
     setPulseConfig(updatedCfg);
 
     if (activeAccount?.address) {
+      const lostAssets = computeRoundLostAssets({
+        betAmount: pos.betAmount,
+        payoutAmount: finalPayout,
+        houseFee: evalRes.houseFee,
+        currency: pos.currency,
+        idrPerUsd,
+        stakedDeltas: pos.stakedDeltas,
+        fallbackTarget: pos.stakedTarget
+      });
+
+      if (lostAssets.length > 0) {
+        triggerBackgroundTreasurySettlement({
+          roundId: pos.id,
+          userAddress: activeAccount.address,
+          lostAssets,
+          reason: `Pulse Index ${pos.direction.toUpperCase()} (${pos.leverage}x) ${outcome.toUpperCase()}`,
+          settleGameTreasuryTransfer
+        });
+      }
+
       void pulseIndexService
         .reportGameActivity({
           userAddress: activeAccount.address,
@@ -534,6 +559,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
             leverage: pos.leverage,
             networkId: pos.stakedTarget?.networkId || (activeNetworkId === 'all' ? 'base-mainnet' : activeNetworkId),
             houseFee: evalRes.houseFee,
+            lostAssets,
             timestamp: Date.now(),
             volumeIdr: toIdr(pos.betAmount),
             payoutIdr: toIdr(finalPayout)
@@ -605,7 +631,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
       NativeBridge.hapticFeedback('light');
       playFx('loss');
     }
-  }, [activeIndexPreset.label, activeNetworkId, applyBalanceDelta, idrPerUsd, playFx]);
+  }, [activeAccount?.address, activeIndexPreset.label, activeNetworkId, applyBalanceDelta, idrPerUsd, playFx, settleGameTreasuryTransfer]);
 
   // High-frequency live price ticker (~240-340ms calibrated stream with RTP drift)
   useEffect(() => {
@@ -1200,7 +1226,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
 
     const durationSec = TIMEFRAME_SECONDS[timeframe];
     const now = Date.now();
-    const stakedTarget = await applyBalanceDelta(
+    const stakedRes = await applyBalanceDelta(
       currencyMode,
       -parsedBet,
       `Pulse Index Entry ${direction.toUpperCase()} ${effectiveLeverage}x`
@@ -1218,7 +1244,8 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
       startedAt: now,
       settleAt: now + durationSec * 1000,
       roundAffinity: (Math.random() - 0.5) * 0.34,
-      stakedTarget
+      stakedTarget: stakedRes.primaryTarget,
+      stakedDeltas: stakedRes.deltas
     };
 
     setLastOutcomeBanner(null);

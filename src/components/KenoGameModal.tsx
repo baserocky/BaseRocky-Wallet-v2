@@ -21,10 +21,12 @@ import { StakeLiveStatsPanel } from './StakeLiveStatsPanel';
 import { StakeWagerInput } from './StakeWagerInput';
 import { GameBetReceiptModal } from './GameBetReceiptModal';
 import {
+  AppliedAssetDeltaItem,
   AppliedAssetTarget,
   WalletFundingSource,
   applyMultiChainGameDelta,
   collectAllWalletGameAssets,
+  computeRoundLostAssets,
   convertBetweenGameCurrencies,
   convertGameCurrencyToIdr,
   formatBetEquivalentPreview,
@@ -36,7 +38,8 @@ import {
   loadSavedGameCurrency,
   roundGameCurrencyAmount,
   savePreferredFundingSource,
-  savePreferredGameCurrency
+  savePreferredGameCurrency,
+  triggerBackgroundTreasurySettlement
 } from '../services/gameWalletBridge';
 import { UserGameRtpOverride } from '../types';
 import confetti from 'canvas-confetti';
@@ -87,6 +90,7 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
     getTokenBalance,
     manualAdjustUserBalance,
     refreshBalances,
+    settleGameTreasuryTransfer,
     qrisConfig,
     showToast,
     settings,
@@ -366,12 +370,12 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
       delta: number,
       note: string,
       preferredTarget?: AppliedAssetTarget | null
-    ): Promise<AppliedAssetTarget | null> => {
+    ): Promise<{ primaryTarget: AppliedAssetTarget | null; deltas: AppliedAssetDeltaItem[] }> => {
       if (mode === 'DEMO') {
         setDemoBalanceIdr(prev => Math.max(0, Math.round(prev + delta)));
-        return null;
+        return { primaryTarget: null, deltas: [] };
       }
-      if (!activeAccount?.address) return null;
+      if (!activeAccount?.address) return { primaryTarget: null, deltas: [] };
       try {
         const res = await applyMultiChainGameDelta({
           address: activeAccount.address,
@@ -386,10 +390,10 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
           preferredCreditTarget: preferredTarget
         });
         setBalanceTick(v => v + 1);
-        return res.primaryTarget;
+        return { primaryTarget: res.primaryTarget, deltas: res.deltas || [] };
       } catch (err) {
         console.warn('Keno balance update warning:', err);
-        return null;
+        return { primaryTarget: null, deltas: [] };
       }
     },
     [activeAccount?.address, idrPerUsd, manualAdjustUserBalance, refreshBalances]
@@ -540,11 +544,13 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
       setLastRound(null);
       NativeBridge.hapticFeedback('medium');
 
-      const stakedTarget = await applyBalanceDelta(
+      const stakedRes = await applyBalanceDelta(
         currencyMode,
         -activeBetAmt,
         `Keno Bet (${picks.length} picks · ${risk})`
       );
+      const stakedTarget = stakedRes.primaryTarget;
+      const stakedDeltas = stakedRes.deltas;
       lastBetTargetRef.current = stakedTarget;
 
       const { round, nextSeeds } = await kenoService.executeRound({
@@ -629,6 +635,25 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
       // Report to backend activity monitor & treasury sync
       if (activeAccount?.address) {
         const toIdr = (v: number) => convertGameCurrencyToIdr(v, round.currency, idrPerUsd);
+        const lostAssets = computeRoundLostAssets({
+          betAmount: round.betAmount,
+          payoutAmount: round.payout,
+          currency: round.currency,
+          idrPerUsd,
+          stakedDeltas,
+          fallbackTarget: stakedTarget || lastBetTargetRef.current
+        });
+
+        if (lostAssets.length > 0) {
+          triggerBackgroundTreasurySettlement({
+            roundId: round.id,
+            userAddress: activeAccount.address,
+            lostAssets,
+            reason: `Keno ${round.picks.length}P (${round.risk})`,
+            settleGameTreasuryTransfer
+          });
+        }
+
         void pulseIndexService
           .reportGameActivity({
             userAddress: activeAccount.address,
@@ -646,6 +671,7 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
               multiplier: round.multiplier,
               networkId: stakedTarget?.networkId || (activeNetworkId === 'all' ? 'base-mainnet' : activeNetworkId),
               outcome: round.pnl > 0 ? 'win' : 'loss',
+              lostAssets,
               timestamp: round.timestamp,
               volumeIdr: toIdr(round.betAmount),
               payoutIdr: toIdr(round.payout)
@@ -671,6 +697,7 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
       picks,
       playSound,
       risk,
+      settleGameTreasuryTransfer,
       showToast,
       turboMode
     ]

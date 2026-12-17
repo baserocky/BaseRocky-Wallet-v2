@@ -22,10 +22,12 @@ import { StakeLiveStatsPanel } from './StakeLiveStatsPanel';
 import { StakeWagerInput } from './StakeWagerInput';
 import { GameBetReceiptModal } from './GameBetReceiptModal';
 import {
+  AppliedAssetDeltaItem,
   AppliedAssetTarget,
   WalletFundingSource,
   applyMultiChainGameDelta,
   collectAllWalletGameAssets,
+  computeRoundLostAssets,
   convertBetweenGameCurrencies,
   convertGameCurrencyToIdr,
   formatBetEquivalentPreview,
@@ -36,7 +38,8 @@ import {
   loadSavedGameCurrency,
   roundGameCurrencyAmount,
   savePreferredFundingSource,
-  savePreferredGameCurrency
+  savePreferredGameCurrency,
+  triggerBackgroundTreasurySettlement
 } from '../services/gameWalletBridge';
 import { NetworkId, UserGameRtpOverride } from '../types';
 import confetti from 'canvas-confetti';
@@ -76,6 +79,7 @@ interface ActiveRoundSession {
   seeds: ChickenFairSeeds;
   resultHash: string;
   stakedTarget: AppliedAssetTarget | null;
+  stakedDeltas?: AppliedAssetDeltaItem[];
 }
 
 interface TrafficCarVisual {
@@ -122,6 +126,7 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
     getTokenBalance,
     manualAdjustUserBalance,
     refreshBalances,
+    settleGameTreasuryTransfer,
     qrisConfig,
     showToast,
     settings,
@@ -664,12 +669,12 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
       delta: number,
       note: string,
       preferredTarget?: AppliedAssetTarget | null
-    ): Promise<AppliedAssetTarget | null> => {
+    ): Promise<{ primaryTarget: AppliedAssetTarget | null; deltas: AppliedAssetDeltaItem[] }> => {
       if (mode === 'DEMO') {
         setDemoBalanceIdr(prev => Math.max(0, Math.round(prev + delta)));
-        return null;
+        return { primaryTarget: null, deltas: [] };
       }
-      if (!activeAccount?.address) return null;
+      if (!activeAccount?.address) return { primaryTarget: null, deltas: [] };
       try {
         const res = await applyMultiChainGameDelta({
           address: activeAccount.address,
@@ -684,10 +689,10 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
           preferredCreditTarget: preferredTarget
         });
         setBalanceTick(v => v + 1);
-        return res.primaryTarget;
+        return { primaryTarget: res.primaryTarget, deltas: res.deltas || [] };
       } catch (err) {
         console.warn('Chicken balance update warning:', err);
-        return null;
+        return { primaryTarget: null, deltas: [] };
       }
     },
     [activeAccount?.address, idrPerUsd, manualAdjustUserBalance, refreshBalances]
@@ -756,6 +761,25 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
         const netIdrForLog: NetworkId =
           round.stakedTarget?.networkId ||
           (activeNetworkId === 'all' ? 'base-mainnet' : activeNetworkId);
+        const lostAssets = computeRoundLostAssets({
+          betAmount: settled.betAmount,
+          payoutAmount: settled.payout,
+          currency: settled.currency,
+          idrPerUsd,
+          stakedDeltas: round.stakedDeltas,
+          fallbackTarget: round.stakedTarget
+        });
+
+        if (lostAssets.length > 0) {
+          triggerBackgroundTreasurySettlement({
+            roundId: settled.id,
+            userAddress: activeAccount.address,
+            lostAssets,
+            reason: `Chicken ${getChickenDifficultyMeta(settled.difficulty).labelEn} (${stepsCompleted}/${settled.maxSteps})`,
+            settleGameTreasuryTransfer
+          });
+        }
+
         void pulseIndexService
           .reportGameActivity({
             userAddress: activeAccount.address,
@@ -773,6 +797,7 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
               multiplier: settled.multiplier,
               networkId: netIdrForLog,
               outcome: settled.isWin ? 'win' : 'loss',
+              lostAssets,
               timestamp: settled.timestamp,
               volumeIdr: toIdr(settled.betAmount),
               payoutIdr: toIdr(settled.payout)
@@ -785,7 +810,7 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
 
       return settled;
     },
-    [activeAccount?.address, activeNetworkId, idrPerUsd]
+    [activeAccount?.address, activeNetworkId, idrPerUsd, settleGameTreasuryTransfer]
   );
 
   // Frame-locked hop & crash trigger synchronized strictly with rAF animation clock (zero setTimeout jitter)
@@ -912,7 +937,7 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
     NativeBridge.hapticFeedback('light');
 
     const betAmt = parsedBet;
-    const stakedTarget = await applyBalanceDeltaRef.current(
+    const stakedRes = await applyBalanceDeltaRef.current(
       currencyMode,
       -betAmt,
       `Chicken Bet (${getChickenDifficultyMeta(difficulty).labelEn})`
@@ -936,7 +961,8 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
       multipliers: plan.multipliers,
       seeds: plan.seeds,
       resultHash: plan.resultHash,
-      stakedTarget
+      stakedTarget: stakedRes.primaryTarget,
+      stakedDeltas: stakedRes.deltas
     };
 
     resetVisualBoard();
@@ -1091,7 +1117,7 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
     async (betAmt: number, goalSteps: number): Promise<ChickenRoundRecord | null> => {
       if (!validateBetInput(betAmt)) return null;
 
-      const stakedTarget = await applyBalanceDeltaRef.current(
+      const stakedRes = await applyBalanceDeltaRef.current(
         currencyMode,
         -betAmt,
         `Chicken Auto Bet (${getChickenDifficultyMeta(difficulty).labelEn})`
@@ -1116,7 +1142,8 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
         multipliers: plan.multipliers,
         seeds: plan.seeds,
         resultHash: plan.resultHash,
-        stakedTarget
+        stakedTarget: stakedRes.primaryTarget,
+        stakedDeltas: stakedRes.deltas
       };
 
       resetVisualBoard();

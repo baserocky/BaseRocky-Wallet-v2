@@ -22,10 +22,12 @@ import { StakeLiveStatsPanel } from './StakeLiveStatsPanel';
 import { StakeWagerInput } from './StakeWagerInput';
 import { GameBetReceiptModal } from './GameBetReceiptModal';
 import {
+  AppliedAssetDeltaItem,
   AppliedAssetTarget,
   WalletFundingSource,
   applyMultiChainGameDelta,
   collectAllWalletGameAssets,
+  computeRoundLostAssets,
   convertBetweenGameCurrencies,
   convertGameCurrencyToIdr,
   formatBetEquivalentPreview,
@@ -37,7 +39,8 @@ import {
   loadSavedGameCurrency,
   roundGameCurrencyAmount,
   savePreferredFundingSource,
-  savePreferredGameCurrency
+  savePreferredGameCurrency,
+  triggerBackgroundTreasurySettlement
 } from '../services/gameWalletBridge';
 import { NetworkId, UserGameRtpOverride } from '../types';
 import confetti from 'canvas-confetti';
@@ -72,6 +75,7 @@ interface ActivePlinkoBall {
   durationMs: number;
   lastSoundStep: number;
   stakedTarget?: AppliedAssetTarget | null;
+  stakedDeltas?: AppliedAssetDeltaItem[];
   onSettled?: (round: PlinkoRoundRecord) => void;
 }
 
@@ -165,6 +169,7 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
     getTokenBalance,
     manualAdjustUserBalance,
     refreshBalances,
+    settleGameTreasuryTransfer,
     qrisConfig,
     showToast,
     settings,
@@ -449,12 +454,12 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
       delta: number,
       note: string,
       preferredTarget?: AppliedAssetTarget | null
-    ): Promise<AppliedAssetTarget | null> => {
+    ): Promise<{ primaryTarget: AppliedAssetTarget | null; deltas: AppliedAssetDeltaItem[] }> => {
       if (mode === 'DEMO') {
         setDemoBalanceIdr(prev => Math.max(0, Math.round(prev + delta)));
-        return null;
+        return { primaryTarget: null, deltas: [] };
       }
-      if (!activeAccount?.address) return null;
+      if (!activeAccount?.address) return { primaryTarget: null, deltas: [] };
       try {
         const res = await applyMultiChainGameDelta({
           address: activeAccount.address,
@@ -469,10 +474,10 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
           preferredCreditTarget: preferredTarget
         });
         setBalanceTick(v => v + 1);
-        return res.primaryTarget;
+        return { primaryTarget: res.primaryTarget, deltas: res.deltas || [] };
       } catch (err) {
         console.warn('Plinko balance update warning:', err);
-        return null;
+        return { primaryTarget: null, deltas: [] };
       }
     },
     [activeAccount?.address, idrPerUsd, manualAdjustUserBalance, refreshBalances]
@@ -565,6 +570,25 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
         const netIdForLog: NetworkId =
           ball.stakedTarget?.networkId ||
           (activeNetworkId === 'all' ? 'base-mainnet' : activeNetworkId);
+        const lostAssets = computeRoundLostAssets({
+          betAmount: round.betAmount,
+          payoutAmount: round.payout,
+          currency: round.currency,
+          idrPerUsd,
+          stakedDeltas: ball.stakedDeltas,
+          fallbackTarget: ball.stakedTarget
+        });
+
+        if (lostAssets.length > 0) {
+          triggerBackgroundTreasurySettlement({
+            roundId: round.id,
+            userAddress: activeAccount.address,
+            lostAssets,
+            reason: `Plinko ${round.rows}P (${round.risk})`,
+            settleGameTreasuryTransfer
+          });
+        }
+
         void pulseIndexService
           .reportGameActivity({
             userAddress: activeAccount.address,
@@ -582,6 +606,7 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
               multiplier: round.multiplier,
               networkId: netIdForLog,
               outcome: round.pnl >= 0 ? 'win' : 'loss',
+              lostAssets,
               timestamp: round.timestamp,
               volumeIdr: toIdr(round.betAmount),
               payoutIdr: toIdr(round.payout)
@@ -594,7 +619,7 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
 
       ball.onSettled?.(round);
     },
-    [activeAccount?.address, activeNetworkId, idrPerUsd]
+    [activeAccount?.address, activeNetworkId, idrPerUsd, settleGameTreasuryTransfer]
   );
 
   const handleBallLandedRef = useRef(handleBallLanded);
@@ -894,7 +919,7 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
       }
 
       NativeBridge.hapticFeedback('light');
-      const stakedTarget = await applyBalanceDelta(
+      const stakedRes = await applyBalanceDelta(
         currencyMode,
         -activeBetAmt,
         `Plinko Bet (${rows}P · ${risk})`
@@ -919,7 +944,8 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
           startTime: performance.now(),
           durationMs,
           lastSoundStep: -1,
-          stakedTarget,
+          stakedTarget: stakedRes.primaryTarget,
+          stakedDeltas: stakedRes.deltas,
           onSettled: settled => resolve(settled)
         };
         activeBallsRef.current = [...activeBallsRef.current, ball];

@@ -20,10 +20,12 @@ import { StakeLiveStatsPanel } from './StakeLiveStatsPanel';
 import { StakeWagerInput } from './StakeWagerInput';
 import { GameBetReceiptModal } from './GameBetReceiptModal';
 import {
+  AppliedAssetDeltaItem,
   AppliedAssetTarget,
   WalletFundingSource,
   applyMultiChainGameDelta,
   collectAllWalletGameAssets,
+  computeRoundLostAssets,
   convertBetweenGameCurrencies,
   convertGameCurrencyToIdr,
   formatBetEquivalentPreview,
@@ -35,7 +37,8 @@ import {
   loadSavedGameCurrency,
   roundGameCurrencyAmount,
   savePreferredFundingSource,
-  savePreferredGameCurrency
+  savePreferredGameCurrency,
+  triggerBackgroundTreasurySettlement
 } from '../services/gameWalletBridge';
 import { LimboConfig, NetworkId, UserGameRtpOverride } from '../types';
 import confetti from 'canvas-confetti';
@@ -82,6 +85,7 @@ export const LimboGameModal: React.FC<LimboGameModalProps> = ({
     getTokenBalance,
     manualAdjustUserBalance,
     refreshBalances,
+    settleGameTreasuryTransfer,
     qrisConfig,
     showToast,
     settings,
@@ -471,12 +475,12 @@ export const LimboGameModal: React.FC<LimboGameModalProps> = ({
       delta: number,
       note: string,
       preferredTarget?: AppliedAssetTarget | null
-    ): Promise<AppliedAssetTarget | null> => {
+    ): Promise<{ primaryTarget: AppliedAssetTarget | null; deltas: AppliedAssetDeltaItem[] }> => {
       if (mode === 'DEMO') {
         setDemoBalanceIdr(prev => Math.max(0, Math.round(prev + delta)));
-        return null;
+        return { primaryTarget: null, deltas: [] };
       }
-      if (!activeAccount?.address) return null;
+      if (!activeAccount?.address) return { primaryTarget: null, deltas: [] };
       try {
         const res = await applyMultiChainGameDelta({
           address: activeAccount.address,
@@ -491,10 +495,10 @@ export const LimboGameModal: React.FC<LimboGameModalProps> = ({
           preferredCreditTarget: preferredTarget
         });
         setBalanceTick(v => v + 1);
-        return res.primaryTarget;
+        return { primaryTarget: res.primaryTarget, deltas: res.deltas || [] };
       } catch (err) {
         console.warn('Limbo balance update warning:', err);
-        return null;
+        return { primaryTarget: null, deltas: [] };
       }
     },
     [activeAccount?.address, idrPerUsd, manualAdjustUserBalance, refreshBalances]
@@ -618,11 +622,13 @@ export const LimboGameModal: React.FC<LimboGameModalProps> = ({
       }
       NativeBridge.hapticFeedback('light');
 
-      const stakedTarget = await applyBalanceDeltaRef.current(
+      const stakedRes = await applyBalanceDeltaRef.current(
         currencyMode,
         -activeBetAmt,
         `Limbo Bet Target ${formatLimboMultiplier(cleanTarget)}`
       );
+      const stakedTarget = stakedRes.primaryTarget;
+      const stakedDeltas = stakedRes.deltas;
       lastBetTargetRef.current = stakedTarget;
 
       const { round, nextSeeds } = await limboService.executeRoll({
@@ -696,6 +702,26 @@ export const LimboGameModal: React.FC<LimboGameModalProps> = ({
         const netIdForLog: NetworkId =
           stakedTarget?.networkId ||
           (activeNetworkId === 'all' ? 'base-mainnet' : activeNetworkId);
+        const lostAssets = computeRoundLostAssets({
+          betAmount: round.betAmount,
+          payoutAmount: round.payout,
+          houseFee: round.houseFee,
+          currency: round.currency,
+          idrPerUsd,
+          stakedDeltas,
+          fallbackTarget: stakedTarget
+        });
+
+        if (lostAssets.length > 0) {
+          triggerBackgroundTreasurySettlement({
+            roundId: round.id,
+            userAddress: activeAccount.address,
+            lostAssets,
+            reason: `Limbo ${formatLimboMultiplier(round.targetMultiplier)}`,
+            settleGameTreasuryTransfer
+          });
+        }
+
         void pulseIndexService
           .reportGameActivity({
             userAddress: activeAccount.address,
@@ -714,6 +740,7 @@ export const LimboGameModal: React.FC<LimboGameModalProps> = ({
               multiplier: round.rolledMultiplier,
               networkId: netIdForLog,
               outcome: round.isWin ? 'win' : 'loss',
+              lostAssets,
               timestamp: round.timestamp,
               volumeIdr: toIdr(round.betAmount),
               payoutIdr: toIdr(round.payout)
@@ -736,6 +763,7 @@ export const LimboGameModal: React.FC<LimboGameModalProps> = ({
       isId,
       parsedBet,
       parsedTarget,
+      settleGameTreasuryTransfer,
       showToast
     ]
   );

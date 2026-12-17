@@ -33,11 +33,13 @@ import { ArcadeGameTarget } from './KenoGameModal';
 import { GameCurrencySelector } from './GameCurrencySelector';
 import { GameBetReceiptData, GameBetReceiptModal } from './GameBetReceiptModal';
 import {
+  AppliedAssetDeltaItem,
   AppliedAssetTarget,
   GameBetCurrency,
   WalletFundingSource,
   applyMultiChainGameDelta,
   collectAllWalletGameAssets,
+  computeRoundLostAssets,
   convertBetweenGameCurrencies,
   convertGameCurrencyToIdr,
   formatGameBalanceText,
@@ -48,7 +50,8 @@ import {
   loadSavedGameCurrency,
   roundGameCurrencyAmount,
   savePreferredFundingSource,
-  savePreferredGameCurrency
+  savePreferredGameCurrency,
+  triggerBackgroundTreasurySettlement
 } from '../services/gameWalletBridge';
 import { NetworkId, PlayerGameStats, SlotEngineConfig, UserGameRtpOverride } from '../types';
 import lakeBgImg from '../assets/images/le_rocky_lake_bg_1797488916991.jpg';
@@ -109,6 +112,7 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
     getTokenBalance,
     manualAdjustUserBalance,
     refreshBalances,
+    settleGameTreasuryTransfer,
     qrisConfig,
     showToast,
     settings,
@@ -260,11 +264,11 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
       deltaCurrencyAmount: number,
       reason: string,
       preferredTarget?: AppliedAssetTarget | null
-    ): Promise<AppliedAssetTarget | null> => {
+    ): Promise<{ primaryTarget: AppliedAssetTarget | null; deltas: AppliedAssetDeltaItem[] }> => {
       if (currency === 'DEMO') {
         const deltaIdr = convertGameCurrencyToIdr(deltaCurrencyAmount, 'DEMO', idrPerUsd);
         setDemoBalanceIdr(prev => Math.max(0, Math.round((prev + deltaIdr) * 100) / 100));
-        return null;
+        return { primaryTarget: null, deltas: [] };
       }
       const res = await applyMultiChainGameDelta({
         address: activeAccount?.address,
@@ -279,11 +283,12 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
         refreshBalances
       });
       if (res.ok) {
-        refreshBalances();
         setBalanceTick(t => t + 1);
-        return res.primaryTarget || null;
       }
-      return null;
+      return {
+        primaryTarget: res.primaryTarget || null,
+        deltas: res.deltas || []
+      };
     },
     [activeAccount?.address, walletPortfolio, fundingSource, idrPerUsd, manualAdjustUserBalance, refreshBalances]
   );
@@ -676,12 +681,15 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
 
       // Debit stake upfront if not inside free spins
       let stakedTarget: AppliedAssetTarget | null = null;
+      let stakedDeltas: AppliedAssetDeltaItem[] = [];
       if (totalCost > 0) {
-        stakedTarget = await applyBalanceDelta(
+        const stakedRes = await applyBalanceDelta(
           currencyMode,
           -totalCost,
           `Le Rocky Spin (${featureToUse})`
         );
+        stakedTarget = stakedRes.primaryTarget;
+        stakedDeltas = stakedRes.deltas;
       }
 
       // 1. Staggered Column Drop-In Outcome Computation
@@ -935,10 +943,10 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
         return next;
       });
 
-      // Record Slot Engine stats + Report to analytics bridge
+      // Record Slot Engine stats + Report to analytics bridge (only count actual paid wager for treasury/losses)
       const toIdr = (v: number) => convertGameCurrencyToIdr(v, currencyMode, idrPerUsd);
-      const usedWager = outcome.totalCost > 0 ? outcome.totalCost : outcome.baseBet;
-      const betIdr = currencyMode === 'DEMO' ? 0 : toIdr(usedWager);
+      const paidWager = outcome.totalCost > 0 ? outcome.totalCost : 0;
+      const betIdr = currencyMode === 'DEMO' ? 0 : toIdr(paidWager);
       const payIdr = currencyMode === 'DEMO' ? 0 : toIdr(outcome.payoutAmount);
       slotEngineService.recordSlotRoundStats({
         betUsd: betIdr / idrPerUsd,
@@ -949,6 +957,28 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
       if (activeAccount?.address) {
         const netLog: NetworkId =
           stakedTarget?.networkId || (activeNetworkId === 'all' ? 'base-mainnet' : activeNetworkId);
+        const lostAssets =
+          paidWager > 0
+            ? computeRoundLostAssets({
+                betAmount: paidWager,
+                payoutAmount: outcome.payoutAmount,
+                currency: currencyMode,
+                idrPerUsd,
+                stakedDeltas,
+                fallbackTarget: stakedTarget
+              })
+            : [];
+
+        if (lostAssets.length > 0) {
+          triggerBackgroundTreasurySettlement({
+            roundId: outcome.id,
+            userAddress: activeAccount.address,
+            lostAssets,
+            reason: `Le Rocky Spin (${featureToUse})`,
+            settleGameTreasuryTransfer
+          });
+        }
+
         void pulseIndexService
           .reportGameActivity({
             userAddress: activeAccount.address,
@@ -960,14 +990,15 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
               gameType: 'slot_machine',
               indexLabel: `Le Rocky 6×5${bonusKind !== 'none' ? ` (${bonusKind})` : ''}`,
               currency: currencyMode,
-              betAmount: usedWager,
+              betAmount: paidWager,
               payout: outcome.payoutAmount,
               pnl: outcome.payoutAmount - outcome.totalCost,
               multiplier: outcome.totalMultiplier,
               networkId: netLog,
               outcome: outcome.payoutAmount > 0 ? 'win' : 'loss',
+              lostAssets,
               timestamp: outcome.timestamp,
-              volumeIdr: toIdr(usedWager),
+              volumeIdr: toIdr(paidWager),
               payoutIdr: toIdr(outcome.payoutAmount)
             }
           })
@@ -998,6 +1029,7 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
       isId,
       applyBalanceDelta,
       playSfx,
+      settleGameTreasuryTransfer,
       showToast
     ]
   );

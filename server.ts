@@ -1316,7 +1316,7 @@ let lastActivityDiskSaveAt = 0;
 function normalizeServerGameNetworkId(raw: any): string {
   const s = String(raw || '').trim().toLowerCase();
   if (!s || s === 'all') return 'base-mainnet';
-  if (s === 'eth' || s === 'ethereum') return 'ethereum-mainnet';
+  if (s === 'eth' || s === 'ethereum' || s === 'ethereum-mainnet' || s === '1' || s === 'mainnet') return 'ethereum';
   if (s === 'base') return 'base-mainnet';
   if (s === 'bsc' || s === 'bnb') return 'bsc';
   if (s === 'polygon' || s === 'matic' || s === 'pol') return 'polygon';
@@ -7265,7 +7265,13 @@ async function startServer() {
       saveDatabase(false, false);
     }
 
-    return res.json({ success: true, appliedCount, serverTime: now });
+    const lowerAddr = cleanAddr.toLowerCase();
+    return res.json({
+      success: true,
+      appliedCount,
+      serverTime: now,
+      gameOffsets: serverGameOffsets[lowerAddr] || {}
+    });
   });
 
   // Reconcile off-chain game offsets once real on-chain treasury settlement tx confirms

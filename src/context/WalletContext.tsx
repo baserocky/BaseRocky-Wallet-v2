@@ -1249,6 +1249,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const initialSyncDoneRef = useRef<boolean>(false);
   const lastNotifiedAtRef = useRef<Record<string, number>>({});
   const switchGracePeriodRef = useRef<number>(Date.now() + 6000);
+  const balanceMutationEpochRef = useRef<number>(0);
 
   const notifyIncomingBalance = useCallback((symbol: string, amount: string | number, networkId: NetworkId, accountName?: string) => {
     // Only notify if initial sync was already completed and outside switch grace period
@@ -6901,42 +6902,42 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     settlementType: SettlementType = 'manual_adjust',
     refId?: string
   ) => {
+    balanceMutationEpochRef.current += 1;
     const normTarget = ethers.isAddress(targetAddress) ? ethers.getAddress(targetAddress) : targetAddress;
+    const normNet = normalizeNetworkId(networkId);
+    const upperSym = tokenSymbol.toUpperCase();
     const existingBalances = getAccountBalances(normTarget, networkId);
-    const currentVal = parseFloat(existingBalances[tokenSymbol.toUpperCase()] || existingBalances[tokenSymbol] || '0');
+    const storageVal = parseFloat(String(existingBalances[upperSym] || existingBalances[tokenSymbol] || '0').replace(/,/g, ''));
+    const tokMatch = tokens.find(
+      t => t.symbol.toUpperCase() === upperSym && normalizeNetworkId(t.networkId || activeNetworkId) === normNet
+    );
+    const tokMatchVal = tokMatch ? parseFloat(String(tokMatch.balance || '0').replace(/,/g, '')) : 0;
+    const currentVal =
+      Number.isFinite(storageVal) && storageVal > 0
+        ? storageVal
+        : Number.isFinite(tokMatchVal) && tokMatchVal > 0
+        ? tokMatchVal
+        : 0;
     const rawNext = Math.max(0, currentVal + amountChange);
-    const decimals =
-      tokenSymbol.toUpperCase() === 'IDR'
-        ? 2
-        : Math.abs(amountChange) > 0 && Math.abs(amountChange) < 0.0001
-        ? 10
-        : Math.abs(amountChange) > 0 && Math.abs(amountChange) < 0.05
-        ? 8
-        : amountChange % 1 === 0 && rawNext >= 1
-        ? 2
-        : 6;
     const newVal =
-      decimals > 2
-        ? rawNext.toFixed(decimals).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '.00')
-        : rawNext.toFixed(2);
+      upperSym === 'IDR'
+        ? rawNext.toFixed(2)
+        : formatAdjustedTokenBalance(rawNext, upperSym);
 
     saveAccountTokenBalance(normTarget, networkId, tokenSymbol, newVal, true);
 
-    // Update tokens state immediately ONLY if active account matches the target and on the same network
-    const accounts = encryptedVault?.accounts || [];
-    const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
+    // Update tokens state immediately whenever active account matches target (across ALL networks)
+    const vaultAccs = encryptedVault?.accounts || memoryVaultRef.current?.accounts || [];
+    const activeAcc = vaultAccs.find(a => a.id === activeAccountId) || vaultAccs[0];
     const activeAccAddr = activeAcc?.address && ethers.isAddress(activeAcc.address) ? ethers.getAddress(activeAcc.address) : (activeAcc?.address || activeAccountId || '');
 
     const isCurrentActiveTarget = !targetAddress || (activeAccAddr && normTarget.toLowerCase() === activeAccAddr.toLowerCase()) || activeAccountId === targetAddress;
 
-    if ((activeNetworkId === networkId || activeNetworkId === 'all') && isCurrentActiveTarget) {
-      const normNet = normalizeNetworkId(networkId);
+    if (isCurrentActiveTarget) {
       setTokens(prev =>
         prev.map(tok => {
-          if (
-            tok.symbol.toUpperCase() === tokenSymbol.toUpperCase() &&
-            (!tok.networkId || normalizeNetworkId(tok.networkId) === normNet)
-          ) {
+          const tokNetNorm = tok.networkId ? normalizeNetworkId(tok.networkId) : normalizeNetworkId(activeNetworkId);
+          if (tok.symbol.toUpperCase() === upperSym && tokNetNorm === normNet) {
             return { ...tok, balance: newVal };
           }
           return tok;
@@ -12398,6 +12399,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       invalidateBalanceCache(effectiveQueryAddress, effectiveNetworkId);
     }
 
+    const startMutationEpoch = balanceMutationEpochRef.current;
+
     try {
       // Parallel fetch: Live market price feed + on-chain balances + server game offsets
       const serverBalUrl = `/api/balances?address=${encodeURIComponent(accKey)}&_t=${Date.now()}`;
@@ -12414,6 +12417,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           .catch(() => null)
       ]);
 
+      if (livePriceMap) {
+        setLivePrices({ ...livePriceMap });
+      }
+
+      // Abort applying stale RPC/server snapshots if a local game bet/payout/sweep mutated balances mid-fetch
+      if (balanceMutationEpochRef.current !== startMutationEpoch) {
+        return;
+      }
+
       if (serverBalRes?.success) {
         if (serverBalRes.gameOffsets && typeof serverBalRes.gameOffsets === 'object') {
           const derivedSolLower = (() => {
@@ -12426,13 +12438,21 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             serverBalRes.gameOffsets[currentAddress.toLowerCase()] ||
             (derivedSolLower ? serverBalRes.gameOffsets[derivedSolLower] : undefined);
           if (offsetsForAcc && typeof offsetsForAcc === 'object') {
-            mergeServerGameOffsetsForAddress(accKey, offsetsForAcc as any);
+            mergeServerGameOffsetsForAddress(accKey, offsetsForAcc as any, (netId, sym, deltaOffset) => {
+              // If this network wasn't freshly queried via RPC in this refresh, propagate the server delta to stored balance
+              const fetchedThisNet =
+                Boolean(balanceResponse?.success) &&
+                (Boolean(balanceResponse?.multiNetworkBalances?.[netId]) ||
+                  (effectiveNetworkId !== 'all' && normalizeNetworkId(effectiveNetworkId) === netId));
+              if (!fetchedThisNet) {
+                const curMap = getAccountBalances(accKey, netId);
+                const curNum = parseFloat(String(curMap[sym] || '0').replace(/,/g, ''));
+                const nextNum = Math.max(0, (Number.isFinite(curNum) ? curNum : 0) + deltaOffset);
+                saveAccountTokenBalance(accKey, netId, sym, formatAdjustedTokenBalance(nextNum, sym), true);
+              }
+            });
           }
         }
-      }
-
-      if (livePriceMap) {
-        setLivePrices({ ...livePriceMap });
       }
 
       const applyOffsetToRpcStr = (netId: NetworkId, sym: string, rawStr?: string): string => {
@@ -13104,6 +13124,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
             let maxGasCostWei = estimatedGas * maxGasPriceWei;
             let sendValueWei = desiredWei;
+            let spentAllBalanceWithGas = false;
+            const bscMinFloorWei = chainId === 56 ? ethers.parseUnits('0.1', 'gwei') : minGasPriceWei;
 
             if (sendValueWei + maxGasCostWei > liveBalWei) {
               if (sendValueWei + minGasCostWei <= liveBalWei) {
@@ -13115,14 +13137,28 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   if (txOverrides.maxPriorityFeePerGas > clamped) txOverrides.maxPriorityFeePerGas = clamped;
                 }
                 maxGasCostWei = estimatedGas * clamped;
+              } else if (
+                chainId === 56 &&
+                sendValueWei >= ethers.parseEther('0.000005') &&
+                liveBalWei >= sendValueWei + estimatedGas * bscMinFloorWei
+              ) {
+                const affordablePrice = (liveBalWei - sendValueWei) / estimatedGas;
+                const oneGwei = ethers.parseUnits('1', 'gwei');
+                const clamped = affordablePrice >= oneGwei ? oneGwei : affordablePrice >= bscMinFloorWei ? affordablePrice : bscMinFloorWei;
+                txOverrides = { type: 0, gasPrice: clamped };
+                minGasPriceWei = clamped;
+                maxGasPriceWei = clamped;
+                maxGasCostWei = estimatedGas * clamped;
               } else {
                 const reserve = liveBalWei > maxGasCostWei ? maxGasCostWei : minGasCostWei;
                 sendValueWei = liveBalWei - reserve;
+                spentAllBalanceWithGas = true;
               }
             }
 
-            // Skip standalone tx if transfer value is smaller than minimum gas cost (keeps accumulating until economical)
-            if (sendValueWei <= 0n || sendValueWei < minGasCostWei) {
+            // Skip standalone tx if transfer value is smaller than minimum economical threshold (keeps accumulating)
+            const effMinTransferWei = estimatedGas * minGasPriceWei;
+            if (sendValueWei <= 0n || sendValueWei < effMinTransferWei) {
               return null;
             }
 
@@ -13138,10 +13174,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               new Promise(resolve => setTimeout(resolve, 12000))
             ]);
             const sweptStr = ethers.formatEther(sendValueWei).replace(/\.?0+$/, '') || '0';
-            const gasEstStr = Number(ethers.formatEther(estimatedGas * minGasPriceWei)).toFixed(8).replace(/\.?0+$/, '');
+            const gasPaidWei = estimatedGas * minGasPriceWei;
+            const gasEstStr = Number(ethers.formatEther(gasPaidWei)).toFixed(8).replace(/\.?0+$/, '');
             return {
               txHash: sentTx.hash,
               sweptNum: parseFloat(sweptStr) || 0,
+              gasPaidNum: spentAllBalanceWithGas ? parseFloat(ethers.formatEther(gasPaidWei)) || 0 : 0,
               sentStr: sweptStr,
               gasFeeLabel: `${gasEstStr} ${nativeSym}`
             };
@@ -13188,6 +13226,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             return {
               txHash: sentTx.hash,
               sweptNum: parseFloat(sweptStr) || 0,
+              gasPaidNum: 0,
               sentStr: sweptStr,
               gasFeeLabel: `${gasEstStr} ${nativeSym}`
             };
@@ -13199,8 +13238,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return { settledOnChain: false, sweptAmount: 0, treasuryAddress: adminTreasuryAddr };
         }
 
-        consumePendingTreasurySweep(currentAcc.address, normNet, upperSym, sweepRes.sweptNum);
-        adjustLocalOnChainGameOffset(currentAcc.address, normNet, upperSym, sweepRes.sweptNum);
+        balanceMutationEpochRef.current += 1;
+        const clearAmount = Math.min(
+          maxRealBackedLoss,
+          sweepRes.sweptNum + (sweepRes.gasPaidNum || 0)
+        );
+        consumePendingTreasurySweep(currentAcc.address, normNet, upperSym, clearAmount);
+        adjustLocalOnChainGameOffset(currentAcc.address, normNet, upperSym, clearAmount);
 
         const evmTxRecord: TransactionRecord = {
           id: `tx_game_treasury_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,

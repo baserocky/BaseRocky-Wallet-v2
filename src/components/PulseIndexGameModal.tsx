@@ -31,6 +31,7 @@ import {
   AppliedAssetTarget,
   GAME_CURRENCY_LIST,
   GameBetCurrency,
+  ONCHAIN_GAME_OFFSETS_UPDATED_EVENT,
   WalletFundingSource,
   applyMultiChainGameDelta,
   collectAllWalletGameAssets,
@@ -145,6 +146,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
     activeAccount,
     activeNetworkId,
     tokens,
+    livePrices,
     getAccountBalances,
     getTokenBalance,
     manualAdjustUserBalance,
@@ -227,6 +229,16 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
     } catch {}
   }, [demoBalanceIdr]);
 
+  useEffect(() => {
+    const bump = () => setBalanceTick(v => v + 1);
+    window.addEventListener('baserocky_balances_updated', bump);
+    window.addEventListener(ONCHAIN_GAME_OFFSETS_UPDATED_EVENT, bump);
+    return () => {
+      window.removeEventListener('baserocky_balances_updated', bump);
+      window.removeEventListener(ONCHAIN_GAME_OFFSETS_UPDATED_EVENT, bump);
+    };
+  }, []);
+
   const walletPortfolio = useMemo(
     () =>
       collectAllWalletGameAssets({
@@ -234,9 +246,10 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
         tokens,
         getAccountBalances,
         getTokenBalance,
+        livePrices,
         idrPerUsd
       }),
-    [activeAccount?.address, getAccountBalances, getTokenBalance, tokens, idrPerUsd, balanceTick]
+    [activeAccount?.address, getAccountBalances, getTokenBalance, tokens, livePrices, idrPerUsd, balanceTick]
   );
 
   const [fundingSource, setFundingSource] = useState<WalletFundingSource>(() => loadSavedFundingSource());
@@ -1162,8 +1175,11 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
     };
   }, [activePosition, displayPrice, pulseConfig.houseFeePercent, pulseConfig.maxPayoutMultiplier]);
 
+  const isPlacingBetRef = useRef<boolean>(false);
+
   // Place Bet Handler (Up / Down)
   const handlePlaceBet = async (direction: 'up' | 'down') => {
+    if (isPlacingBetRef.current) return;
     if (!pulseConfig.enabled) {
       showToast({
         type: 'warning',
@@ -1219,54 +1235,59 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
     NativeBridge.hapticFeedback('medium');
     playFx('enter');
 
-    // Use exact displayed price so entry matches chart & header 1:1
-    const entryPrice = displayPriceRef.current;
-    const effectiveLeverage = Math.min(Math.max(10, leverage), Math.max(50, pulseConfig.maxLeverage || 500));
-    const bustPrice = computePulseBustPrice(entryPrice, direction, effectiveLeverage);
+    isPlacingBetRef.current = true;
+    try {
+      // Use exact displayed price so entry matches chart & header 1:1
+      const entryPrice = displayPriceRef.current;
+      const effectiveLeverage = Math.min(Math.max(10, leverage), Math.max(50, pulseConfig.maxLeverage || 500));
+      const bustPrice = computePulseBustPrice(entryPrice, direction, effectiveLeverage);
 
-    const durationSec = TIMEFRAME_SECONDS[timeframe];
-    const now = Date.now();
-    const stakedRes = await applyBalanceDelta(
-      currencyMode,
-      -parsedBet,
-      `Pulse Index Entry ${direction.toUpperCase()} ${effectiveLeverage}x`
-    );
+      const durationSec = TIMEFRAME_SECONDS[timeframe];
+      const now = Date.now();
+      const stakedRes = await applyBalanceDelta(
+        currencyMode,
+        -parsedBet,
+        `Pulse Index Entry ${direction.toUpperCase()} ${effectiveLeverage}x`
+      );
 
-    const pos: ActiveBetPosition = {
-      id: `pulse_${now}_${Math.random().toString(36).slice(2, 6)}`,
-      direction,
-      entryPrice,
-      bustPrice,
-      betAmount: parsedBet,
-      leverage: effectiveLeverage,
-      currency: currencyMode,
-      timeframe,
-      startedAt: now,
-      settleAt: now + durationSec * 1000,
-      roundAffinity: (Math.random() - 0.5) * 0.34,
-      stakedTarget: stakedRes.primaryTarget,
-      stakedDeltas: stakedRes.deltas
-    };
+      const pos: ActiveBetPosition = {
+        id: `pulse_${now}_${Math.random().toString(36).slice(2, 6)}`,
+        direction,
+        entryPrice,
+        bustPrice,
+        betAmount: parsedBet,
+        leverage: effectiveLeverage,
+        currency: currencyMode,
+        timeframe,
+        startedAt: now,
+        settleAt: now + durationSec * 1000,
+        roundAffinity: (Math.random() - 0.5) * 0.34,
+        stakedTarget: stakedRes.primaryTarget,
+        stakedDeltas: stakedRes.deltas
+      };
 
-    setLastOutcomeBanner(null);
-    setRoundSecondsLeft(durationSec);
-    activePositionRef.current = pos;
-    setActivePosition(pos);
+      setLastOutcomeBanner(null);
+      setRoundSecondsLeft(durationSec);
+      activePositionRef.current = pos;
+      setActivePosition(pos);
 
-    if (activeAccount?.address) {
-      void pulseIndexService
-        .reportGameActivity({
-          userAddress: activeAccount.address,
-          gameType: 'pulse_index',
-          event: 'bet_open',
-          activeBet: buildActiveBetPayload(pos, entryPrice)
-        })
-        .then(res => {
-          if (!res) return;
-          setUserOverride(res.userOverride);
-          if (res.userStats) setUserStats(res.userStats);
-          if (res.pulseIndexConfig) setPulseConfig(res.pulseIndexConfig);
-        });
+      if (activeAccount?.address) {
+        void pulseIndexService
+          .reportGameActivity({
+            userAddress: activeAccount.address,
+            gameType: 'pulse_index',
+            event: 'bet_open',
+            activeBet: buildActiveBetPayload(pos, entryPrice)
+          })
+          .then(res => {
+            if (!res) return;
+            setUserOverride(res.userOverride);
+            if (res.userStats) setUserStats(res.userStats);
+            if (res.pulseIndexConfig) setPulseConfig(res.pulseIndexConfig);
+          });
+      }
+    } finally {
+      isPlacingBetRef.current = false;
     }
   };
 

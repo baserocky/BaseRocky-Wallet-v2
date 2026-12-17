@@ -36,6 +36,7 @@ import {
   AppliedAssetDeltaItem,
   AppliedAssetTarget,
   GameBetCurrency,
+  ONCHAIN_GAME_OFFSETS_UPDATED_EVENT,
   WalletFundingSource,
   applyMultiChainGameDelta,
   collectAllWalletGameAssets,
@@ -230,6 +231,16 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
   );
   const [showCurrencyMenu, setShowCurrencyMenu] = useState<boolean>(false);
 
+  useEffect(() => {
+    const bump = () => setBalanceTick(v => v + 1);
+    window.addEventListener('baserocky_balances_updated', bump);
+    window.addEventListener(ONCHAIN_GAME_OFFSETS_UPDATED_EVENT, bump);
+    return () => {
+      window.removeEventListener('baserocky_balances_updated', bump);
+      window.removeEventListener(ONCHAIN_GAME_OFFSETS_UPDATED_EVENT, bump);
+    };
+  }, []);
+
   const accountBalances = useMemo(() => getAccountBalances(), [getAccountBalances, balanceTick]);
   const walletPortfolio = useMemo(
     () =>
@@ -257,6 +268,10 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
   );
   const activeBalanceRef = useRef(activeBalance);
   activeBalanceRef.current = activeBalance;
+  const walletPortfolioRef = useRef(walletPortfolio);
+  walletPortfolioRef.current = walletPortfolio;
+  const fundingSourceRef = useRef(fundingSource);
+  fundingSourceRef.current = fundingSource;
 
   const applyBalanceDelta = useCallback(
     async (
@@ -272,8 +287,8 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
       }
       const res = await applyMultiChainGameDelta({
         address: activeAccount?.address,
-        portfolio: walletPortfolio,
-        fundingSource,
+        portfolio: walletPortfolioRef.current,
+        fundingSource: fundingSourceRef.current,
         betCurrency: currency,
         deltaCurrencyAmount,
         idrPerUsd,
@@ -290,7 +305,7 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
         deltas: res.deltas || []
       };
     },
-    [activeAccount?.address, walletPortfolio, fundingSource, idrPerUsd, manualAdjustUserBalance, refreshBalances]
+    [activeAccount?.address, idrPerUsd, manualAdjustUserBalance, refreshBalances]
   );
 
   // Stage & Splash Flow

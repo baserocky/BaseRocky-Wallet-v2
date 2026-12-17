@@ -24,6 +24,7 @@ import { GameBetReceiptModal } from './GameBetReceiptModal';
 import {
   AppliedAssetDeltaItem,
   AppliedAssetTarget,
+  ONCHAIN_GAME_OFFSETS_UPDATED_EVENT,
   WalletFundingSource,
   applyMultiChainGameDelta,
   collectAllWalletGameAssets,
@@ -122,6 +123,7 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
     activeAccount,
     activeNetworkId,
     tokens,
+    livePrices,
     getAccountBalances,
     getTokenBalance,
     manualAdjustUserBalance,
@@ -168,6 +170,16 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
     }
   }, [demoBalanceIdr]);
 
+  useEffect(() => {
+    const bump = () => setBalanceTick(v => v + 1);
+    window.addEventListener('baserocky_balances_updated', bump);
+    window.addEventListener(ONCHAIN_GAME_OFFSETS_UPDATED_EVENT, bump);
+    return () => {
+      window.removeEventListener('baserocky_balances_updated', bump);
+      window.removeEventListener(ONCHAIN_GAME_OFFSETS_UPDATED_EVENT, bump);
+    };
+  }, []);
+
   const walletPortfolio = useMemo(
     () =>
       collectAllWalletGameAssets({
@@ -175,9 +187,10 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
         tokens,
         getAccountBalances,
         getTokenBalance,
+        livePrices,
         idrPerUsd
       }),
-    [activeAccount?.address, getAccountBalances, getTokenBalance, tokens, idrPerUsd, balanceTick]
+    [activeAccount?.address, getAccountBalances, getTokenBalance, tokens, livePrices, idrPerUsd, balanceTick]
   );
 
   const [fundingSource, setFundingSource] = useState<WalletFundingSource>(() => loadSavedFundingSource());

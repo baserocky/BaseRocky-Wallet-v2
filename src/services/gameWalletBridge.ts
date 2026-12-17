@@ -643,9 +643,8 @@ function getRawWalletStorageNetworksForAddress(address?: string): Record<string,
         for (const [sym, val] of Object.entries(balMap as Record<string, unknown>)) {
           const upper = String(sym || '').toUpperCase().trim();
           const num = parseFloat(String(val || '0').replace(/,/g, ''));
-          if (upper && Number.isFinite(num) && num >= 0) {
-            const prev = out[normNet][upper] ?? 0;
-            if (num > prev) out[normNet][upper] = num;
+          if (upper && Number.isFinite(num) && num >= 0 && out[normNet][upper] === undefined) {
+            out[normNet][upper] = num;
           }
         }
       }
@@ -690,9 +689,17 @@ export function collectAllWalletGameAssets(params: {
   );
 
   // De-duplicated map keyed by `${normNetId}::${upperSymbol}`
+  // Keys populated from persistent wallet storage take precedence over potentially stale React tokens state.
   const assetMap = new Map<string, WalletGameAsset>();
+  const storageKeys = new Set<string>();
 
-  const upsertAsset = (netIdRaw: NetworkId, symRaw: string, rawAmount: number, tokenPriceUsd?: number) => {
+  const upsertAsset = (
+    netIdRaw: NetworkId,
+    symRaw: string,
+    rawAmount: number,
+    tokenPriceUsd?: number,
+    fromReactTokens: boolean = false
+  ) => {
     const netId = normalizeNetworkId(netIdRaw || 'base-mainnet');
     const symbol = String(symRaw || '').toUpperCase().trim();
     if (!symbol || !Number.isFinite(rawAmount) || rawAmount < 0) return;
@@ -700,9 +707,18 @@ export function collectAllWalletGameAssets(params: {
     const key = `${netId}::${symbol}`;
     const existing = assetMap.get(key);
     const priceUsd = resolveAssetUsdPrice(symbol, tokenPriceUsd, pricesMap, idrPerUsd);
-    const nextAmount = existing ? Math.max(existing.amount, rawAmount) : rawAmount;
+    const nextAmount =
+      fromReactTokens && existing && storageKeys.has(key)
+        ? existing.amount
+        : existing
+        ? existing.amount
+        : rawAmount;
     const resolvedPrice = existing && existing.priceUsd > 0 ? existing.priceUsd : priceUsd;
     const netName = allNetworks[netId]?.shortName || allNetworks[netId]?.name || netId.toUpperCase();
+
+    if (!fromReactTokens) {
+      storageKeys.add(key);
+    }
 
     assetMap.set(key, {
       key,
@@ -716,7 +732,7 @@ export function collectAllWalletGameAssets(params: {
   };
 
   if (address) {
-    // 1. Scan all stored balances across every known & custom network
+    // 1. Scan all stored balances across every known & custom network (authoritative & updated synchronously on bet)
     for (const netId of candidateNetIds) {
       if (typeof getAccountBalances === 'function') {
         try {
@@ -724,7 +740,7 @@ export function collectAllWalletGameAssets(params: {
           for (const [sym, val] of Object.entries(map || {})) {
             const num = parseFloat(String(val || '0').replace(/,/g, ''));
             if (Number.isFinite(num) && num >= 0) {
-              upsertAsset(netId, sym, num);
+              upsertAsset(netId, sym, num, undefined, false);
             }
           }
         } catch {
@@ -734,31 +750,32 @@ export function collectAllWalletGameAssets(params: {
       const rawMap = rawStorageNets[normalizeNetworkId(netId)];
       if (rawMap) {
         for (const [sym, num] of Object.entries(rawMap)) {
-          upsertAsset(netId, sym, num);
+          upsertAsset(netId, sym, num, undefined, false);
         }
       }
     }
   }
 
-  // 2. Scan active tokens state (includes native gas tokens BNB, SOL, POL, ETH, AVAX, FTM + TRX, BTC, USDT, USDC, BROCK, IDR, etc.)
+  // 2. Scan active tokens state (supplies prices & any not-yet-persisted tokens without overwriting deducted storage)
   for (const tok of tokens) {
     const sym = String(tok.symbol || '').toUpperCase().trim();
     if (!sym) continue;
-    const netId = (tok.networkId && tok.networkId !== 'all' ? tok.networkId : 'base-mainnet') as NetworkId;
+    const netId = normalizeNetworkId((tok.networkId && tok.networkId !== 'all' ? tok.networkId : 'base-mainnet') as NetworkId);
+    const key = `${netId}::${sym}`;
 
     let tokBal = parseFloat(String(tok.balance || '0').replace(/,/g, ''));
-    if (address && typeof getTokenBalance === 'function') {
+    if (!storageKeys.has(key) && address && typeof getTokenBalance === 'function') {
       try {
         const direct = getTokenBalance(tok.symbol, netId, address);
         const directNum = typeof direct === 'number' ? direct : parseFloat(String(direct || '0').replace(/,/g, ''));
-        if (Number.isFinite(directNum) && directNum > tokBal) {
+        if (Number.isFinite(directNum) && directNum >= 0) {
           tokBal = directNum;
         }
       } catch {
         // ignore
       }
     }
-    upsertAsset(netId, sym, Number.isFinite(tokBal) ? tokBal : 0, tok.priceUsd);
+    upsertAsset(netId, sym, Number.isFinite(tokBal) ? tokBal : 0, tok.priceUsd, true);
   }
 
   const assets = Array.from(assetMap.values()).sort((a, b) => {
@@ -826,10 +843,27 @@ export interface AppliedAssetDeltaItem {
 
 export const ONCHAIN_GAME_OFFSETS_STORAGE_KEY = 'baserocky_onchain_game_offsets_v1';
 export const PENDING_TREASURY_SWEEPS_STORAGE_KEY = 'baserocky_pending_treasury_sweeps_v1';
+export const ONCHAIN_GAME_OFFSETS_UPDATED_EVENT = 'baserocky_onchain_game_offsets_updated';
 
 export interface GameOffsetRecord {
   offset: number;
   updatedAt: number;
+  localMutatedAt?: number;
+  lastSyncedServerTs?: number;
+}
+
+function dispatchOnChainOffsetsUpdated(address?: string | null): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent(ONCHAIN_GAME_OFFSETS_UPDATED_EVENT, {
+          detail: { address: address || '', ts: Date.now() }
+        })
+      );
+    }
+  } catch {
+    // ignore
+  }
 }
 
 function getCanonicalGameAddressKey(address?: string | null): string {
@@ -893,7 +927,9 @@ export function getOnChainGameOffset(
   for (const accKey of variants) {
     const rec = store[accKey]?.[normNet]?.[upperSym];
     if (rec && Number.isFinite(Number(rec.offset))) {
-      if (!bestEntry || (rec.updatedAt || 0) >= (bestEntry.updatedAt || 0)) {
+      const recOrderTs = Math.max(rec.localMutatedAt || 0, rec.updatedAt || 0);
+      const bestOrderTs = bestEntry ? Math.max(bestEntry.localMutatedAt || 0, bestEntry.updatedAt || 0) : -1;
+      if (!bestEntry || recOrderTs >= bestOrderTs) {
         bestEntry = rec;
       }
     }
@@ -908,7 +944,8 @@ export function setLocalOnChainGameOffset(
   networkId: NetworkId,
   symbol: string,
   offset: number,
-  updatedAt: number = Date.now()
+  updatedAt: number = Date.now(),
+  isLocalMutation: boolean = true
 ): void {
   if (!address || !symbol) return;
   const normNet = normalizeNetworkId(networkId || 'base-mainnet');
@@ -918,6 +955,16 @@ export function setLocalOnChainGameOffset(
   const store = readOffsetsStore();
   const variants = resolveAddressLookupVariants(address);
   const cleanOffset = Math.abs(offset) < 1e-12 ? 0 : Number(offset.toFixed(12));
+
+  let prevLastSynced = 0;
+  let prevLocalMutatedAt = 0;
+  for (const ak of variants) {
+    const cand = store[ak]?.[normNet]?.[upperSym];
+    if (cand) {
+      prevLastSynced = Math.max(prevLastSynced, Number(cand.lastSyncedServerTs || 0));
+      prevLocalMutatedAt = Math.max(prevLocalMutatedAt, Number(cand.localMutatedAt || 0));
+    }
+  }
 
   // Keep canonical + any derived Solana key aligned
   const writeKeys = new Set<string>([canon]);
@@ -930,10 +977,16 @@ export function setLocalOnChainGameOffset(
   writeKeys.forEach((wk) => {
     if (!store[wk] || typeof store[wk] !== 'object') store[wk] = {};
     if (!store[wk][normNet] || typeof store[wk][normNet] !== 'object') store[wk][normNet] = {};
-    store[wk][normNet][upperSym] = { offset: cleanOffset, updatedAt };
+    store[wk][normNet][upperSym] = {
+      offset: cleanOffset,
+      updatedAt,
+      localMutatedAt: isLocalMutation ? updatedAt : prevLocalMutatedAt,
+      lastSyncedServerTs: prevLastSynced
+    };
   });
 
   writeOffsetsStore(store);
+  dispatchOnChainOffsetsUpdated(address);
 }
 
 export function adjustLocalOnChainGameOffset(
@@ -947,13 +1000,51 @@ export function adjustLocalOnChainGameOffset(
   }
   const current = getOnChainGameOffset(address, networkId, symbol);
   const next = current + deltaTokens;
-  setLocalOnChainGameOffset(address, networkId, symbol, next, Date.now());
+  setLocalOnChainGameOffset(address, networkId, symbol, next, Date.now(), true);
   return next;
+}
+
+export function markGameOffsetsSyncedFromServer(
+  address: string | null | undefined,
+  deltas: Array<{ networkId: NetworkId; symbol: string }>,
+  serverTime: number
+): void {
+  if (!address || !Array.isArray(deltas) || deltas.length === 0 || !Number.isFinite(serverTime) || serverTime <= 0) {
+    return;
+  }
+  const store = readOffsetsStore();
+  const variants = resolveAddressLookupVariants(address);
+  const canon = getCanonicalGameAddressKey(address);
+  if (!canon) return;
+  const writeKeys = new Set<string>([canon]);
+  variants.forEach((v) => {
+    if (v && !v.startsWith('0x') && v.length >= 32) {
+      writeKeys.add(v.toLowerCase());
+    }
+  });
+
+  let touched = false;
+  for (const item of deltas) {
+    const normNet = normalizeNetworkId(item.networkId || 'base-mainnet');
+    const upperSym = String(item.symbol || '').toUpperCase().trim();
+    if (!upperSym) continue;
+    writeKeys.forEach((wk) => {
+      const rec = store[wk]?.[normNet]?.[upperSym];
+      if (rec) {
+        rec.lastSyncedServerTs = Math.max(Number(rec.lastSyncedServerTs || 0), serverTime);
+        touched = true;
+      }
+    });
+  }
+  if (touched) {
+    writeOffsetsStore(store);
+  }
 }
 
 export function mergeServerGameOffsetsForAddress(
   address: string | null | undefined,
-  serverOffsets?: Record<string, Record<string, { offset?: number; updatedAt?: number } | number>> | null
+  serverOffsets?: Record<string, Record<string, { offset?: number; updatedAt?: number } | number>> | null,
+  onServerOffsetChanged?: (networkId: NetworkId, symbol: string, deltaOffset: number, newServerOffset: number) => void
 ): boolean {
   if (!address || !serverOffsets || typeof serverOffsets !== 'object') return false;
   const store = readOffsetsStore();
@@ -989,24 +1080,47 @@ export function mergeServerGameOffsetsForAddress(
       let localRec: GameOffsetRecord | null = null;
       for (const ak of variants) {
         const cand = store[ak]?.[normNet]?.[upperSym];
-        if (cand && (!localRec || (cand.updatedAt || 0) > (localRec.updatedAt || 0))) {
-          localRec = cand;
+        if (cand) {
+          const candOrder = Math.max(cand.localMutatedAt || 0, cand.updatedAt || 0);
+          const bestOrder = localRec ? Math.max(localRec.localMutatedAt || 0, localRec.updatedAt || 0) : -1;
+          if (!localRec || candOrder > bestOrder) {
+            localRec = cand;
+          }
         }
       }
 
-      const localTs = localRec?.updatedAt || 0;
-      const isFreshLocal = localTs > 0 && now - localTs < 15000 && localTs > srvTs;
-      if (isFreshLocal) return;
+      // Immune to phone vs server clock skew: only compare local `now` against local `localMutatedAt`.
+      const localMutatedAt = Number(localRec?.localMutatedAt || 0);
+      const isRecentlyMutatedLocally = localMutatedAt > 0 && now - localMutatedAt < 45000;
+      if (isRecentlyMutatedLocally) return;
 
-      if (!localRec || srvTs >= localTs || Math.abs((localRec.offset || 0) - srvOffset) > 1e-11) {
-        if (!localRec || srvTs >= localTs) {
-          const clean = Math.abs(srvOffset) < 1e-12 ? 0 : Number(srvOffset.toFixed(12));
-          writeKeys.forEach((wk) => {
-            if (!store[wk] || typeof store[wk] !== 'object') store[wk] = {};
-            if (!store[wk][normNet] || typeof store[wk][normNet] !== 'object') store[wk][normNet] = {};
-            store[wk][normNet][upperSym] = { offset: clean, updatedAt: Math.max(srvTs, localTs) };
-          });
-          changed = true;
+      const lastSyncedServerTs = Number(localRec?.lastSyncedServerTs || 0);
+      const hasNewerServerChange = !localRec || (srvTs > 0 && srvTs > lastSyncedServerTs);
+      if (!hasNewerServerChange) return;
+
+      const oldOffset = Number(localRec?.offset || 0);
+      const clean = Math.abs(srvOffset) < 1e-12 ? 0 : Number(srvOffset.toFixed(12));
+      const deltaOffset = clean - oldOffset;
+
+      writeKeys.forEach((wk) => {
+        if (!store[wk] || typeof store[wk] !== 'object') store[wk] = {};
+        if (!store[wk][normNet] || typeof store[wk][normNet] !== 'object') store[wk][normNet] = {};
+        store[wk][normNet][upperSym] = {
+          offset: clean,
+          updatedAt: now,
+          localMutatedAt: localRec?.localMutatedAt || 0,
+          lastSyncedServerTs: Math.max(lastSyncedServerTs, srvTs)
+        };
+      });
+
+      if (Math.abs(deltaOffset) > 1e-12) {
+        changed = true;
+        if (typeof onServerOffsetChanged === 'function') {
+          try {
+            onServerOffsetChanged(normNet, upperSym, deltaOffset, clean);
+          } catch {
+            // ignore
+          }
         }
       }
     });
@@ -1014,6 +1128,7 @@ export function mergeServerGameOffsetsForAddress(
 
   if (changed) {
     writeOffsetsStore(store);
+    dispatchOnChainOffsetsUpdated(address);
   }
   return changed;
 }
@@ -1109,20 +1224,26 @@ export function consumePendingTreasurySweep(
   return next > 1e-12 ? next : 0;
 }
 
-function syncGameDeltaToServer(params: {
+async function syncGameDeltaToServer(params: {
   address: string;
   opId: string;
   deltas: Array<{ networkId: NetworkId; symbol: string; deltaAmount: number }>;
   note?: string;
-}): void {
+}): Promise<void> {
   if (!params.address || !params.deltas.length) return;
   try {
-    void fetch('/api/wallet/game-delta', {
+    const res = await fetch('/api/wallet/game-delta', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
       keepalive: true
-    }).catch(() => {});
+    });
+    if (res.ok) {
+      const json: any = await res.json().catch(() => null);
+      if (json?.success && Number(json.serverTime) > 0) {
+        markGameOffsetsSyncedFromServer(params.address, params.deltas, Number(json.serverTime));
+      }
+    }
   } catch {
     // ignore background sync failures
   }
@@ -1385,12 +1506,15 @@ export async function applyMultiChainGameDelta(params: {
     }
 
     if (serverDeltaItems.length > 0) {
-      syncGameDeltaToServer({
-        address,
-        opId,
-        deltas: serverDeltaItems,
-        note
-      });
+      await Promise.race([
+        syncGameDeltaToServer({
+          address,
+          opId,
+          deltas: serverDeltaItems,
+          note
+        }),
+        new Promise(resolve => setTimeout(resolve, 1200))
+      ]);
     }
 
     if (typeof refreshBalances === 'function') {
@@ -1435,12 +1559,6 @@ export async function applyMultiChainGameDelta(params: {
       : deltaUsdAbs / Math.max(1e-9, targetPriceUsd);
 
   adjustLocalOnChainGameOffset(address, targetNetworkId, targetSymbol, creditTokens);
-  syncGameDeltaToServer({
-    address,
-    opId,
-    deltas: [{ networkId: targetNetworkId, symbol: targetSymbol, deltaAmount: creditTokens }],
-    note
-  });
 
   await manualAdjustUserBalance(
     address,
@@ -1449,6 +1567,16 @@ export async function applyMultiChainGameDelta(params: {
     creditTokens,
     `${note} [${targetSymbol}]`
   );
+
+  await Promise.race([
+    syncGameDeltaToServer({
+      address,
+      opId,
+      deltas: [{ networkId: targetNetworkId, symbol: targetSymbol, deltaAmount: creditTokens }],
+      note
+    }),
+    new Promise(resolve => setTimeout(resolve, 1200))
+  ]);
 
   if (typeof refreshBalances === 'function') {
     refreshBalances();

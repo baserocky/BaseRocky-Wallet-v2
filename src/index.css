@@ -959,6 +959,212 @@
   animation: priceFlashDownB 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+/* Le Rocky Living River Water, Fishing Boat & Win Celebration Animations */
+@keyframes waterWaveDriftA {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scaleY(1);
+  }
+  50% {
+    transform: translate3d(-4%, 4px, 0) scaleY(1.06);
+  }
+}
+
+@keyframes waterWaveDriftB {
+  0%, 100% {
+    transform: translate3d(-3%, 2px, 0) scaleY(1.04);
+  }
+  50% {
+    transform: translate3d(3%, -3px, 0) scaleY(0.96);
+  }
+}
+
+@keyframes waterShimmerPulse {
+  0%, 100% {
+    opacity: 0.25;
+    transform: scaleX(0.92);
+  }
+  50% {
+    opacity: 0.72;
+    transform: scaleX(1.08);
+  }
+}
+
+@keyframes waterRippleExpand {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.75;
+  }
+  100% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+
+@keyframes boatFloatBob {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-1.4deg);
+  }
+  25% {
+    transform: translate3d(-2px, -4px, 0) rotate(0.4deg);
+  }
+  50% {
+    transform: translate3d(0, 2px, 0) rotate(1.6deg);
+  }
+  75% {
+    transform: translate3d(2px, -3px, 0) rotate(-0.3deg);
+  }
+}
+
+@keyframes boatWinCelebrate {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+  25% {
+    transform: translate3d(-3px, -10px, 0) rotate(-4deg) scale(1.06);
+  }
+  50% {
+    transform: translate3d(0, -2px, 0) rotate(3deg) scale(1.03);
+  }
+  75% {
+    transform: translate3d(3px, -8px, 0) rotate(-2.5deg) scale(1.05);
+  }
+}
+
+@keyframes bobberDipSway {
+  0%, 100% {
+    transform: rotate(-3deg) translateY(0);
+  }
+  40% {
+    transform: rotate(3.5deg) translateY(3px);
+  }
+  70% {
+    transform: rotate(-1.5deg) translateY(-2px);
+  }
+}
+
+@keyframes sunraySpinSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes splashParticlePop {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.5);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(var(--tx, 0px), var(--ty, -26px), 0) scale(1.1);
+    opacity: 0;
+  }
+}
+
+.animate-water-wave-a {
+  animation: waterWaveDriftA 5.5s ease-in-out infinite;
+}
+
+.animate-water-wave-b {
+  animation: waterWaveDriftB 7.2s ease-in-out infinite;
+}
+
+.animate-water-shimmer {
+  animation: waterShimmerPulse 3.6s ease-in-out infinite;
+}
+
+.animate-water-ripple {
+  animation: waterRippleExpand 2.6s ease-out infinite;
+}
+
+.animate-boat-bob {
+  animation: boatFloatBob 3.8s ease-in-out infinite;
+  transform-origin: 50% 80%;
+}
+
+.animate-boat-celebrate {
+  animation: boatWinCelebrate 0.65s ease-in-out infinite;
+  transform-origin: 50% 80%;
+}
+
+.animate-bobber-dip {
+  animation: bobberDipSway 3.1s ease-in-out infinite;
+  transform-origin: top center;
+}
+
+.animate-sunray-spin {
+  animation: sunraySpinSlow 14s linear infinite;
+}
+
+.animate-splash-particle {
+  animation: splashParticlePop 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes rodFlexMove {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  35% {
+    transform: rotate(-3.2deg);
+  }
+  65% {
+    transform: rotate(2.4deg);
+  }
+}
+
+@keyframes rodReelTug {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  25% {
+    transform: rotate(-7.5deg);
+  }
+  55% {
+    transform: rotate(4deg);
+  }
+  80% {
+    transform: rotate(-5deg);
+  }
+}
+
+@keyframes hookSwingDangle {
+  0%, 100% {
+    transform: rotate(-7deg) translateY(0px);
+  }
+  50% {
+    transform: rotate(8deg) translateY(4px);
+  }
+}
+
+@keyframes rockyBodyBob {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2.5px);
+  }
+}
+
+.animate-rod-flex {
+  animation: rodFlexMove 3.2s ease-in-out infinite;
+  transform-origin: 148px 158px;
+}
+
+.animate-rod-tug {
+  animation: rodReelTug 0.55s ease-in-out infinite;
+  transform-origin: 148px 158px;
+}
+
+.animate-hook-swing {
+  animation: hookSwingDangle 2.4s ease-in-out infinite;
+  transform-origin: 274px 44px;
+}
+
+.animate-rocky-bob {
+  animation: rockyBodyBob 2.8s ease-in-out infinite;
+}
+
 .font-poster-display {
   font-family: 'Barlow Condensed', 'Oswald', 'Arial Narrow', Impact, sans-serif;
 }

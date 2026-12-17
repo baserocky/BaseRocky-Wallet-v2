@@ -21,9 +21,9 @@ export const LeRockySymbolView: React.FC<LeRockySymbolViewProps> = ({
 }) => {
   const wrapClass = `relative w-full h-full flex items-center justify-center select-none transition-transform duration-200 ${
     isExploding
-      ? 'scale-125 opacity-0 rotate-12'
+      ? 'animate-real-pecah'
       : isClusterHighlight
-      ? 'scale-110 drop-shadow-[0_0_10px_rgba(250,204,21,0.9)]'
+      ? 'animate-symbol-win-pulse z-10'
       : 'scale-100'
   } ${className}`;
 
@@ -68,8 +68,6 @@ export const LeRockySymbolView: React.FC<LeRockySymbolViewProps> = ({
       >
         {text}
       </text>
-      {/* Specular shine */}
-      <path d="M22 25 L34 25" stroke="#b9f6ff" strokeWidth="2.5" strokeLinecap="round" opacity="0.7" />
     </svg>
   );
 
@@ -318,8 +316,8 @@ export const LeRockySymbolView: React.FC<LeRockySymbolViewProps> = ({
 export const GoldenRevealBadge: React.FC<{ item: GoldenSquareRevealItem }> = ({ item }) => {
   if (item.revealType === 'clover_mult') {
     return (
-      <div className="w-full h-full flex flex-col items-center justify-center animate-bounce-once">
-        <div className="w-[82%] h-[82%] rounded-full bg-gradient-to-br from-emerald-300 via-emerald-500 to-green-800 border-2 border-[#052e16] shadow-[0_0_12px_rgba(16,185,129,0.8)] flex flex-col items-center justify-center">
+      <div className="w-full h-full flex flex-col items-center justify-center animate-multiplier-pop">
+        <div className="w-[84%] h-[84%] rounded-full bg-gradient-to-br from-emerald-300 via-emerald-500 to-green-800 border-2 border-[#052e16] shadow-[0_0_16px_rgba(16,185,129,0.95)] flex flex-col items-center justify-center">
           <span className="text-[11px] sm:text-xs font-black text-white drop-shadow">🍀 ×{item.value}</span>
         </div>
       </div>
@@ -328,18 +326,290 @@ export const GoldenRevealBadge: React.FC<{ item: GoldenSquareRevealItem }> = ({ 
 
   const palette =
     item.revealType === 'gold_coin'
-      ? 'from-yellow-200 via-amber-400 to-amber-700 text-[#3b1c00] border-[#451a03]'
+      ? 'from-yellow-200 via-amber-400 to-amber-700 text-[#3b1c00] border-[#451a03] shadow-[0_0_14px_rgba(250,204,21,0.85)]'
       : item.revealType === 'silver_coin'
-      ? 'from-slate-100 via-slate-300 to-slate-500 text-slate-950 border-slate-800'
+      ? 'from-slate-100 via-slate-300 to-slate-500 text-slate-950 border-slate-800 shadow-[0_0_10px_rgba(226,232,240,0.65)]'
       : 'from-amber-300 via-orange-500 to-amber-900 text-white border-[#2e1002]';
 
   return (
-    <div className="w-full h-full flex items-center justify-center p-1">
+    <div className="w-full h-full flex items-center justify-center p-1 animate-multiplier-pop">
       <div
-        className={`w-full aspect-square rounded-full bg-gradient-to-br ${palette} border-2 shadow-[0_2px_6px_rgba(0,0,0,0.65)] flex items-center justify-center font-black tabular-nums text-[10px] sm:text-xs`}
+        className={`relative w-full aspect-square rounded-full bg-gradient-to-br ${palette} border-2 flex items-center justify-center font-black tabular-nums text-[10px] sm:text-xs overflow-hidden`}
       >
-        {item.value}×
+        <span className="relative z-10 drop-shadow-sm">{item.value}×</span>
+        <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/35 to-transparent animate-gold-shimmer pointer-events-none" />
       </div>
     </div>
+  );
+};
+
+/**
+ * Transparent comic vector Rocky Shiba Fisherman standing in a wooden fishing rowboat
+ * with articulated animated fishing rod, flexing line, swinging hook, and water wake.
+ */
+export const RockyBoatAnimatedScene: React.FC<{
+  isSpinning?: boolean;
+  isCelebrating?: boolean;
+}> = ({ isSpinning = false, isCelebrating = false }) => {
+  const rodAnimClass = isCelebrating || isSpinning ? 'animate-rod-tug' : 'animate-rod-flex';
+  const boatAnimClass = isCelebrating ? 'animate-boat-celebrate' : 'animate-boat-bob';
+
+  return (
+    <svg
+      viewBox="0 0 320 220"
+      className={`w-full h-full overflow-visible drop-shadow-[0_6px_12px_rgba(0,0,0,0.6)] ${boatAnimClass}`}
+    >
+      <defs>
+        <linearGradient id="rb-wood" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#b45309" />
+          <stop offset="55%" stopColor="#7c2d12" />
+          <stop offset="100%" stopColor="#451a03" />
+        </linearGradient>
+        <linearGradient id="rb-wood-inner" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#92400e" />
+          <stop offset="100%" stopColor="#431407" />
+        </linearGradient>
+        <linearGradient id="rb-fur" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#fb923c" />
+          <stop offset="100%" stopColor="#ea580c" />
+        </linearGradient>
+        <linearGradient id="rb-boots" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#2dd4bf" />
+          <stop offset="100%" stopColor="#0f766e" />
+        </linearGradient>
+      </defs>
+
+      {/* Water Ripples & Wake Around Boat */}
+      <ellipse
+        cx="165"
+        cy="196"
+        rx="132"
+        ry="15"
+        fill="none"
+        stroke="#67e8f9"
+        strokeWidth="2.5"
+        opacity="0.5"
+        className="animate-water-ripple"
+      />
+      <path
+        d="M28 192 Q95 204 165 198 Q235 205 298 190"
+        fill="none"
+        stroke="#a5f3fc"
+        strokeWidth="3"
+        strokeLinecap="round"
+        opacity="0.7"
+      />
+
+      {/* Wooden Rowboat Hull (Back Rim) */}
+      <path
+        d="M32 162 Q165 148 296 154 L276 190 Q165 205 54 188 Z"
+        fill="url(#rb-wood-inner)"
+        stroke="#160a03"
+        strokeWidth="4"
+        strokeLinejoin="round"
+      />
+
+      {/* Tackle Box & Blue Rope in Left Bow of Boat */}
+      <rect x="64" y="152" width="32" height="18" rx="3" fill="#d97706" stroke="#160a03" strokeWidth="3" />
+      <rect x="73" y="147" width="14" height="5" rx="2" fill="#94a3b8" stroke="#160a03" strokeWidth="2.5" />
+      <path
+        d="M104 164 C112 156 122 158 124 166"
+        fill="none"
+        stroke="#22d3ee"
+        strokeWidth="4"
+        strokeLinecap="round"
+      />
+
+      {/* Rocky Fisherman Standing Inside Boat */}
+      <g className="animate-rocky-bob">
+        {/* Bushy Tail */}
+        <path
+          d="M148 134 C122 128 112 106 128 96 C140 90 152 106 152 122"
+          fill="url(#rb-fur)"
+          stroke="#160a03"
+          strokeWidth="3.8"
+          strokeLinejoin="round"
+        />
+
+        {/* Teal Rubber Boots */}
+        <path
+          d="M152 145 L150 175 L167 177 L169 145 Z"
+          fill="url(#rb-boots)"
+          stroke="#09191b"
+          strokeWidth="3.5"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M180 145 L182 177 L200 175 L197 145 Z"
+          fill="url(#rb-boots)"
+          stroke="#09191b"
+          strokeWidth="3.5"
+          strokeLinejoin="round"
+        />
+
+        {/* Fishing Vest & Body */}
+        <rect
+          x="148"
+          y="96"
+          width="52"
+          height="52"
+          rx="14"
+          fill="#64748b"
+          stroke="#160a03"
+          strokeWidth="3.8"
+        />
+        {/* Vest Front Straps & Pockets */}
+        <path d="M174 97 L174 146" stroke="#160a03" strokeWidth="3" />
+        <rect x="154" y="120" width="14" height="14" rx="3" fill="#94a3b8" stroke="#160a03" strokeWidth="2.5" />
+        <rect x="180" y="120" width="14" height="14" rx="3" fill="#94a3b8" stroke="#160a03" strokeWidth="2.5" />
+        {/* Red bandana */}
+        <polygon points="163,98 185,98 174,111" fill="#e11d48" stroke="#160a03" strokeWidth="2.8" />
+
+        {/* Shiba Inu Head & Cheeks */}
+        <path
+          d="M142 74 C140 50 156 40 175 40 C194 40 210 52 208 74 C207 90 192 98 175 98 C157 98 143 90 142 74 Z"
+          fill="url(#rb-fur)"
+          stroke="#160a03"
+          strokeWidth="3.8"
+        />
+        {/* White Cream Snout & Cheeks */}
+        <path
+          d="M145 77 C152 67 166 67 175 72 C184 67 198 67 205 77 C201 92 188 97 175 97 C161 97 148 92 145 77 Z"
+          fill="#fef3c7"
+        />
+        {/* Ears poking through hat */}
+        <polygon points="145,52 138,34 157,43" fill="#ea580c" stroke="#160a03" strokeWidth="3.4" strokeLinejoin="round" />
+        <polygon points="204,52 211,34 192,43" fill="#ea580c" stroke="#160a03" strokeWidth="3.4" strokeLinejoin="round" />
+
+        {/* Fierce Cool Eyes & Brows */}
+        <circle cx="163" cy="67" r="4.5" fill="#ffffff" stroke="#160a03" strokeWidth="2.2" />
+        <circle cx="164" cy="67" r="2.2" fill="#0f172a" />
+        <circle cx="187" cy="67" r="4.5" fill="#ffffff" stroke="#160a03" strokeWidth="2.2" />
+        <circle cx="186" cy="67" r="2.2" fill="#0f172a" />
+        <path d="M155 59 L169 63" stroke="#160a03" strokeWidth="3.5" strokeLinecap="round" />
+        <path d="M195 59 L181 63" stroke="#160a03" strokeWidth="3.5" strokeLinecap="round" />
+
+        {/* Nose & Thick Handlebar Mustache */}
+        <ellipse cx="175" cy="74" rx="5.5" ry="4" fill="#160a03" />
+        <path
+          d="M175 78 C166 78 158 87 151 82 C155 91 168 89 175 83 C182 89 195 91 199 82 C192 87 184 78 175 78 Z"
+          fill="#29170b"
+          stroke="#0f0803"
+          strokeWidth="2"
+          strokeLinejoin="round"
+        />
+
+        {/* Tan Fishing Bucket Hat with Colorful Lures */}
+        <path
+          d="M148 49 C150 30 164 25 175 25 C186 25 200 30 202 49 Z"
+          fill="#d6b47c"
+          stroke="#160a03"
+          strokeWidth="3.5"
+        />
+        <rect x="148" y="42" width="54" height="7" fill="#92400e" stroke="#160a03" strokeWidth="2.5" />
+        {/* Hat Brim */}
+        <path
+          d="M133 50 Q175 44 217 50 Q175 58 133 50 Z"
+          fill="#e7cb96"
+          stroke="#160a03"
+          strokeWidth="3.5"
+        />
+        {/* Tiny Lure Hook & Feather on Hat */}
+        <path d="M158 34 L164 46" stroke="#ef4444" strokeWidth="3" strokeLinecap="round" />
+        <circle cx="187" cy="43" r="3.5" fill="#22d3ee" stroke="#160a03" strokeWidth="2" />
+
+        {/* Left Arm Reaching for Rod */}
+        <path
+          d="M196 108 Q210 124 195 138"
+          fill="none"
+          stroke="#fb923c"
+          strokeWidth="12"
+          strokeLinecap="round"
+        />
+        <path
+          d="M196 108 Q210 124 195 138"
+          fill="none"
+          stroke="#160a03"
+          strokeWidth="3.5"
+          strokeLinecap="round"
+        />
+        <circle cx="195" cy="138" r="6.5" fill="#fef3c7" stroke="#160a03" strokeWidth="3" />
+      </g>
+
+      {/* Wooden Rowboat Front Gunwale (Overlaps Lower Boots cleanly!) */}
+      <path
+        d="M32 162 Q165 182 296 154 L279 192 Q165 212 52 190 Z"
+        fill="url(#rb-wood)"
+        stroke="#160a03"
+        strokeWidth="4"
+        strokeLinejoin="round"
+      />
+      <path d="M58 177 Q165 194 274 172" fill="none" stroke="#451a03" strokeWidth="2.5" opacity="0.8" />
+
+      {/* Articulated Flexing Fishing Rod + Animated Line & Swinging Hook */}
+      <g className={rodAnimClass}>
+        {/* Fishing Rod Handle & Golden Reel */}
+        <line
+          x1="154"
+          y1="156"
+          x2="274"
+          y2="44"
+          stroke="#160a03"
+          strokeWidth="9"
+          strokeLinecap="round"
+        />
+        <line
+          x1="154"
+          y1="156"
+          x2="274"
+          y2="44"
+          stroke="#92400e"
+          strokeWidth="5"
+          strokeLinecap="round"
+        />
+        {/* Metallic Rod Tip */}
+        <line
+          x1="215"
+          y1="99"
+          x2="274"
+          y2="44"
+          stroke="#cbd5e1"
+          strokeWidth="3.5"
+          strokeLinecap="round"
+        />
+        {/* Reel Spinner */}
+        <circle cx="188" cy="128" r="8" fill="#eab308" stroke="#160a03" strokeWidth="3" />
+        <circle cx="188" cy="128" r="3" fill="#160a03" />
+
+        {/* Swinging Line & Gleaming Hook Dangling from Rod Tip */}
+        <g className="animate-hook-swing">
+          <path
+            d="M274 44 Q282 88 274 128"
+            fill="none"
+            stroke="#e0f2fe"
+            strokeWidth="2"
+            strokeDasharray="3 2"
+          />
+          {/* Red/White Mini Bobber on Line */}
+          <circle cx="276" cy="96" r="5" fill="#ef4444" stroke="#160a03" strokeWidth="2" />
+          <path d="M271 96 A5 5 0 0 0 281 96 Z" fill="#ffffff" stroke="#160a03" strokeWidth="1.5" />
+          {/* Steel J-Hook */}
+          <path
+            d="M274 128 L274 146 C274 155 262 155 261 146 L264 143"
+            fill="none"
+            stroke="#160a03"
+            strokeWidth="5.5"
+            strokeLinecap="round"
+          />
+          <path
+            d="M274 128 L274 146 C274 155 262 155 261 146 L264 143"
+            fill="none"
+            stroke="#f8fafc"
+            strokeWidth="2.6"
+            strokeLinecap="round"
+          />
+        </g>
+      </g>
+    </svg>
   );
 };

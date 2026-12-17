@@ -34,6 +34,7 @@ import { P2PTradingModal } from './components/P2PTradingModal';
 import { Web3ConnectModal } from './components/Web3ConnectModal';
 import { TradingBotModal } from './components/TradingBotModal';
 import { SlotMachineModal } from './components/SlotMachineModal';
+import { LeRockySlotModal } from './components/LeRockySlotModal';
 import { PulseIndexGameModal } from './components/PulseIndexGameModal';
 import { KenoGameModal, ArcadeGameTarget } from './components/KenoGameModal';
 import { PlinkoGameModal } from './components/PlinkoGameModal';
@@ -106,6 +107,7 @@ const WalletAppContent: React.FC = () => {
   const [p2pInitialTab, setP2pInitialTab] = useState<'buy' | 'sell'>('buy');
   const [botInitialTab, setBotInitialTab] = useState<'signals' | 'onchain_sniper' | 'memecoin' | 'chart_bot'>('signals');
   const [showSlotModal, setShowSlotModal] = useState<boolean>(false);
+  const [showLeRockyModal, setShowLeRockyModal] = useState<boolean>(false);
   const [showPulseGameModal, setShowPulseGameModal] = useState<boolean>(false);
   const [showKenoModal, setShowKenoModal] = useState<boolean>(false);
   const [showPlinkoModal, setShowPlinkoModal] = useState<boolean>(false);
@@ -176,6 +178,11 @@ const WalletAppContent: React.FC = () => {
     setShowSlotModal(true);
   };
 
+  const handleOpenLeRocky = () => {
+    NativeBridge.hapticFeedback('medium');
+    setShowLeRockyModal(true);
+  };
+
   const handleOpenPulseGame = () => {
     NativeBridge.hapticFeedback('medium');
     setShowPulseGameModal(true);
@@ -204,6 +211,7 @@ const WalletAppContent: React.FC = () => {
   const handleSwitchGame = (target: ArcadeGameTarget) => {
     NativeBridge.hapticFeedback('medium');
     setShowSlotModal(target === 'slot');
+    setShowLeRockyModal(target === 'lerocky');
     setShowPulseGameModal(target === 'pulse');
     setShowKenoModal(target === 'keno');
     setShowPlinkoModal(target === 'plinko');
@@ -342,6 +350,7 @@ const WalletAppContent: React.FC = () => {
               setShowP2PModal(true);
             }}
             onOpenSlot={handleOpenSlot}
+            onOpenLeRocky={handleOpenLeRocky}
             onOpenPulseGame={handleOpenPulseGame}
             onOpenKeno={handleOpenKeno}
             onOpenPlinko={handleOpenPlinko}
@@ -759,6 +768,16 @@ const WalletAppContent: React.FC = () => {
         <ChickenGameModal
           isOpen={showChickenModal}
           onClose={() => setShowChickenModal(false)}
+          onOpenDeposit={() => setShowDepositModal(true)}
+          onSwitchGame={handleSwitchGame}
+        />
+      )}
+
+      {/* Le Rocky 6x5 Fishing Cluster Slot Modal */}
+      {showLeRockyModal && (
+        <LeRockySlotModal
+          isOpen={showLeRockyModal}
+          onClose={() => setShowLeRockyModal(false)}
           onOpenDeposit={() => setShowDepositModal(true)}
           onSwitchGame={handleSwitchGame}
         />

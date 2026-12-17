@@ -7,11 +7,13 @@ import kenoCoverImg from '../assets/images/stake_poster_keno_1796388595008.jpg';
 import plinkoCoverImg from '../assets/images/stake_poster_plinko_1796388594204.jpg';
 import limboCoverImg from '../assets/images/stake_poster_limbo_1796388594388.jpg';
 import chickenCoverImg from '../assets/images/stake_poster_chicken_1796723342590.jpg';
+import leRockyPosterImg from '../assets/images/le_rocky_poster_1797488916883.jpg';
 
 interface GamesHubSectionProps {
   isId: boolean;
   compact?: boolean;
   onOpenSlot?: () => void;
+  onOpenLeRocky?: () => void;
   onOpenPulseGame?: () => void;
   onOpenKeno?: () => void;
   onOpenPlinko?: () => void;
@@ -23,7 +25,7 @@ type HubCategoryFilter = 'all' | 'instant' | 'multiplier';
 type HubSortOption = 'popular' | 'max_win' | 'az';
 
 interface HubGameEntry {
-  id: 'slot' | 'limbo' | 'pulse' | 'keno' | 'plinko' | 'chicken';
+  id: 'slot' | 'lerocky' | 'limbo' | 'pulse' | 'keno' | 'plinko' | 'chicken';
   posterTitle: string;
   publisherLabel: string;
   category: 'instant' | 'multiplier';
@@ -42,6 +44,7 @@ export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
   isId,
   compact = false,
   onOpenSlot,
+  onOpenLeRocky,
   onOpenPulseGame,
   onOpenKeno,
   onOpenPlinko,
@@ -142,13 +145,28 @@ export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
       bottomScrimClass: 'from-[#042f21] via-[#064e3b]/95 via-60% to-transparent',
       icon: Footprints,
       onClick: onOpenChicken
+    },
+    {
+      id: 'lerocky',
+      posterTitle: 'LE ROCKY',
+      publisherLabel: 'ROCKY ORIGINALS',
+      category: 'multiplier',
+      popularityRank: 1,
+      maxMultiplierVal: 15_000,
+      maxWinLabel: isId ? '15.000×' : '15,000×',
+      coverSrc: leRockyPosterImg,
+      coverAlt: 'Le Rocky 6x5 Cluster Fishing Slot',
+      fallbackGradient: 'from-[#06b6d4] via-[#0d9488] to-[#064e3b]',
+      bottomScrimClass: 'from-[#042f2e]/95 via-[#0f766e]/65 to-transparent',
+      icon: Sparkles,
+      onClick: onOpenLeRocky
     }
   ];
 
   const availableGames = useMemo(
     () => gameEntries.filter(g => typeof g.onClick === 'function'),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isId, onOpenSlot, onOpenPulseGame, onOpenKeno, onOpenPlinko, onOpenLimbo, onOpenChicken]
+    [isId, onOpenSlot, onOpenLeRocky, onOpenPulseGame, onOpenKeno, onOpenPlinko, onOpenLimbo, onOpenChicken]
   );
 
   const visibleGames = useMemo(() => {

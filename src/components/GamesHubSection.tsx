@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { NativeBridge } from '../services/nativeBridge';
 import { ChevronDown, CircleDot, Footprints, Grid3X3, Rocket, Sparkles, TrendingUp } from 'lucide-react';
-import slotCoverImg from '../assets/images/stake_poster_slot_1796388596280.jpg';
 import pulseCoverImg from '../assets/images/stake_poster_pulse_1796388595006.jpg';
 import kenoCoverImg from '../assets/images/stake_poster_keno_1796388595008.jpg';
 import plinkoCoverImg from '../assets/images/stake_poster_plinko_1796388594204.jpg';
@@ -12,7 +11,6 @@ import leRockyPosterImg from '../assets/images/le_rocky_poster_1797488916883.jpg
 interface GamesHubSectionProps {
   isId: boolean;
   compact?: boolean;
-  onOpenSlot?: () => void;
   onOpenLeRocky?: () => void;
   onOpenPulseGame?: () => void;
   onOpenKeno?: () => void;
@@ -25,7 +23,7 @@ type HubCategoryFilter = 'all' | 'instant' | 'multiplier';
 type HubSortOption = 'popular' | 'max_win' | 'az';
 
 interface HubGameEntry {
-  id: 'slot' | 'lerocky' | 'limbo' | 'pulse' | 'keno' | 'plinko' | 'chicken';
+  id: 'lerocky' | 'limbo' | 'pulse' | 'keno' | 'plinko' | 'chicken';
   posterTitle: string;
   publisherLabel: string;
   category: 'instant' | 'multiplier';
@@ -43,7 +41,6 @@ interface HubGameEntry {
 export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
   isId,
   compact = false,
-  onOpenSlot,
   onOpenLeRocky,
   onOpenPulseGame,
   onOpenKeno,
@@ -117,21 +114,6 @@ export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
       onClick: onOpenPulseGame
     },
     {
-      id: 'slot',
-      posterTitle: 'SLOT 6×5',
-      publisherLabel: 'ROCKY ORIGINALS',
-      category: 'multiplier',
-      popularityRank: 5,
-      maxMultiplierVal: 10_000,
-      maxWinLabel: isId ? '10.000×' : '10,000×',
-      coverSrc: slotCoverImg,
-      coverAlt: 'Slot 6x5 Rocky Originals',
-      fallbackGradient: 'from-[#f43f5e] via-[#be123c] to-[#881337]',
-      bottomScrimClass: 'from-[#6b0c28]/95 via-[#9f1239]/55 to-transparent',
-      icon: Sparkles,
-      onClick: onOpenSlot
-    },
-    {
       id: 'chicken',
       posterTitle: 'CHICKEN',
       publisherLabel: 'ROCKY ORIGINALS',
@@ -166,7 +148,7 @@ export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
   const availableGames = useMemo(
     () => gameEntries.filter(g => typeof g.onClick === 'function'),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isId, onOpenSlot, onOpenLeRocky, onOpenPulseGame, onOpenKeno, onOpenPlinko, onOpenLimbo, onOpenChicken]
+    [isId, onOpenLeRocky, onOpenPulseGame, onOpenKeno, onOpenPlinko, onOpenLimbo, onOpenChicken]
   );
 
   const visibleGames = useMemo(() => {

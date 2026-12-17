@@ -42,7 +42,6 @@ interface HomeViewProps {
   onOpenFutures?: (pairSymbol?: string) => void;
   onOpenTradingBot?: (tab?: 'memecoin' | 'chart_bot') => void;
   onOpenP2P?: () => void;
-  onOpenSlot?: () => void;
   onOpenLeRocky?: () => void;
   onOpenPulseGame?: () => void;
   onOpenKeno?: () => void;
@@ -77,7 +76,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenFutures,
   onOpenTradingBot,
   onOpenP2P,
-  onOpenSlot,
   onOpenLeRocky,
   onOpenPulseGame,
   onOpenKeno,
@@ -737,7 +735,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
       <GamesHubSection
         isId={isId}
         compact
-        onOpenSlot={onOpenSlot}
         onOpenLeRocky={onOpenLeRocky}
         onOpenPulseGame={onOpenPulseGame}
         onOpenKeno={onOpenKeno}
@@ -931,8 +928,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   { id: 'plinko', label: 'Plinko', icon: CircleDot, onClick: onOpenPlinko },
                   { id: 'keno', label: 'Keno', icon: Grid3X3, onClick: onOpenKeno },
                   { id: 'pulse', label: 'Pulse Index', icon: TrendingUp, onClick: onOpenPulseGame },
-                  { id: 'lerocky', label: 'Le Rocky', icon: Sparkles, onClick: onOpenLeRocky },
-                  { id: 'slot', label: 'Slot 6×5', icon: Sparkles, onClick: onOpenSlot }
+                  { id: 'lerocky', label: 'Le Rocky', icon: Sparkles, onClick: onOpenLeRocky }
                 ]
                   .filter(g => typeof g.onClick === 'function')
                   .map(game => {

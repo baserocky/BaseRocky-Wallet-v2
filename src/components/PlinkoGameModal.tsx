@@ -1076,7 +1076,7 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
                 <div className="hidden sm:flex items-center gap-1 mt-1">
                   {(
                     [
-                      { id: 'slot', label: 'Slot' },
+                      { id: 'lerocky', label: 'Le Rocky' },
                       { id: 'pulse', label: 'Pulse' },
                       { id: 'keno', label: 'Keno' },
                       { id: 'plinko', label: 'Plinko' },
@@ -1195,7 +1195,7 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
           <div className="sm:hidden max-w-5xl mx-auto mt-2 grid grid-cols-6 gap-1 bg-[#091620] p-1 rounded-xl border border-[#1a2f3e]">
             {(
               [
-                { id: 'slot', label: 'Slot' },
+                { id: 'lerocky', label: 'Le Rocky' },
                 { id: 'pulse', label: 'Pulse' },
                 { id: 'keno', label: 'Keno' },
                 { id: 'plinko', label: 'Plinko' },

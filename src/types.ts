@@ -1356,13 +1356,22 @@ export interface LivePlayerActivityRecord {
 }
 
 export type SlotGameMode = 'hybrid' | 'free_only' | 'wager_only';
+export type SlotControlMode = 'auto_rtp' | 'force_win' | 'force_lose';
+
+export interface SlotGameOverrideConfig {
+  enabled?: boolean;
+  rtpPercent?: number;
+  controlMode?: 'follow_global' | SlotControlMode;
+  maxwinMultiplier?: number;
+}
 
 export interface SlotEngineConfig {
   enabled: boolean;
   gameMode: SlotGameMode;
-  rtpPercent: number; // e.g. 96.5%
+  controlMode?: SlotControlMode; // Global Win/Loss override for all slot games
+  rtpPercent: number; // e.g. 5% - 110% (default 96.5%)
   jackpotMultiplier: number; // e.g. 50 (legacy)
-  maxwinMultiplier: number; // 10,000x MAXWIN Pragmatic Play standard!
+  maxwinMultiplier: number; // e.g. 15,000x MAXWIN
   freeSpinBuyCostMultiplier: number; // 100x bet to buy 15 Free Spins
   anteBetMultiplier: number; // 1.25x bet for double chance of free spins
   dailyFreeSpinsLimit: number; // e.g. 3 spins per day per wallet
@@ -1381,9 +1390,13 @@ export interface SlotEngineConfig {
   serverSeed: string; // Provably fair secret seed
   serverSeedHash: string; // SHA-256 hash
   totalSpinsAllTime: number;
+  totalWins?: number;
+  totalLosses?: number;
   totalVolumeUsdAllTime: number;
   totalPayoutUsdAllTime: number;
   totalBurnedBrockAllTime: number;
+  gameOverrides?: Record<string, SlotGameOverrideConfig>;
+  updatedAt?: number;
 }
 
 export interface MultiplierOrb {

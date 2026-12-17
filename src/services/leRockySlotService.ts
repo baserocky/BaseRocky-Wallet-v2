@@ -517,26 +517,13 @@ export const leRockySlotService = {
       userStats
     } = params;
 
-    const slotCfg = slotEngineService.getConfig();
-    const userOverride =
-      passedOverride !== undefined
-        ? passedOverride
-        : pulseIndexService.getUserRtpOverride(userAddress);
-
-    const resolvedMode =
-      userOverride && userOverride.slotControlMode && userOverride.slotControlMode !== 'follow_global'
-        ? userOverride.slotControlMode
-        : userOverride && userOverride.controlMode !== 'follow_global'
-        ? userOverride.controlMode
-        : 'auto_rtp';
-
-    const effectiveRtp =
-      userOverride &&
-      (resolvedMode !== 'auto_rtp' ||
-        userOverride.controlMode !== 'follow_global' ||
-        (userOverride.slotControlMode && userOverride.slotControlMode !== 'follow_global'))
-        ? Number(userOverride.slotRtpPercent ?? userOverride.rtpPercent ?? slotCfg.rtpPercent)
-        : Number(slotCfg.rtpPercent || 96.5);
+    const policy = slotEngineService.resolveEffectiveSlotPolicy({
+      userAddress,
+      gameId: 'le_rocky',
+      userOverride: passedOverride
+    });
+    const resolvedMode = policy.controlMode;
+    const effectiveRtp = policy.rtpPercent;
 
     const buyOpt = LE_ROCKY_BUY_OPTIONS.find(o => o.id === featureMode);
     const totalCost =
@@ -545,7 +532,7 @@ export const leRockySlotService = {
         : Number((baseBet * (buyOpt ? buyOpt.costMult : 1)).toFixed(8));
 
     const clientSeed = `${(userAddress || 'guest').toLowerCase()}-lerocky-${nonce}-${Date.now()}`;
-    const combo = `${slotCfg.serverSeed}:${clientSeed}:${nonce}`;
+    const combo = `${policy.serverSeed}:${clientSeed}:${nonce}`;
     const resultHash = await sha256Hex(combo);
 
     let rngIdx = 0;
@@ -611,7 +598,8 @@ export const leRockySlotService = {
         [startC, startR + 1],
         [startC + 2, startR + 1],
         [startC + 2, startR],
-        [startC + 1, startR + 2]
+        [startC + 1, startR + 2],
+        [startC + 2, startR + 2]
       ];
       for (let i = 0; i < Math.min(size, coords.length); i++) {
         const [cc, rr] = coords[i];
@@ -651,7 +639,7 @@ export const leRockySlotService = {
     };
 
     if (inBonusMode === 'none' && featureMode === 'golden_catch') {
-      injectCluster('BLUE_FISH', 6);
+      injectCluster('BLUE_FISH', 7);
       // Place Rainbow Hook in a non-cluster cell
       const rc = LE_ROCKY_COLS - 1;
       const rr = LE_ROCKY_ROWS - 1;
@@ -659,15 +647,15 @@ export const leRockySlotService = {
     } else if (resolvedMode === 'force_lose' && featureMode !== 'bonus_bounty' && featureMode !== 'hidden_epic') {
       ensureNoClusters(grid);
     } else if (resolvedMode === 'force_win') {
-      const highPool: LeRockySymbolId[] = ['WORM_HOOK', 'BLUE_FISH', 'ANCHOR', 'GOLDEN_LURE'];
-      injectCluster(highPool[Math.floor(nextRand() * highPool.length)], 6);
-      if (nextRand() < 0.65) {
+      const highPool: LeRockySymbolId[] = ['BLUE_FISH', 'ANCHOR', 'GOLDEN_LURE'];
+      injectCluster(highPool[Math.floor(nextRand() * highPool.length)], 7 + (nextRand() < 0.45 ? 1 : 0));
+      if (inBonusMode !== 'none' || nextRand() < 0.78) {
         const rc = 0;
         const rr = LE_ROCKY_ROWS - 1;
         if (grid[rc][rr] !== 'FS') grid[rc][rr] = 'RAINBOW_HOOK';
       }
     } else {
-      // Auto RTP tuning balanced against player history
+      // Auto RTP tuning balanced against player history (supports 5% - 110% RTP)
       const actualUserRtp =
         userStats && userStats.totalVolumeIdr > 0
           ? (userStats.totalPayoutIdr / userStats.totalVolumeIdr) * 100
@@ -680,12 +668,12 @@ export const leRockySlotService = {
         featureMode !== 'hidden_epic' &&
         inBonusMode === 'none'
       ) {
-        const allowProb = Math.max(0.15, Math.min(0.97, (effectiveRtp + deficit * 0.4) / 106));
+        const allowProb = Math.max(0.04, Math.min(0.98, (effectiveRtp + deficit * 0.45) / 108));
         if (nextRand() > allowProb) {
           ensureNoClusters(grid);
         }
       } else if (initialClusters.length === 0 && (inBonusMode !== 'none' || deficit > 10 || effectiveRtp >= 99)) {
-        const boost = inBonusMode !== 'none' ? 0.58 : Math.min(0.55, Math.max(0.14, (effectiveRtp - 82 + Math.max(0, deficit) * 0.5) / 60));
+        const boost = inBonusMode !== 'none' ? 0.58 : Math.min(0.58, Math.max(0.12, (effectiveRtp - 80 + Math.max(0, deficit) * 0.5) / 58));
         if (nextRand() < boost) {
           const symPool: LeRockySymbolId[] = ['10', 'J', 'Q', 'K', 'A', 'WORM_HOOK', 'BLUE_FISH'];
           injectCluster(symPool[Math.floor(nextRand() * symPool.length)], 5 + (nextRand() < 0.35 ? 1 : 0));
@@ -840,7 +828,7 @@ export const leRockySlotService = {
 
     let totalMultiplier = Number((clusterWinMult + goldenRevealWinMult).toFixed(2));
     let isMaxWin = false;
-    const cap = Math.max(LE_ROCKY_MAX_WIN_MULT, slotCfg.maxwinMultiplier || LE_ROCKY_MAX_WIN_MULT);
+    const cap = Math.max(100, policy.maxwinMultiplier || LE_ROCKY_MAX_WIN_MULT);
     if (totalMultiplier >= cap) {
       totalMultiplier = cap;
       isMaxWin = true;

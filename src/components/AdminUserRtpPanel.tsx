@@ -902,7 +902,7 @@ export const AdminUserRtpPanel: React.FC<AdminUserRtpPanelProps> = ({ gameFocus 
                         <span className="px-2 py-0.5 rounded-lg bg-emerald-500/20 text-emerald-300 text-[10px] font-extrabold uppercase flex items-center gap-1">
                           <Zap className="w-3 h-3" />
                           {player.activeBet.gameType === 'slot_machine'
-                            ? 'SLOT ROCKY SPINNING'
+                            ? 'SLOT ENGINE LIVE'
                             : player.activeBet.gameType === 'keno'
                             ? `KENO ${player.activeBet.indexLabel || ''}`
                             : player.activeBet.gameType === 'plinko'
@@ -1171,7 +1171,7 @@ export const AdminUserRtpPanel: React.FC<AdminUserRtpPanelProps> = ({ gameFocus 
                     <div className="p-3 rounded-xl bg-[#131c29] border border-[#223247] space-y-2.5">
                       <div className="flex items-center justify-between flex-wrap gap-2">
                         <span className="text-[11px] font-semibold text-slate-200">
-                          Kontrol Slot (Gates of Rocky) Terpisah
+                          Kontrol Slot Engine Terpisah (Le Rocky &amp; Semua Slot)
                         </span>
                         <button
                           type="button"

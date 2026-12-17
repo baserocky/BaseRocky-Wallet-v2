@@ -70,7 +70,12 @@ import {
   TOKEN_CREATION_FEES_UPDATED_EVENT,
   DEFAULT_TOKEN_CREATION_FEES
 } from '../services/tokenDeployer';
-import { slotEngineService } from '../services/slotEngineService';
+import {
+  slotEngineService,
+  SLOT_ENGINE_CONFIG_UPDATED_EVENT,
+  REGISTERED_SLOT_GAMES,
+  normalizeSlotEngineConfig
+} from '../services/slotEngineService';
 import {
   pulseIndexService,
   PULSE_INDEX_CONFIG_UPDATED_EVENT,
@@ -481,6 +486,27 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [slotConfig, setSlotConfig] = useState<SlotEngineConfig>(() => slotEngineService.getConfig());
   const [isSavingSlot, setIsSavingSlot] = useState<boolean>(false);
   const [slotSavedSuccess, setSlotSavedSuccess] = useState<boolean>(false);
+
+  useEffect(() => {
+    const syncSlotState = () => {
+      setSlotConfig(prev => {
+        const latest = slotEngineService.getConfig();
+        return latest.updatedAt && latest.updatedAt >= (prev.updatedAt || 0)
+          ? latest
+          : normalizeSlotEngineConfig({
+              ...prev,
+              totalSpinsAllTime: latest.totalSpinsAllTime,
+              totalWins: latest.totalWins,
+              totalLosses: latest.totalLosses,
+              totalVolumeUsdAllTime: latest.totalVolumeUsdAllTime,
+              totalPayoutUsdAllTime: latest.totalPayoutUsdAllTime,
+              totalBurnedBrockAllTime: latest.totalBurnedBrockAllTime
+            });
+      });
+    };
+    window.addEventListener(SLOT_ENGINE_CONFIG_UPDATED_EVENT, syncSlotState);
+    return () => window.removeEventListener(SLOT_ENGINE_CONFIG_UPDATED_EVENT, syncSlotState);
+  }, []);
 
   // --- Pulse Index (Up/Down) RTP & Win/Loss Control State ---
   const [pulseConfig, setPulseConfig] = useState<PulseIndexConfig>(() => pulseIndexService.getConfig());
@@ -4463,10 +4489,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     try {
       setIsSavingSlot(true);
       NativeBridge.hapticFeedback('success');
-      slotEngineService.saveConfig(slotConfig);
+      const saved = slotEngineService.saveConfig({
+        ...slotConfig,
+        updatedAt: Date.now()
+      });
+      setSlotConfig(saved);
       try {
         await globalDeveloperSyncService.broadcastUpdate({
-          slotEngineConfig: slotConfig
+          slotEngineConfig: saved
         });
       } catch {}
       setSlotSavedSuccess(true);
@@ -13417,7 +13447,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                         </span>
                       </h3>
                       <p className="text-[11px] text-slate-400">
-                        Atur algoritma Provably Fair, RTP payout, mode hybrid (Free Spin vs Wager On-chain), dan burn rate.
+                        Pusat kendali universal untuk seluruh game slot di Games Hub (Le Rocky 6×5 Cluster & slot baru lainnya): atur Win/Loss global, target RTP 5%–110%, mode hybrid, dan burn rate.
                       </p>
                     </div>
                   </div>
@@ -13547,6 +13577,206 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     </p>
                   </button>
                 </div>
+
+                {/* Global Win / Loss Override for ALL Slot Games */}
+                <div className="pt-2 border-t border-[#1e2736] space-y-2.5">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <span className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-1.5">
+                      <span>🎯</span>
+                      <span>Kontrol Hasil Global Semua Game Slot (Win / Loss)</span>
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                        slotConfig.controlMode === 'force_win'
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                          : slotConfig.controlMode === 'force_lose'
+                          ? 'bg-rose-500/15 text-rose-300 border-rose-500/40'
+                          : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40'
+                      }`}
+                    >
+                      {slotConfig.controlMode === 'force_win'
+                        ? 'PAKSA MENANG AKTIF'
+                        : slotConfig.controlMode === 'force_lose'
+                        ? 'PAKSA KALAH AKTIF'
+                        : 'AUTO TARGET RTP'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setSlotConfig(prev => ({ ...prev, controlMode: 'auto_rtp' }))}
+                      className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                        (slotConfig.controlMode || 'auto_rtp') === 'auto_rtp'
+                          ? 'bg-cyan-500/15 border-cyan-400 shadow-md shadow-cyan-500/10'
+                          : 'bg-[#17202d] border-[#222e40] hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-xs font-extrabold text-cyan-300">⚖️ Auto Target RTP</span>
+                        {(slotConfig.controlMode || 'auto_rtp') === 'auto_rtp' && <Check className="w-4 h-4 text-cyan-400" />}
+                      </div>
+                      <p className="text-[11px] text-slate-400 leading-relaxed">
+                        Menyeimbangkan peluang menang & kalah seluruh slot otomatis sesuai target persentase RTP ({slotConfig.rtpPercent}%).
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setSlotConfig(prev => ({ ...prev, controlMode: 'force_win' }))}
+                      className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                        slotConfig.controlMode === 'force_win'
+                          ? 'bg-emerald-500/20 border-emerald-400 shadow-md shadow-emerald-500/10'
+                          : 'bg-[#17202d] border-[#222e40] hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-xs font-extrabold text-emerald-300">🏆 Paksa User Menang</span>
+                        {slotConfig.controlMode === 'force_win' && <Check className="w-4 h-4 text-emerald-400" />}
+                      </div>
+                      <p className="text-[11px] text-slate-400 leading-relaxed">
+                        Menjamin cluster pemenang besar & peluang kail pelangi tinggi di Le Rocky dan seluruh game slot Hub.
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setSlotConfig(prev => ({ ...prev, controlMode: 'force_lose' }))}
+                      className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                        slotConfig.controlMode === 'force_lose'
+                          ? 'bg-rose-500/20 border-rose-400 shadow-md shadow-rose-500/10'
+                          : 'bg-[#17202d] border-[#222e40] hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-xs font-extrabold text-rose-300">📉 Paksa User Kalah</span>
+                        {slotConfig.controlMode === 'force_lose' && <Check className="w-4 h-4 text-rose-400" />}
+                      </div>
+                      <p className="text-[11px] text-slate-400 leading-relaxed">
+                        Menghindari cluster menang, scatter bonus, dan kail pelangi di seluruh putaran reguler slot Hub.
+                      </p>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Connected Hub Slot Catalog & Per-Game Override */}
+              <div className="bg-[#121822] border border-[#1e2736] p-4 rounded-3xl space-y-3">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2">
+                    <Zap className="w-4 h-4 text-amber-400" />
+                    <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                      Katalog Game Slot Terhubung di Games Hub
+                    </h4>
+                  </div>
+                  <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-bold">
+                    {REGISTERED_SLOT_GAMES.length} Game Aktif • Otomatis Terhubung
+                  </span>
+                </div>
+
+                <div className="space-y-2.5">
+                  {REGISTERED_SLOT_GAMES.map(gameDef => {
+                    const gOverride = slotConfig.gameOverrides?.[gameDef.id] || {};
+                    const isGameEnabled = gOverride.enabled !== false;
+                    const gControlMode = gOverride.controlMode || 'follow_global';
+                    const gRtp = gOverride.rtpPercent ?? slotConfig.rtpPercent;
+
+                    const updateGameOverride = (patch: Partial<{ enabled: boolean; controlMode: 'follow_global' | 'auto_rtp' | 'force_win' | 'force_lose'; rtpPercent: number }>) => {
+                      setSlotConfig(prev => ({
+                        ...prev,
+                        gameOverrides: {
+                          ...(prev.gameOverrides || {}),
+                          [gameDef.id]: {
+                            ...(prev.gameOverrides?.[gameDef.id] || {}),
+                            ...patch
+                          }
+                        }
+                      }));
+                    };
+
+                    return (
+                      <div key={gameDef.id} className="p-3.5 rounded-2xl bg-[#17202d] border border-[#243247] space-y-2.5">
+                        <div className="flex items-center justify-between flex-wrap gap-2">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm font-extrabold text-white">{gameDef.title}</span>
+                              <span className="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 text-[10px] font-bold">
+                                {gameDef.grid}
+                              </span>
+                              <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[10px] font-mono font-bold">
+                                {gameDef.defaultMaxWinMult.toLocaleString('id-ID')}×
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-400 mt-0.5">{gameDef.mechanic}</p>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => updateGameOverride({ enabled: !isGameEnabled })}
+                            className={`px-3 py-1 rounded-full text-[11px] font-bold border cursor-pointer ${
+                              isGameEnabled
+                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                            }`}
+                          >
+                            {isGameEnabled ? 'Aktif di Hub' : 'Dijeda'}
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                          {(
+                            [
+                              { id: 'follow_global', label: 'Ikuti Global' },
+                              { id: 'auto_rtp', label: 'Auto RTP' },
+                              { id: 'force_win', label: 'Paksa Menang' },
+                              { id: 'force_lose', label: 'Paksa Kalah' }
+                            ] as const
+                          ).map(opt => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => updateGameOverride({ controlMode: opt.id })}
+                              className={`px-2 py-1.5 rounded-xl text-[10px] font-bold border transition-all cursor-pointer ${
+                                gControlMode === opt.id
+                                  ? opt.id === 'force_win'
+                                    ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                                    : opt.id === 'force_lose'
+                                    ? 'bg-rose-500/20 border-rose-400 text-rose-300'
+                                    : 'bg-cyan-500/20 border-cyan-400 text-cyan-300'
+                                  : 'bg-[#0e141d] border-[#222e40] text-slate-400 hover:text-white'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        {gControlMode !== 'follow_global' && (
+                          <div className="flex items-center gap-3 pt-1">
+                            <span className="text-[11px] text-slate-300 font-semibold whitespace-nowrap">
+                              RTP Khusus {gameDef.title}:
+                            </span>
+                            <input
+                              type="range"
+                              min="5"
+                              max="110"
+                              step="1"
+                              value={gRtp}
+                              onChange={e => updateGameOverride({ rtpPercent: parseFloat(e.target.value) || 96.5 })}
+                              className="flex-1 accent-cyan-400 cursor-pointer"
+                            />
+                            <span className="text-xs font-mono font-bold text-cyan-300 w-12 text-right">
+                              {gRtp}%
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                <p className="text-[10px] text-slate-400">
+                  💡 Semua game slot baru yang ditambahkan ke Games Hub otomatis mewarisi pengaturan Win/Loss, RTP, batas taruhan, dan seed dari Slot Engine ini.
+                </p>
               </div>
 
               {/* Economic & Payout Parameters */}
@@ -13554,38 +13784,77 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                 <div className="flex items-center gap-2">
                   <DollarSign className="w-4 h-4 text-[#00f0ff]" />
                   <h4 className="text-xs font-bold text-white uppercase tracking-wider">
-                    Parameter Algoritma & Payout Odds (RTP)
+                    Parameter Algoritma & Payout Odds (RTP 5% – 110%)
                   </h4>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {/* RTP Rate */}
                   <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-slate-300">Return to Player (RTP)</span>
-                      <span className="text-xs font-mono font-bold text-emerald-400">
-                        {slotConfig.rtpPercent}%
-                      </span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-300">Target RTP Global</span>
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          min="5"
+                          max="110"
+                          step="0.5"
+                          value={slotConfig.rtpPercent}
+                          onChange={e => {
+                            const val = parseFloat(e.target.value);
+                            setSlotConfig(prev => ({
+                              ...prev,
+                              rtpPercent: Number.isFinite(val) ? Math.min(110, Math.max(5, val)) : 96.5
+                            }));
+                          }}
+                          className="w-16 bg-[#0e141d] border border-emerald-500/40 rounded-lg px-2 py-0.5 text-xs font-mono font-bold text-emerald-400 text-right focus:outline-none"
+                        />
+                        <span className="text-xs font-bold text-emerald-400">%</span>
+                      </div>
                     </div>
                     <input
                       type="range"
-                      min="75"
-                      max="99"
-                      step="0.5"
+                      min="5"
+                      max="110"
+                      step="1"
                       value={slotConfig.rtpPercent}
-                      onChange={e => setSlotConfig(prev => ({ ...prev, rtpPercent: parseFloat(e.target.value) || 95 }))}
+                      onChange={e => setSlotConfig(prev => ({ ...prev, rtpPercent: parseFloat(e.target.value) || 96.5 }))}
                       className="w-full accent-emerald-400 cursor-pointer"
                     />
+                    <div className="flex flex-wrap gap-1">
+                      {[
+                        { label: '15% Sedot', val: 15 },
+                        { label: '50% Ketat', val: 50 },
+                        { label: '85% Normal', val: 85 },
+                        { label: '96.5% Standar', val: 96.5 },
+                        { label: '105% Promo', val: 105 }
+                      ].map(p => (
+                        <button
+                          key={p.val}
+                          type="button"
+                          onClick={() => setSlotConfig(prev => ({ ...prev, rtpPercent: p.val }))}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold border cursor-pointer ${
+                            Math.abs(slotConfig.rtpPercent - p.val) < 0.2
+                              ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                              : 'bg-[#0e141d] border-[#253247] text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
                     <p className="text-[10px] text-slate-400">
-                      Tingkat pengembalian hadiah statistik kepada pemain (standar kasino Web3: 92% - 96%).
+                      Atur pengembalian statistik 5%–110% untuk semua pemain slot (rendah = house profit tinggi, tinggi = pemain sering menang).
                     </p>
                   </div>
 
-                  {/* Pragmatic Maxwin Multiplier (10,000x) */}
+                  {/* Maxwin Multiplier Cap */}
                   <div className="p-3.5 bg-[#17202d] border border-amber-500/40 rounded-2xl space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-amber-300">Maxwin Multiplier Cap (Pragmatic Standard)</span>
-                      <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 font-mono">10.000x</span>
+                      <span className="text-xs font-bold text-amber-300">Maxwin Multiplier Cap</span>
+                      <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 font-mono">
+                        {(slotConfig.maxwinMultiplier || 15000).toLocaleString('id-ID')}x
+                      </span>
                     </div>
                     <div className="flex items-center gap-2">
                       <input
@@ -13593,14 +13862,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                         min="100"
                         max="50000"
                         step="500"
-                        value={slotConfig.maxwinMultiplier || 10000}
-                        onChange={e => setSlotConfig(prev => ({ ...prev, maxwinMultiplier: parseInt(e.target.value) || 10000 }))}
+                        value={slotConfig.maxwinMultiplier || 15000}
+                        onChange={e => setSlotConfig(prev => ({ ...prev, maxwinMultiplier: parseInt(e.target.value) || 15000 }))}
                         className="w-full bg-[#0e141d] border border-amber-500/50 rounded-xl px-3 py-1.5 text-xs font-mono font-black text-amber-300 focus:outline-none focus:border-amber-400"
                       />
                       <span className="text-xs font-bold text-slate-400">x</span>
                     </div>
                     <p className="text-[10px] text-slate-400">
-                      Batas maksimal kemenangan per ronde putaran / free spins (standar Gates of Olympus: 10.000x).
+                      Batas maksimal kemenangan per ronde putaran / bonus (standar Le Rocky Hub: 15.000x).
                     </p>
                   </div>
 
@@ -13814,52 +14083,56 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
               </div>
 
               {/* Real-time Arcade Analytics Card */}
-              {(() => {
-                const stats = slotEngineService.getStats();
-                return (
-                  <div className="bg-gradient-to-br from-[#101825] to-[#161324] border border-[#223048] p-4 rounded-3xl space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
-                        <TrendingUp className="w-4 h-4 text-cyan-400" />
-                        <span>Statistik Agregat Slot Arcade</span>
-                      </h4>
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 font-bold">
-                        Live On-Chain Engine
-                      </span>
-                    </div>
+              <div className="bg-gradient-to-br from-[#101825] to-[#161324] border border-[#223048] p-4 rounded-3xl space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
+                    <TrendingUp className="w-4 h-4 text-cyan-400" />
+                    <span>Statistik Agregat Slot Engine</span>
+                  </h4>
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 font-bold">
+                    Live All-Slots Engine
+                  </span>
+                </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                      <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
-                        <span className="text-[10px] text-slate-400 block font-medium">Total Putaran</span>
-                        <span className="text-base font-extrabold text-white font-mono mt-0.5 block">
-                          {stats.totalSpins.toLocaleString()}
-                        </span>
-                      </div>
-
-                      <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
-                        <span className="text-[10px] text-slate-400 block font-medium">Total Volume Taruhan</span>
-                        <span className="text-base font-extrabold text-emerald-400 font-mono mt-0.5 block">
-                          ${stats.totalWagerUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </span>
-                      </div>
-
-                      <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
-                        <span className="text-[10px] text-slate-400 block font-medium">Total Payout Hadiah</span>
-                        <span className="text-base font-extrabold text-[#00f0ff] font-mono mt-0.5 block">
-                          ${stats.totalPayoutUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </span>
-                      </div>
-
-                      <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
-                        <span className="text-[10px] text-slate-400 block font-medium">🔥 $BROCK Dibakar</span>
-                        <span className="text-base font-extrabold text-rose-400 font-mono mt-0.5 block">
-                          {stats.totalBurnedBrock.toLocaleString()}
-                        </span>
-                      </div>
-                    </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                    <span className="text-[10px] text-slate-400 block font-medium">Total Putaran</span>
+                    <span className="text-base font-extrabold text-white font-mono mt-0.5 block">
+                      {(slotConfig.totalSpinsAllTime || 0).toLocaleString()}
+                    </span>
                   </div>
-                );
-              })()}
+
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                    <span className="text-[10px] text-slate-400 block font-medium">Menang / Kalah</span>
+                    <span className="text-sm font-extrabold font-mono mt-0.5 block">
+                      <span className="text-emerald-400">{(slotConfig.totalWins || 0).toLocaleString()}</span>
+                      <span className="text-slate-500"> / </span>
+                      <span className="text-rose-400">{(slotConfig.totalLosses || 0).toLocaleString()}</span>
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                    <span className="text-[10px] text-slate-400 block font-medium">Total Volume Taruhan</span>
+                    <span className="text-base font-extrabold text-emerald-400 font-mono mt-0.5 block">
+                      ${(slotConfig.totalVolumeUsdAllTime || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                    <span className="text-[10px] text-slate-400 block font-medium">Total Payout Hadiah</span>
+                    <span className="text-base font-extrabold text-[#00f0ff] font-mono mt-0.5 block">
+                      ${(slotConfig.totalPayoutUsdAllTime || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center col-span-2 sm:col-span-1">
+                    <span className="text-[10px] text-slate-400 block font-medium">🔥 $BROCK Dibakar</span>
+                    <span className="text-base font-extrabold text-rose-400 font-mono mt-0.5 block">
+                      {(slotConfig.totalBurnedBrockAllTime || 0).toLocaleString()}
+                    </span>
+                  </div>
+                </div>
+              </div>
 
               {/* Live Player Monitor & Per-User RTP Control */}
               <AdminUserRtpPanel gameFocus="slot_machine" />

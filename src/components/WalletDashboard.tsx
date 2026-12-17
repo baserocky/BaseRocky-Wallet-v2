@@ -36,7 +36,6 @@ interface WalletDashboardProps {
   onOpenAccountModal?: () => void;
   onSelectTokenDetail?: (token: Token) => void;
   onOpenP2P?: () => void;
-  onOpenSlot?: () => void;
   onOpenAiGuardian?: () => void;
 }
 
@@ -51,7 +50,6 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
   onOpenAccountModal,
   onSelectTokenDetail,
   onOpenP2P,
-  onOpenSlot,
   onOpenAiGuardian
 }) => {
   const {

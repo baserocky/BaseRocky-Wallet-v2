@@ -4,6 +4,10 @@ import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
 import { pulseIndexService, USER_RTP_OVERRIDES_UPDATED_EVENT } from '../services/pulseIndexService';
 import {
+  slotEngineService,
+  SLOT_ENGINE_CONFIG_UPDATED_EVENT
+} from '../services/slotEngineService';
+import {
   LE_ROCKY_BUY_OPTIONS,
   LE_ROCKY_COLS,
   LE_ROCKY_MAX_WIN_MULT,
@@ -39,7 +43,7 @@ import {
   savePreferredFundingSource,
   savePreferredGameCurrency
 } from '../services/gameWalletBridge';
-import { NetworkId, UserGameRtpOverride } from '../types';
+import { NetworkId, PlayerGameStats, SlotEngineConfig, UserGameRtpOverride } from '../types';
 import lakeBgImg from '../assets/images/le_rocky_lake_bg_1797488916991.jpg';
 import bonusBucketImg from '../assets/images/le_rocky_bonus_bucket_1797488919072.jpg';
 import {
@@ -118,20 +122,40 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
     };
   }, []);
 
-  // Admin RTP override sync
+  // Slot Engine & Admin RTP override sync
+  const [slotEngineConfig, setSlotEngineConfig] = useState<SlotEngineConfig>(() =>
+    slotEngineService.getConfig()
+  );
   const [userOverride, setUserOverride] = useState<UserGameRtpOverride | null>(() =>
     pulseIndexService.getUserRtpOverride(activeAccount?.address)
   );
   const userOverrideRef = useRef(userOverride);
   userOverrideRef.current = userOverride;
+  const userStatsRef = useRef<PlayerGameStats | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
+    setSlotEngineConfig(slotEngineService.getConfig());
     setUserOverride(pulseIndexService.getUserRtpOverride(activeAccount?.address));
-    const onUpdate = () => setUserOverride(pulseIndexService.getUserRtpOverride(activeAccount?.address));
-    window.addEventListener(USER_RTP_OVERRIDES_UPDATED_EVENT, onUpdate);
-    return () => window.removeEventListener(USER_RTP_OVERRIDES_UPDATED_EVENT, onUpdate);
+    const onSlotUpdate = () => setSlotEngineConfig(slotEngineService.getConfig());
+    const onOverrideUpdate = () => setUserOverride(pulseIndexService.getUserRtpOverride(activeAccount?.address));
+    window.addEventListener(SLOT_ENGINE_CONFIG_UPDATED_EVENT, onSlotUpdate);
+    window.addEventListener(USER_RTP_OVERRIDES_UPDATED_EVENT, onOverrideUpdate);
+    return () => {
+      window.removeEventListener(SLOT_ENGINE_CONFIG_UPDATED_EVENT, onSlotUpdate);
+      window.removeEventListener(USER_RTP_OVERRIDES_UPDATED_EVENT, onOverrideUpdate);
+    };
   }, [isOpen, activeAccount?.address]);
+
+  const slotPolicy = useMemo(
+    () =>
+      slotEngineService.resolveEffectiveSlotPolicy({
+        userAddress: activeAccount?.address,
+        gameId: 'le_rocky',
+        userOverride
+      }),
+    [activeAccount?.address, userOverride, slotEngineConfig]
+  );
 
   useEffect(() => {
     const addr = activeAccount?.address;
@@ -143,7 +167,10 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
         gameType: 'slot_machine',
         event: 'heartbeat'
       });
-      if (!cancelled && res?.userOverride) setUserOverride(res.userOverride);
+      if (!cancelled && res) {
+        if (res.userOverride !== undefined) setUserOverride(res.userOverride);
+        if (res.userStats) userStatsRef.current = res.userStats;
+      }
     };
     void ping();
     const timer = window.setInterval(() => {
@@ -544,6 +571,67 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
       const goldenToUse = opts?.currentGolden ?? goldenSquares;
       const catchLvl = opts?.currentBigCatchLevel ?? bigCatchLevel;
 
+      const livePolicy = slotEngineService.resolveEffectiveSlotPolicy({
+        userAddress: activeAccount?.address,
+        gameId: 'le_rocky',
+        userOverride: userOverrideRef.current
+      });
+
+      if (bonusKind === 'none') {
+        if (livePolicy.isBlocked) {
+          setAutoplayLeft(0);
+          autoplayLeftRef.current = 0;
+          NativeBridge.hapticFeedback('warning');
+          showToast({
+            type: 'warning',
+            title: isId ? 'Akses Game Dibatasi' : 'Game Access Restricted',
+            message: isId
+              ? 'Akun Anda sedang dibatasi sementara oleh admin pada Slot Engine.'
+              : 'Your account is temporarily restricted on Slot Engine.'
+          });
+          return null;
+        }
+        if (!livePolicy.gameEnabled) {
+          setAutoplayLeft(0);
+          autoplayLeftRef.current = 0;
+          NativeBridge.hapticFeedback('warning');
+          showToast({
+            type: 'warning',
+            title: isId ? 'Slot Engine Nonaktif' : 'Slot Engine Paused',
+            message: isId
+              ? 'Game slot sedang dinonaktifkan sementara oleh developer.'
+              : 'Slot games are temporarily paused by the developer.'
+          });
+          return null;
+        }
+        if (livePolicy.gameMode === 'wager_only' && currencyMode === 'DEMO') {
+          setAutoplayLeft(0);
+          autoplayLeftRef.current = 0;
+          NativeBridge.hapticFeedback('warning');
+          showToast({
+            type: 'warning',
+            title: isId ? 'Mode Taruhan Asli Aktif' : 'Wager Mode Active',
+            message: isId
+              ? 'Pilih saldo asli (IDR / USDT / BROCK / ETH) — mode Demo sedang ditutup admin.'
+              : 'Please select a real currency balance (IDR / USDT / BROCK / ETH).'
+          });
+          return null;
+        }
+        if (livePolicy.gameMode === 'free_only' && currencyMode !== 'DEMO') {
+          setAutoplayLeft(0);
+          autoplayLeftRef.current = 0;
+          NativeBridge.hapticFeedback('warning');
+          showToast({
+            type: 'warning',
+            title: isId ? 'Mode Free / Demo Promo Aktif' : 'Free Promo Mode Only',
+            message: isId
+              ? 'Admin mengaktifkan mode Free Spin Only. Silakan gunakan saldo DEMO.'
+              : 'Developer enabled Free Promo Mode only. Please switch to DEMO balance.'
+          });
+          return null;
+        }
+      }
+
       const buyOpt = LE_ROCKY_BUY_OPTIONS.find(o => o.id === featureToUse);
       const totalCost = bonusKind !== 'none' ? 0 : betToUse * (buyOpt ? buyOpt.costMult : 1);
 
@@ -595,7 +683,8 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
         inBonusMode: bonusKind,
         existingGoldenSquares: goldenToUse,
         bigCatchLevel: catchLvl,
-        userOverride: userOverrideRef.current
+        userOverride: userOverrideRef.current,
+        userStats: userStatsRef.current
       });
 
       // Reset golden squares visually when starting fresh base spin
@@ -807,32 +896,48 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
         return next;
       });
 
-      // Report to analytics bridge
+      // Record Slot Engine stats + Report to analytics bridge
+      const toIdr = (v: number) => convertGameCurrencyToIdr(v, currencyMode, idrPerUsd);
+      const usedWager = outcome.totalCost > 0 ? outcome.totalCost : outcome.baseBet;
+      const betIdr = currencyMode === 'DEMO' ? 0 : toIdr(usedWager);
+      const payIdr = currencyMode === 'DEMO' ? 0 : toIdr(outcome.payoutAmount);
+      slotEngineService.recordSlotRoundStats({
+        betUsd: betIdr / idrPerUsd,
+        payoutUsd: payIdr / idrPerUsd,
+        isWin: outcome.payoutAmount > 0
+      });
+
       if (activeAccount?.address) {
-        const toIdr = (v: number) => convertGameCurrencyToIdr(v, currencyMode, idrPerUsd);
         const netLog: NetworkId =
           stakedTarget?.networkId || (activeNetworkId === 'all' ? 'base-mainnet' : activeNetworkId);
-        void pulseIndexService.reportGameActivity({
-          userAddress: activeAccount.address,
-          gameType: 'slot_machine',
-          event: 'slot_spin',
-          activeBet: null,
-          settledRound: {
-            id: outcome.id,
+        void pulseIndexService
+          .reportGameActivity({
+            userAddress: activeAccount.address,
             gameType: 'slot_machine',
-            indexLabel: `Le Rocky 6×5${bonusKind !== 'none' ? ` (${bonusKind})` : ''}`,
-            currency: currencyMode,
-            betAmount: outcome.totalCost > 0 ? outcome.totalCost : outcome.baseBet,
-            payout: outcome.payoutAmount,
-            pnl: outcome.payoutAmount - outcome.totalCost,
-            multiplier: outcome.totalMultiplier,
-            networkId: netLog,
-            outcome: outcome.payoutAmount > 0 ? 'win' : 'loss',
-            timestamp: outcome.timestamp,
-            volumeIdr: toIdr(outcome.totalCost > 0 ? outcome.totalCost : outcome.baseBet),
-            payoutIdr: toIdr(outcome.payoutAmount)
-          }
-        });
+            event: 'slot_spin',
+            activeBet: null,
+            settledRound: {
+              id: outcome.id,
+              gameType: 'slot_machine',
+              indexLabel: `Le Rocky 6×5${bonusKind !== 'none' ? ` (${bonusKind})` : ''}`,
+              currency: currencyMode,
+              betAmount: usedWager,
+              payout: outcome.payoutAmount,
+              pnl: outcome.payoutAmount - outcome.totalCost,
+              multiplier: outcome.totalMultiplier,
+              networkId: netLog,
+              outcome: outcome.payoutAmount > 0 ? 'win' : 'loss',
+              timestamp: outcome.timestamp,
+              volumeIdr: toIdr(usedWager),
+              payoutIdr: toIdr(outcome.payoutAmount)
+            }
+          })
+          .then(res => {
+            if (mountedRef.current && res) {
+              if (res.userOverride !== undefined) setUserOverride(res.userOverride);
+              if (res.userStats) userStatsRef.current = res.userStats;
+            }
+          });
       }
 
       isSpinningRef.current = false;
@@ -1121,7 +1226,7 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
           {onSwitchGame && (
             <button
               type="button"
-              onClick={() => onSwitchGame('slot')}
+              onClick={() => onSwitchGame('pulse')}
               className="hidden sm:inline-flex h-9 px-2.5 rounded-lg bg-[#162a37] hover:bg-[#1e3849] text-xs font-bold text-slate-200 items-center gap-1.5 cursor-pointer"
             >
               <span>{isId ? 'Game Lain' : 'Games'}</span>
@@ -1342,7 +1447,7 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
                   </button>
                 ) : (
                   <span className="px-1.5 py-0.5 rounded bg-black/35 text-cyan-200 font-bold text-[10px]">
-                    RTP 96.5% · 15.000×
+                    RTP {slotPolicy.rtpPercent}% · {slotPolicy.maxwinMultiplier.toLocaleString('id-ID')}×
                   </span>
                 )}
               </div>

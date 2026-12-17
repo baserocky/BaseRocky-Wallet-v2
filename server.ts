@@ -482,6 +482,39 @@ let serverConfig = {
     totalPayoutIdr: 0,
     updatedAt: 0
   },
+  slotEngineConfig: {
+    enabled: true,
+    gameMode: 'hybrid' as 'hybrid' | 'free_only' | 'wager_only',
+    controlMode: 'auto_rtp' as 'auto_rtp' | 'force_win' | 'force_lose',
+    rtpPercent: 96.5,
+    jackpotMultiplier: 50,
+    maxwinMultiplier: 15000,
+    freeSpinBuyCostMultiplier: 100,
+    anteBetMultiplier: 1.25,
+    dailyFreeSpinsLimit: 3,
+    freeSpinRewardBrock: 100,
+    supportedTokens: ['IDR', 'USDT', 'BROCK', 'ETH'],
+    minBetIdr: 200,
+    maxBetIdr: 1000000,
+    minBetBrock: 1,
+    maxBetBrock: 10000,
+    minBetEth: 0.000005,
+    maxBetEth: 0.05,
+    minBetUsdt: 0.01,
+    maxBetUsdt: 100,
+    burnPercent: 2.0,
+    devFeePercent: 1.0,
+    serverSeed: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
+    serverSeedHash: '5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8',
+    totalSpinsAllTime: 0,
+    totalWins: 0,
+    totalLosses: 0,
+    totalVolumeUsdAllTime: 0,
+    totalPayoutUsdAllTime: 0,
+    totalBurnedBrockAllTime: 0,
+    gameOverrides: {} as Record<string, any>,
+    updatedAt: 0
+  },
   userRtpOverrides: {} as Record<string, any>,
   supportConfig: {
     telegramUsername: '@tapdex_official_support',
@@ -2597,6 +2630,10 @@ async function loadStateFromFirestore(): Promise<any | null> {
         result.config.limboConfig = { ...serverConfig.limboConfig, ...devData.limboConfig };
         secTs.limboConfig = getDevSecTs('limboConfig');
       }
+      if (devData.slotEngineConfig && typeof devData.slotEngineConfig === 'object') {
+        result.config.slotEngineConfig = { ...serverConfig.slotEngineConfig, ...devData.slotEngineConfig };
+        secTs.slotEngineConfig = getDevSecTs('slotEngineConfig');
+      }
       if (devData.userRtpOverrides && typeof devData.userRtpOverrides === 'object') {
         result.config.userRtpOverrides = normalizeUserRtpOverridesMapServer(devData.userRtpOverrides);
         secTs.userRtpOverrides = getDevSecTs('userRtpOverrides');
@@ -3272,6 +3309,11 @@ async function syncFromCloudFirestore() {
           serverSectionTimestamps.limboConfig = safeAdoptedTs(cloudSecTs.limboConfig);
           adoptedFromCloud = true;
         }
+        if (cloudState.config.slotEngineConfig && typeof cloudState.config.slotEngineConfig === 'object' && shouldTakeSection('slotEngineConfig')) {
+          serverConfig.slotEngineConfig = { ...serverConfig.slotEngineConfig, ...cloudState.config.slotEngineConfig };
+          serverSectionTimestamps.slotEngineConfig = safeAdoptedTs(cloudSecTs.slotEngineConfig);
+          adoptedFromCloud = true;
+        }
         if (cloudState.config.userRtpOverrides && typeof cloudState.config.userRtpOverrides === 'object' && shouldTakeSection('userRtpOverrides')) {
           serverConfig.userRtpOverrides = normalizeUserRtpOverridesMapServer(cloudState.config.userRtpOverrides);
           serverSectionTimestamps.userRtpOverrides = safeAdoptedTs(cloudSecTs.userRtpOverrides);
@@ -3545,6 +3587,11 @@ async function syncFromCloudFirestore() {
         if (val.limboConfig && typeof val.limboConfig === 'object' && allowDevSection('limboConfig')) {
           serverConfig.limboConfig = { ...serverConfig.limboConfig, ...val.limboConfig };
           serverSectionTimestamps.limboConfig = safeSnapTs(incomingSecTs.limboConfig);
+          changed = true;
+        }
+        if (val.slotEngineConfig && typeof val.slotEngineConfig === 'object' && allowDevSection('slotEngineConfig')) {
+          serverConfig.slotEngineConfig = { ...serverConfig.slotEngineConfig, ...val.slotEngineConfig };
+          serverSectionTimestamps.slotEngineConfig = safeSnapTs(incomingSecTs.slotEngineConfig);
           changed = true;
         }
         if (val.userRtpOverrides && typeof val.userRtpOverrides === 'object' && allowDevSection('userRtpOverrides')) {
@@ -3853,6 +3900,9 @@ function loadDatabase() {
             limboConfig: cleanParsedCfg.limboConfig
               ? { ...serverConfig.limboConfig, ...cleanParsedCfg.limboConfig }
               : serverConfig.limboConfig,
+            slotEngineConfig: cleanParsedCfg.slotEngineConfig
+              ? { ...serverConfig.slotEngineConfig, ...cleanParsedCfg.slotEngineConfig }
+              : serverConfig.slotEngineConfig,
             aiGuardianConfig: cleanParsedCfg.aiGuardianConfig
               ? { ...serverConfig.aiGuardianConfig, ...cleanParsedCfg.aiGuardianConfig }
               : serverConfig.aiGuardianConfig,
@@ -5995,6 +6045,7 @@ async function startServer() {
       futuresMarketConfig: serverConfig.futuresMarketConfig,
       pulseIndexConfig: serverConfig.pulseIndexConfig,
       limboConfig: serverConfig.limboConfig,
+      slotEngineConfig: serverConfig.slotEngineConfig,
       ...(isAdmin ? { userRtpOverrides: serverConfig.userRtpOverrides } : {}),
       supportConfig: serverConfig.supportConfig,
       ...(isAdmin ? { supportTickets: serverSupportTickets } : {}),
@@ -6113,6 +6164,7 @@ async function startServer() {
       futuresMarketConfig,
       pulseIndexConfig,
       limboConfig,
+      slotEngineConfig,
       userRtpOverrides,
       supportConfig,
       supportTickets,
@@ -6344,6 +6396,14 @@ async function startServer() {
       };
       markSectionUpdated('limboConfig', nowTs);
     }
+    if (slotEngineConfig && typeof slotEngineConfig === 'object') {
+      serverConfig.slotEngineConfig = {
+        ...serverConfig.slotEngineConfig,
+        ...slotEngineConfig,
+        updatedAt: nowTs
+      };
+      markSectionUpdated('slotEngineConfig', nowTs);
+    }
     if (userRtpOverrides && typeof userRtpOverrides === 'object') {
       serverConfig.userRtpOverrides = req.body?.userRtpOverridesReplaceAll
         ? normalizeUserRtpOverridesMapServer(userRtpOverrides)
@@ -6489,6 +6549,7 @@ async function startServer() {
       loanConfig ||
       pulseIndexConfig ||
       limboConfig ||
+      slotEngineConfig ||
       userRtpOverrides ||
       aiGuardianConfig
     );
@@ -6511,6 +6572,7 @@ async function startServer() {
       futuresMarketConfig: serverConfig.futuresMarketConfig,
       pulseIndexConfig: serverConfig.pulseIndexConfig,
       limboConfig: serverConfig.limboConfig,
+      slotEngineConfig: serverConfig.slotEngineConfig,
       userRtpOverrides: serverConfig.userRtpOverrides,
       supportConfig: serverConfig.supportConfig,
       supportTickets: serverSupportTickets,
@@ -6893,6 +6955,21 @@ async function startServer() {
             totalPayoutIdr: (serverConfig.limboConfig.totalPayoutIdr || 0) + payIdr
           };
           markSectionUpdated('limboConfig', now);
+        } else if (roundLog.gameType === 'slot_machine') {
+          const idrRate = Number(serverConfig.qrisConfig?.exchangeRateIdrPerUsd) > 1000
+            ? Number(serverConfig.qrisConfig.exchangeRateIdrPerUsd)
+            : 16350;
+          const volUsd = volIdr / idrRate;
+          const payUsd = payIdr / idrRate;
+          serverConfig.slotEngineConfig = {
+            ...serverConfig.slotEngineConfig,
+            totalSpinsAllTime: (serverConfig.slotEngineConfig.totalSpinsAllTime || 0) + 1,
+            totalWins: (serverConfig.slotEngineConfig.totalWins || 0) + (isWin ? 1 : 0),
+            totalLosses: (serverConfig.slotEngineConfig.totalLosses || 0) + (isWin ? 0 : 1),
+            totalVolumeUsdAllTime: (serverConfig.slotEngineConfig.totalVolumeUsdAllTime || 0) + volUsd,
+            totalPayoutUsdAllTime: (serverConfig.slotEngineConfig.totalPayoutUsdAllTime || 0) + payUsd
+          };
+          markSectionUpdated('slotEngineConfig', now);
         }
       }
     }
@@ -7005,6 +7082,7 @@ async function startServer() {
       userStats: stats,
       pulseIndexConfig: serverConfig.pulseIndexConfig,
       limboConfig: serverConfig.limboConfig,
+      slotEngineConfig: serverConfig.slotEngineConfig,
       treasuryCreditInfo,
       serverTime: now
     });

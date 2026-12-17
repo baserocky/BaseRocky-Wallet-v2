@@ -33,7 +33,6 @@ import { FuturesTradingModal } from './components/FuturesTradingModal';
 import { P2PTradingModal } from './components/P2PTradingModal';
 import { Web3ConnectModal } from './components/Web3ConnectModal';
 import { TradingBotModal } from './components/TradingBotModal';
-import { SlotMachineModal } from './components/SlotMachineModal';
 import { LeRockySlotModal } from './components/LeRockySlotModal';
 import { PulseIndexGameModal } from './components/PulseIndexGameModal';
 import { KenoGameModal, ArcadeGameTarget } from './components/KenoGameModal';
@@ -106,7 +105,6 @@ const WalletAppContent: React.FC = () => {
   const [showP2PModal, setShowP2PModal] = useState<boolean>(false);
   const [p2pInitialTab, setP2pInitialTab] = useState<'buy' | 'sell'>('buy');
   const [botInitialTab, setBotInitialTab] = useState<'signals' | 'onchain_sniper' | 'memecoin' | 'chart_bot'>('signals');
-  const [showSlotModal, setShowSlotModal] = useState<boolean>(false);
   const [showLeRockyModal, setShowLeRockyModal] = useState<boolean>(false);
   const [showPulseGameModal, setShowPulseGameModal] = useState<boolean>(false);
   const [showKenoModal, setShowKenoModal] = useState<boolean>(false);
@@ -135,7 +133,7 @@ const WalletAppContent: React.FC = () => {
   // Initialize automated background engines (Chart Bot MM & Memecoin Trading Bot)
   useEffect(() => {
     initTradingBotEngines();
-    const handleOpenSlotEvent = () => setShowSlotModal(true);
+    const handleOpenSlotEvent = () => setShowLeRockyModal(true);
     window.addEventListener('open-slot-machine', handleOpenSlotEvent);
 
     const handleOpenSupport = (e: any) => {
@@ -173,11 +171,6 @@ const WalletAppContent: React.FC = () => {
     };
   }, []);
 
-  const handleOpenSlot = () => {
-    NativeBridge.hapticFeedback('medium');
-    setShowSlotModal(true);
-  };
-
   const handleOpenLeRocky = () => {
     NativeBridge.hapticFeedback('medium');
     setShowLeRockyModal(true);
@@ -210,7 +203,6 @@ const WalletAppContent: React.FC = () => {
 
   const handleSwitchGame = (target: ArcadeGameTarget) => {
     NativeBridge.hapticFeedback('medium');
-    setShowSlotModal(target === 'slot');
     setShowLeRockyModal(target === 'lerocky');
     setShowPulseGameModal(target === 'pulse');
     setShowKenoModal(target === 'keno');
@@ -349,7 +341,6 @@ const WalletAppContent: React.FC = () => {
               setP2pInitialTab('buy');
               setShowP2PModal(true);
             }}
-            onOpenSlot={handleOpenSlot}
             onOpenLeRocky={handleOpenLeRocky}
             onOpenPulseGame={handleOpenPulseGame}
             onOpenKeno={handleOpenKeno}
@@ -407,7 +398,6 @@ const WalletAppContent: React.FC = () => {
               setP2pInitialTab('buy');
               setShowP2PModal(true);
             }}
-            onOpenSlot={handleOpenSlot}
             onOpenAiGuardian={() => {
               NativeBridge.hapticFeedback('medium');
               setAiGuardianTab('radar');
@@ -710,16 +700,6 @@ const WalletAppContent: React.FC = () => {
         <GoogleDriveBackupModal
           isOpen={showGoogleDriveModal}
           onClose={() => setShowGoogleDriveModal(false)}
-        />
-      )}
-
-      {/* Provably Fair Slot Machine & GameFi Arcade Modal */}
-      {showSlotModal && (
-        <SlotMachineModal
-          isOpen={showSlotModal}
-          onClose={() => setShowSlotModal(false)}
-          onOpenDeposit={() => setShowDepositModal(true)}
-          onSwitchGame={handleSwitchGame}
         />
       )}
 

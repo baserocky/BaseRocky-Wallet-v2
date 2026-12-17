@@ -118,6 +118,10 @@
           "type": "object",
           "description": "Pulse Index game market configuration"
         },
+        "slotEngineConfig": {
+          "type": "object",
+          "description": "Universal Slot Engine global RTP, win/loss control mode, and per-game overrides"
+        },
         "supportConfig": {
           "type": "object",
           "description": "Global 24/7 Customer Support public contact configuration"

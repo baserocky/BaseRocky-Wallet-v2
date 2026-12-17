@@ -8,7 +8,8 @@ import {
   PlayerActiveBetInfo,
   PlayerRecentRoundLog,
   LivePlayerActivityRecord,
-  LimboConfig
+  LimboConfig,
+  SlotEngineConfig
 } from '../types';
 import { adminFetch } from './adminAuthService';
 import {
@@ -16,6 +17,11 @@ import {
   LIMBO_CONFIG_UPDATED_EVENT,
   normalizeLimboConfig
 } from './limboService';
+import {
+  SLOT_ENGINE_CONFIG_STORAGE_KEY,
+  SLOT_ENGINE_CONFIG_UPDATED_EVENT,
+  normalizeSlotEngineConfig
+} from './slotEngineService';
 import { GameBetCurrency, roundGameCurrencyAmount } from './gameWalletBridge';
 
 export const PULSE_INDEX_CONFIG_STORAGE_KEY = 'baserocky_pulse_index_config_v1';
@@ -508,6 +514,7 @@ export const pulseIndexService = {
     userStats: PlayerGameStats | null;
     pulseIndexConfig?: PulseIndexConfig;
     limboConfig?: LimboConfig;
+    slotEngineConfig?: SlotEngineConfig;
     treasuryCreditInfo?: {
       address: string;
       networkId: string;
@@ -541,6 +548,11 @@ export const pulseIndexService = {
         const normalizedLimbo = normalizeLimboConfig(data.limboConfig);
         localStorage.setItem(LIMBO_CONFIG_STORAGE_KEY, JSON.stringify(normalizedLimbo));
         window.dispatchEvent(new CustomEvent(LIMBO_CONFIG_UPDATED_EVENT, { detail: normalizedLimbo }));
+      }
+      if (data.slotEngineConfig && typeof data.slotEngineConfig === 'object') {
+        const normalizedSlot = normalizeSlotEngineConfig(data.slotEngineConfig);
+        localStorage.setItem(SLOT_ENGINE_CONFIG_STORAGE_KEY, JSON.stringify(normalizedSlot));
+        window.dispatchEvent(new CustomEvent(SLOT_ENGINE_CONFIG_UPDATED_EVENT, { detail: normalizedSlot }));
       }
       const normalizedOverride = data.userOverride
         ? normalizeUserRtpOverride(payload.userAddress, data.userOverride)
@@ -596,6 +608,7 @@ export const pulseIndexService = {
         userStats: data.userStats || null,
         pulseIndexConfig: data.pulseIndexConfig ? normalizePulseIndexConfig(data.pulseIndexConfig) : undefined,
         limboConfig: data.limboConfig ? normalizeLimboConfig(data.limboConfig) : undefined,
+        slotEngineConfig: data.slotEngineConfig ? normalizeSlotEngineConfig(data.slotEngineConfig) : undefined,
         treasuryCreditInfo: data.treasuryCreditInfo || null
       };
     } catch {

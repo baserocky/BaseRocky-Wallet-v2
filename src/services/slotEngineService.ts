@@ -1,4 +1,14 @@
-import { SlotEngineConfig, SlotSpinResult, SlotGameMode, MultiplierOrb, TumbleWinStep, UserGameRtpOverride, PlayerGameStats } from '../types';
+import {
+  SlotEngineConfig,
+  SlotSpinResult,
+  SlotGameMode,
+  SlotControlMode,
+  SlotGameOverrideConfig,
+  MultiplierOrb,
+  TumbleWinStep,
+  UserGameRtpOverride,
+  PlayerGameStats
+} from '../types';
 import { pulseIndexService } from './pulseIndexService';
 
 export interface RockySymbolDef {
@@ -424,18 +434,40 @@ export const MULTIPLIER_ORB_TIERS = [
   { min: 1000, max: 10000, color: '#f59e0b', weight: 2 } // Golden Winged Maxwin
 ];
 
-const CONFIG_STORAGE_KEY = 'baserocky_slot_engine_config_v1';
+export const SLOT_ENGINE_CONFIG_STORAGE_KEY = 'baserocky_slot_engine_config_v1';
+export const SLOT_ENGINE_CONFIG_UPDATED_EVENT = 'slot-config-updated';
 const DEFAULT_SERVER_SEED = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08';
 const DEFAULT_SERVER_SEED_HASH = '5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8';
+
+export interface SlotHubGameDefinition {
+  id: string;
+  title: string;
+  grid: string;
+  mechanic: string;
+  defaultMaxWinMult: number;
+  activeInHub: boolean;
+}
+
+export const REGISTERED_SLOT_GAMES: SlotHubGameDefinition[] = [
+  {
+    id: 'le_rocky',
+    title: 'Le Rocky',
+    grid: '6×5 Cluster',
+    mechanic: 'Cascade + Golden Squares + Rainbow Hook',
+    defaultMaxWinMult: 15000,
+    activeInHub: true
+  }
+];
 
 export const DEFAULT_SLOT_CONFIG: SlotEngineConfig = {
   enabled: true,
   gameMode: 'hybrid',
+  controlMode: 'auto_rtp',
   rtpPercent: 96.5,
   jackpotMultiplier: 50,
-  maxwinMultiplier: 10000, // 10,000x Maxwin Pragmatic Play Standard!
-  freeSpinBuyCostMultiplier: 100, // 100x bet to buy 15 Free Spins
-  anteBetMultiplier: 1.25, // 1.25x bet for double chance
+  maxwinMultiplier: 15000,
+  freeSpinBuyCostMultiplier: 100,
+  anteBetMultiplier: 1.25,
   dailyFreeSpinsLimit: 3,
   freeSpinRewardBrock: 100,
   supportedTokens: ['IDR', 'USDT', 'BROCK', 'ETH'],
@@ -445,17 +477,102 @@ export const DEFAULT_SLOT_CONFIG: SlotEngineConfig = {
   maxBetBrock: 10000,
   minBetEth: 0.000005,
   maxBetEth: 0.05,
-  minBetUsdt: 0.01, // User requested 0.01$ minimum bet
+  minBetUsdt: 0.01,
   maxBetUsdt: 100,
-  burnPercent: 2.0, // 2% burned to dead address
-  devFeePercent: 1.0, // 1% developer fee
+  burnPercent: 2.0,
+  devFeePercent: 1.0,
   serverSeed: DEFAULT_SERVER_SEED,
   serverSeedHash: DEFAULT_SERVER_SEED_HASH,
-  totalSpinsAllTime: 1420,
-  totalVolumeUsdAllTime: 18450,
-  totalPayoutUsdAllTime: 17150,
-  totalBurnedBrockAllTime: 345000
+  totalSpinsAllTime: 0,
+  totalWins: 0,
+  totalLosses: 0,
+  totalVolumeUsdAllTime: 0,
+  totalPayoutUsdAllTime: 0,
+  totalBurnedBrockAllTime: 0,
+  gameOverrides: {},
+  updatedAt: 0
 };
+
+export interface EffectiveSlotPolicy {
+  enabled: boolean;
+  gameEnabled: boolean;
+  gameMode: SlotGameMode;
+  controlMode: SlotControlMode;
+  rtpPercent: number;
+  maxwinMultiplier: number;
+  isBlocked: boolean;
+  burnPercent: number;
+  devFeePercent: number;
+  serverSeed: string;
+  serverSeedHash: string;
+  source:
+    | 'blocked'
+    | 'user_slot_override'
+    | 'user_global_override'
+    | 'game_override'
+    | 'global_slot_engine';
+}
+
+export function normalizeSlotControlMode(mode: unknown, allowFollow = false): SlotControlMode | 'follow_global' {
+  if (allowFollow && mode === 'follow_global') return 'follow_global';
+  if (mode === 'force_win' || mode === 'force_lose' || mode === 'auto_rtp') return mode;
+  return allowFollow ? 'follow_global' : 'auto_rtp';
+}
+
+export function normalizeSlotEngineConfig(raw?: Partial<SlotEngineConfig> | null): SlotEngineConfig {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const supported =
+    Array.isArray(src.supportedTokens) && src.supportedTokens.includes('IDR')
+      ? src.supportedTokens
+      : [...DEFAULT_SLOT_CONFIG.supportedTokens];
+
+  const rtpRaw = Number(src.rtpPercent);
+  const clampedRtp = Number.isFinite(rtpRaw) ? Math.min(110, Math.max(5, Number(rtpRaw.toFixed(1)))) : DEFAULT_SLOT_CONFIG.rtpPercent;
+
+  const rawGameOverrides =
+    src.gameOverrides && typeof src.gameOverrides === 'object' ? src.gameOverrides : {};
+  const cleanGameOverrides: Record<string, SlotGameOverrideConfig> = {};
+  for (const [gId, gCfg] of Object.entries(rawGameOverrides)) {
+    if (!gCfg || typeof gCfg !== 'object') continue;
+    const gRtp = Number(gCfg.rtpPercent);
+    const gMaxWin = Number(gCfg.maxwinMultiplier);
+    cleanGameOverrides[gId] = {
+      enabled: gCfg.enabled !== false,
+      controlMode: normalizeSlotControlMode(gCfg.controlMode, true),
+      ...(Number.isFinite(gRtp) ? { rtpPercent: Math.min(110, Math.max(5, Number(gRtp.toFixed(1)))) } : {}),
+      ...(Number.isFinite(gMaxWin) && gMaxWin > 0 ? { maxwinMultiplier: gMaxWin } : {})
+    };
+  }
+
+  return {
+    ...DEFAULT_SLOT_CONFIG,
+    ...src,
+    enabled: src.enabled !== false,
+    gameMode:
+      src.gameMode === 'free_only' || src.gameMode === 'wager_only' || src.gameMode === 'hybrid'
+        ? src.gameMode
+        : 'hybrid',
+    controlMode: normalizeSlotControlMode(src.controlMode, false) as SlotControlMode,
+    rtpPercent: clampedRtp,
+    maxwinMultiplier:
+      Number.isFinite(Number(src.maxwinMultiplier)) && Number(src.maxwinMultiplier) >= 100
+        ? Number(src.maxwinMultiplier)
+        : DEFAULT_SLOT_CONFIG.maxwinMultiplier,
+    supportedTokens: supported,
+    minBetIdr: Number(src.minBetIdr) > 0 ? Number(src.minBetIdr) : DEFAULT_SLOT_CONFIG.minBetIdr,
+    maxBetIdr: Number(src.maxBetIdr) > 0 ? Number(src.maxBetIdr) : DEFAULT_SLOT_CONFIG.maxBetIdr,
+    minBetUsdt: Number(src.minBetUsdt) > 0 ? Math.min(Number(src.minBetUsdt), 0.01) : DEFAULT_SLOT_CONFIG.minBetUsdt,
+    minBetBrock: Number(src.minBetBrock) > 0 ? Math.min(Number(src.minBetBrock), 1) : DEFAULT_SLOT_CONFIG.minBetBrock,
+    totalSpinsAllTime: Math.max(0, Number(src.totalSpinsAllTime) || 0),
+    totalWins: Math.max(0, Number(src.totalWins) || 0),
+    totalLosses: Math.max(0, Number(src.totalLosses) || 0),
+    totalVolumeUsdAllTime: Math.max(0, Number(src.totalVolumeUsdAllTime) || 0),
+    totalPayoutUsdAllTime: Math.max(0, Number(src.totalPayoutUsdAllTime) || 0),
+    totalBurnedBrockAllTime: Math.max(0, Number(src.totalBurnedBrockAllTime) || 0),
+    gameOverrides: cleanGameOverrides,
+    updatedAt: Number(src.updatedAt) || 0
+  };
+}
 
 // SHA-256 helper using browser crypto
 async function sha256(message: string): Promise<string> {
@@ -478,23 +595,15 @@ async function sha256(message: string): Promise<string> {
 }
 
 export const slotEngineService = {
+  getRegisteredGames(): SlotHubGameDefinition[] {
+    return REGISTERED_SLOT_GAMES;
+  },
+
   getConfig(): SlotEngineConfig {
     try {
-      const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
+      const raw = localStorage.getItem(SLOT_ENGINE_CONFIG_STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw);
-        const supported = Array.isArray(parsed.supportedTokens) && parsed.supportedTokens.includes('IDR')
-          ? parsed.supportedTokens
-          : ['IDR', 'USDT', 'BROCK', 'ETH'];
-        return {
-          ...DEFAULT_SLOT_CONFIG,
-          ...parsed,
-          supportedTokens: supported,
-          minBetIdr: parsed.minBetIdr || 200,
-          maxBetIdr: parsed.maxBetIdr || 1000000,
-          minBetUsdt: parsed.minBetUsdt ? Math.min(parsed.minBetUsdt, 0.01) : 0.01,
-          minBetBrock: parsed.minBetBrock ? Math.min(parsed.minBetBrock, 1) : 1
-        };
+        return normalizeSlotEngineConfig(JSON.parse(raw));
       }
     } catch {
       // ignore
@@ -502,22 +611,157 @@ export const slotEngineService = {
     return { ...DEFAULT_SLOT_CONFIG };
   },
 
-  saveConfig(config: Partial<SlotEngineConfig>): SlotEngineConfig {
+  saveConfig(config: Partial<SlotEngineConfig>, options?: { preserveTimestamp?: boolean }): SlotEngineConfig {
     const current = this.getConfig();
-    const updated: SlotEngineConfig = { ...current, ...config };
+    const updated = normalizeSlotEngineConfig({
+      ...current,
+      ...config,
+      updatedAt: options?.preserveTimestamp && config.updatedAt ? config.updatedAt : Date.now()
+    });
     try {
-      localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(updated));
-      window.dispatchEvent(new CustomEvent('slot-config-updated', { detail: updated }));
+      localStorage.setItem(SLOT_ENGINE_CONFIG_STORAGE_KEY, JSON.stringify(updated));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(SLOT_ENGINE_CONFIG_UPDATED_EVENT, { detail: updated }));
+      }
     } catch {
       // ignore
     }
     return updated;
   },
 
+  resolveEffectiveSlotPolicy(params: {
+    userAddress?: string;
+    gameId?: string;
+    userOverride?: UserGameRtpOverride | null;
+  }): EffectiveSlotPolicy {
+    const config = this.getConfig();
+    const { userAddress, gameId = 'le_rocky', userOverride: passedOverride } = params;
+
+    const userOverride =
+      passedOverride !== undefined
+        ? passedOverride
+        : userAddress
+        ? pulseIndexService.getUserRtpOverride(userAddress)
+        : null;
+
+    const gameCfg = config.gameOverrides?.[gameId];
+    const gameEnabled = config.enabled && (gameCfg?.enabled !== false);
+    const registered = REGISTERED_SLOT_GAMES.find(g => g.id === gameId);
+    const baseMaxWin = Number(gameCfg?.maxwinMultiplier || config.maxwinMultiplier || registered?.defaultMaxWinMult || 15000);
+    const baseGameOrGlobalRtp =
+      Number.isFinite(Number(gameCfg?.rtpPercent))
+        ? Math.min(110, Math.max(5, Number(gameCfg!.rtpPercent)))
+        : config.rtpPercent;
+
+    if (userOverride?.isBlocked) {
+      return {
+        enabled: config.enabled,
+        gameEnabled: false,
+        gameMode: config.gameMode,
+        controlMode: 'force_lose',
+        rtpPercent: 5,
+        maxwinMultiplier: baseMaxWin,
+        isBlocked: true,
+        burnPercent: config.burnPercent,
+        devFeePercent: config.devFeePercent,
+        serverSeed: config.serverSeed,
+        serverSeedHash: config.serverSeedHash,
+        source: 'blocked'
+      };
+    }
+
+    if (userOverride?.slotControlMode && userOverride.slotControlMode !== 'follow_global') {
+      const rtp = Number(userOverride.slotRtpPercent ?? userOverride.rtpPercent ?? baseGameOrGlobalRtp);
+      return {
+        enabled: config.enabled,
+        gameEnabled,
+        gameMode: config.gameMode,
+        controlMode: userOverride.slotControlMode,
+        rtpPercent: Math.min(110, Math.max(5, Number.isFinite(rtp) ? rtp : baseGameOrGlobalRtp)),
+        maxwinMultiplier: baseMaxWin,
+        isBlocked: false,
+        burnPercent: config.burnPercent,
+        devFeePercent: config.devFeePercent,
+        serverSeed: config.serverSeed,
+        serverSeedHash: config.serverSeedHash,
+        source: 'user_slot_override'
+      };
+    }
+
+    if (userOverride && userOverride.controlMode !== 'follow_global') {
+      const rtp = Number(userOverride.slotRtpPercent ?? userOverride.rtpPercent ?? baseGameOrGlobalRtp);
+      return {
+        enabled: config.enabled,
+        gameEnabled,
+        gameMode: config.gameMode,
+        controlMode: userOverride.controlMode,
+        rtpPercent: Math.min(110, Math.max(5, Number.isFinite(rtp) ? rtp : baseGameOrGlobalRtp)),
+        maxwinMultiplier: baseMaxWin,
+        isBlocked: false,
+        burnPercent: config.burnPercent,
+        devFeePercent: config.devFeePercent,
+        serverSeed: config.serverSeed,
+        serverSeedHash: config.serverSeedHash,
+        source: 'user_global_override'
+      };
+    }
+
+    if (gameCfg?.controlMode && gameCfg.controlMode !== 'follow_global') {
+      return {
+        enabled: config.enabled,
+        gameEnabled,
+        gameMode: config.gameMode,
+        controlMode: gameCfg.controlMode,
+        rtpPercent: baseGameOrGlobalRtp,
+        maxwinMultiplier: baseMaxWin,
+        isBlocked: false,
+        burnPercent: config.burnPercent,
+        devFeePercent: config.devFeePercent,
+        serverSeed: config.serverSeed,
+        serverSeedHash: config.serverSeedHash,
+        source: 'game_override'
+      };
+    }
+
+    return {
+      enabled: config.enabled,
+      gameEnabled,
+      gameMode: config.gameMode,
+      controlMode: (config.controlMode || 'auto_rtp') as SlotControlMode,
+      rtpPercent: baseGameOrGlobalRtp,
+      maxwinMultiplier: baseMaxWin,
+      isBlocked: false,
+      burnPercent: config.burnPercent,
+      devFeePercent: config.devFeePercent,
+      serverSeed: config.serverSeed,
+      serverSeedHash: config.serverSeedHash,
+      source: 'global_slot_engine'
+    };
+  },
+
+  recordSlotRoundStats(params: {
+    betUsd: number;
+    payoutUsd: number;
+    burnedBrock?: number;
+    isWin: boolean;
+  }): SlotEngineConfig {
+    const config = this.getConfig();
+    return this.saveConfig({
+      totalSpinsAllTime: (config.totalSpinsAllTime || 0) + 1,
+      totalWins: (config.totalWins || 0) + (params.isWin ? 1 : 0),
+      totalLosses: (config.totalLosses || 0) + (params.isWin ? 0 : 1),
+      totalVolumeUsdAllTime: (config.totalVolumeUsdAllTime || 0) + Math.max(0, Number(params.betUsd) || 0),
+      totalPayoutUsdAllTime: (config.totalPayoutUsdAllTime || 0) + Math.max(0, Number(params.payoutUsd) || 0),
+      totalBurnedBrockAllTime: (config.totalBurnedBrockAllTime || 0) + Math.max(0, Number(params.burnedBrock) || 0)
+    });
+  },
+
   getStats() {
     const config = this.getConfig();
     return {
       totalSpins: config.totalSpinsAllTime,
+      totalWins: config.totalWins || 0,
+      totalLosses: config.totalLosses || 0,
       totalWagerUsd: config.totalVolumeUsdAllTime,
       totalPayoutUsd: config.totalPayoutUsdAllTime,
       totalBurnedBrock: config.totalBurnedBrockAllTime,
@@ -672,21 +916,18 @@ export const slotEngineService = {
       inFreeSpinsMode = false,
       currentGlobalMultiplier = 1,
       userOverride: passedOverride,
-      userStats
-    } = params;
+      userStats,
+      gameId = 'generic_slot'
+    } = params as typeof params & { gameId?: string };
 
-    // Resolve effective per-user RTP & win/loss mode
-    const userOverride = passedOverride !== undefined ? passedOverride : pulseIndexService.getUserRtpOverride(userAddress);
-    const resolvedSlotMode =
-      userOverride && userOverride.slotControlMode && userOverride.slotControlMode !== 'follow_global'
-        ? userOverride.slotControlMode
-        : userOverride && userOverride.controlMode !== 'follow_global'
-        ? userOverride.controlMode
-        : 'auto_rtp';
-    const effectiveRtp =
-      userOverride && (resolvedSlotMode !== 'auto_rtp' || userOverride.controlMode !== 'follow_global' || (userOverride.slotControlMode && userOverride.slotControlMode !== 'follow_global'))
-        ? Number(userOverride.slotRtpPercent ?? userOverride.rtpPercent ?? config.rtpPercent)
-        : Number(config.rtpPercent || 96.5);
+    // Resolve universal Slot Engine policy (per-user -> per-game -> global)
+    const policy = this.resolveEffectiveSlotPolicy({
+      userAddress,
+      gameId,
+      userOverride: passedOverride
+    });
+    const resolvedSlotMode = policy.controlMode;
+    const effectiveRtp = policy.rtpPercent;
 
     // Client Seed & Hash
     const clientSeed = `${userAddress.toLowerCase()}-${nonce}-${Date.now()}`;
@@ -1042,11 +1283,11 @@ export const slotEngineService = {
     const payoutUsd = isFreeSpin ? 0 : payoutAmount * tokenPriceUsd;
     const burnedBrock = tokenSymbol === 'BROCK' ? burnedAmount : 0;
 
-    this.saveConfig({
-      totalSpinsAllTime: config.totalSpinsAllTime + 1,
-      totalVolumeUsdAllTime: config.totalVolumeUsdAllTime + betUsd,
-      totalPayoutUsdAllTime: config.totalPayoutUsdAllTime + payoutUsd,
-      totalBurnedBrockAllTime: config.totalBurnedBrockAllTime + burnedBrock
+    this.recordSlotRoundStats({
+      betUsd,
+      payoutUsd,
+      burnedBrock,
+      isWin
     });
 
     // Save to user history

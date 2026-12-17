@@ -62,7 +62,7 @@ interface PulseIndexGameModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenDeposit?: () => void;
-  onSwitchGame?: (game: 'slot' | 'pulse' | 'keno' | 'plinko' | 'limbo' | 'chicken') => void;
+  onSwitchGame?: (game: 'lerocky' | 'pulse' | 'keno' | 'plinko' | 'limbo' | 'chicken') => void;
 }
 
 type TimeframeKey = '10s' | '30s' | '2m' | '10m';
@@ -1327,7 +1327,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
                 <div className="hidden sm:flex items-center gap-1 mt-0.5">
                   {(
                     [
-                      { id: 'slot', label: 'Slot' },
+                      { id: 'lerocky', label: 'Le Rocky' },
                       { id: 'pulse', label: 'Pulse' },
                       { id: 'keno', label: 'Keno' },
                       { id: 'plinko', label: 'Plinko' },
@@ -1447,7 +1447,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
           <div className="sm:hidden max-w-lg mx-auto mt-2 grid grid-cols-6 gap-1 bg-[#071116] p-1 rounded-xl border border-[#142831]">
             {(
               [
-                { id: 'slot', label: 'Slot' },
+                { id: 'lerocky', label: 'Le Rocky' },
                 { id: 'pulse', label: 'Pulse' },
                 { id: 'keno', label: 'Keno' },
                 { id: 'plinko', label: 'Plinko' },

@@ -42,6 +42,11 @@ import {
   LIMBO_CONFIG_UPDATED_EVENT,
   normalizeLimboConfig
 } from './limboService';
+import {
+  SLOT_ENGINE_CONFIG_STORAGE_KEY,
+  SLOT_ENGINE_CONFIG_UPDATED_EVENT,
+  normalizeSlotEngineConfig
+} from './slotEngineService';
 import { persistAuxDataToDurableStore } from './vaultPersistence';
 import { adminFetch, isAdminSessionActiveSync, parseValidApiJson } from './adminAuthService';
 import {
@@ -83,6 +88,7 @@ const PUBLIC_DEV_CONTROL_PRIORITY_KEYS = [
   'stockMarketConfig',
   'pulseIndexConfig',
   'limboConfig',
+  'slotEngineConfig',
   'priceOverrides',
   'customFuturesPairs',
   'customTokens',
@@ -912,6 +918,12 @@ export const subscribeToDeveloperControl = (
                   window.dispatchEvent(new CustomEvent(LIMBO_CONFIG_UPDATED_EVENT, { detail: normalizedLimbo }));
                 }
               }
+              if (data.slotEngineConfig && typeof data.slotEngineConfig === 'object' && hasSectionChanged('dev_slot_engine', data.slotEngineConfig)) {
+                const normalizedSlot = normalizeSlotEngineConfig(data.slotEngineConfig);
+                if (setJsonIfChanged(SLOT_ENGINE_CONFIG_STORAGE_KEY, normalizedSlot)) {
+                  window.dispatchEvent(new CustomEvent(SLOT_ENGINE_CONFIG_UPDATED_EVENT, { detail: normalizedSlot }));
+                }
+              }
               if (data.userRtpOverrides && typeof data.userRtpOverrides === 'object' && hasSectionChanged('dev_user_rtp', data.userRtpOverrides)) {
                 const normalizedMap = normalizeUserRtpOverridesMap(data.userRtpOverrides);
                 if (setJsonIfChanged(STORAGE_USER_RTP_OVERRIDES_KEY, normalizedMap)) {
@@ -1723,6 +1735,12 @@ export const subscribeToDeveloperControl = (
                 window.dispatchEvent(new CustomEvent(LIMBO_CONFIG_UPDATED_EVENT, { detail: normalizedLimbo }));
               }
             }
+            if (data.slotEngineConfig && typeof data.slotEngineConfig === 'object' && hasSectionChanged('poll_slot_engine', data.slotEngineConfig)) {
+              const normalizedSlot = normalizeSlotEngineConfig(data.slotEngineConfig);
+              if (setJsonIfChanged(SLOT_ENGINE_CONFIG_STORAGE_KEY, normalizedSlot)) {
+                window.dispatchEvent(new CustomEvent(SLOT_ENGINE_CONFIG_UPDATED_EVENT, { detail: normalizedSlot }));
+              }
+            }
             if (data.userRtpOverrides && typeof data.userRtpOverrides === 'object' && hasSectionChanged('poll_user_rtp', data.userRtpOverrides)) {
               const normalizedMap = normalizeUserRtpOverridesMap(data.userRtpOverrides);
               if (setJsonIfChanged(STORAGE_USER_RTP_OVERRIDES_KEY, normalizedMap)) {
@@ -1755,6 +1773,7 @@ export const subscribeToDeveloperControl = (
               futuresMarketConfig: data.futuresMarketConfig,
               pulseIndexConfig: data.pulseIndexConfig,
               limboConfig: data.limboConfig,
+              slotEngineConfig: data.slotEngineConfig,
               userRtpOverrides: data.userRtpOverrides,
               supportConfig: data.supportConfig,
               ...(mergedPollTickets ? { supportTickets: mergedPollTickets } : {}),
@@ -1839,6 +1858,12 @@ export const subscribeToDeveloperControl = (
               const normalized = normalizePulseIndexConfig(data.pulseIndexConfig);
               if (setJsonIfChanged(STORAGE_PULSE_INDEX_CONFIG_KEY, normalized)) {
                 window.dispatchEvent(new CustomEvent(PULSE_INDEX_CONFIG_UPDATED_EVENT, { detail: normalized }));
+              }
+            }
+            if (data.slotEngineConfig && typeof data.slotEngineConfig === 'object') {
+              const normalizedSlot = normalizeSlotEngineConfig(data.slotEngineConfig);
+              if (setJsonIfChanged(SLOT_ENGINE_CONFIG_STORAGE_KEY, normalizedSlot)) {
+                window.dispatchEvent(new CustomEvent(SLOT_ENGINE_CONFIG_UPDATED_EVENT, { detail: normalizedSlot }));
               }
             }
             if (data.userRtpOverrides && typeof data.userRtpOverrides === 'object') {
@@ -2184,6 +2209,7 @@ export const broadcastDeveloperControlGlobally = async (
   if (payload.futuresMarketConfig) sectionTimestamps.futuresMarketConfig = nowTs;
   if (payload.pulseIndexConfig) sectionTimestamps.pulseIndexConfig = nowTs;
   if (payload.limboConfig) sectionTimestamps.limboConfig = nowTs;
+  if (payload.slotEngineConfig) sectionTimestamps.slotEngineConfig = nowTs;
   if (payload.userRtpOverrides) sectionTimestamps.userRtpOverrides = nowTs;
   if (payload.supportConfig) sectionTimestamps.supportConfig = nowTs;
   if (payload.supportTickets) sectionTimestamps.supportTickets = nowTs;
@@ -2334,6 +2360,11 @@ export const broadcastDeveloperControlGlobally = async (
       const normalizedLimbo = normalizeLimboConfig(payload.limboConfig);
       localStorage.setItem(LIMBO_CONFIG_STORAGE_KEY, JSON.stringify(normalizedLimbo));
       window.dispatchEvent(new CustomEvent(LIMBO_CONFIG_UPDATED_EVENT, { detail: normalizedLimbo }));
+    }
+    if (payload.slotEngineConfig && typeof payload.slotEngineConfig === 'object') {
+      const normalizedSlot = normalizeSlotEngineConfig(payload.slotEngineConfig);
+      localStorage.setItem(SLOT_ENGINE_CONFIG_STORAGE_KEY, JSON.stringify(normalizedSlot));
+      window.dispatchEvent(new CustomEvent(SLOT_ENGINE_CONFIG_UPDATED_EVENT, { detail: normalizedSlot }));
     }
     if (payload.userRtpOverrides && typeof payload.userRtpOverrides === 'object') {
       const normalizedMap = normalizeUserRtpOverridesMap(payload.userRtpOverrides);

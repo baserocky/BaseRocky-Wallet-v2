@@ -112,7 +112,7 @@ export const WhitepaperModal: React.FC<WhitepaperModalProps> = ({
   const gameTitles = [
     { name: 'Limbo', maxWin: isId ? '1.000.000×' : '1,000,000×', descId: 'Target pengali instan bebas atur dengan verifikasi hash terbuka.', descEn: 'Instant customizable target multiplier with open hash proof.' },
     { name: 'Chicken Crossing', maxWin: isId ? '123.450×' : '123,450×', descId: 'Laju kelipatan progresif tiap langkah dengan cash-out fleksibel.', descEn: 'Progressive step-by-step multiplier trail with anytime cash-out.' },
-    { name: 'Slot 6×5 (Gates of Rocky)', maxWin: isId ? '10.000×' : '10,000×', descId: 'Grid Scatter-Pays 6×5 beruntun dengan orb pengali petir hingga 500×.', descEn: '6×5 tumbling Scatter-Pays grid with lightning multiplier orbs up to 500×.' },
+    { name: 'Le Rocky (6×5 Slot)', maxWin: isId ? '15.000×' : '15,000×', descId: 'Slot petualangan memancing Cluster-Pays 6×5 dengan fitur Rainbow Hook & pengali hingga 15.000×.', descEn: '6×5 fishing Cluster-Pays adventure slot featuring Rainbow Hook & multipliers up to 15,000×.' },
     { name: 'Plinko', maxWin: '1.000×', descId: 'Papan pin probabilitas berjenjang dengan profil risiko Low, Medium, High.', descEn: 'Multi-row probability peg board with Low, Medium, and High risk modes.' },
     { name: 'Keno', maxWin: '1.000×', descId: 'Pilih 1–10 angka dari matriks 1–40 dengan undian instan SHA-256.', descEn: 'Pick 1–10 tiles on a 1–40 matrix with instant SHA-256 draws.' },
     { name: 'Pulse Index', maxWin: '500×', descId: 'Prediksi arah indeks pergerakan cepat dengan penyelesaian otomatis.', descEn: 'High-frequency directional index prediction with automated settlement.' }
@@ -359,8 +359,8 @@ export const WhitepaperModal: React.FC<WhitepaperModalProps> = ({
                     </h3>
                     <p className="text-xs sm:text-[13px] text-slate-400 leading-relaxed">
                       {isId
-                        ? 'Limbo (1.000.000×), Chicken Crossing (123.450×), Slot 6×5 Gates of Rocky (10.000×), Plinko, Keno, dan Pulse Index dengan dukungan saldo IDR, USDT, EUR, ETH, serta $BROCK.'
-                        : 'Limbo (1,000,000×), Chicken Crossing (123,450×), Slot 6×5 (10,000×), Plinko, Keno, and Pulse Index supporting IDR, USDT, EUR, ETH, and $BROCK.'}
+                        ? 'Limbo (1.000.000×), Chicken Crossing (123.450×), Le Rocky (15.000×), Plinko, Keno, dan Pulse Index dengan dukungan saldo IDR, USDT, EUR, ETH, serta $BROCK.'
+                        : 'Limbo (1,000,000×), Chicken Crossing (123,450×), Le Rocky (15,000×), Plinko, Keno, and Pulse Index supporting IDR, USDT, EUR, ETH, and $BROCK.'}
                     </p>
                   </div>
                 </div>
@@ -937,7 +937,7 @@ export const WhitepaperModal: React.FC<WhitepaperModalProps> = ({
                     </div>
                     <ul className="text-slate-300 space-y-1 list-disc list-inside leading-relaxed">
                       <li>{isId ? 'Futures Perpetual 100× global dengan Order Book on-chain riil, grafik 5d–1j & Smart AI TP/SL.' : 'Global 100× Perpetual Futures with real on-chain Order Books, 5s–1h charts & Smart AI TP/SL.'}</li>
-                      <li>{isId ? '6 gim Rocky Originals (Limbo, Chicken, Slot 6×5, Plinko, Keno, Pulse) & dukungan ID/EN penuh.' : '6 Rocky Originals titles (Limbo, Chicken, Slot 6×5, Plinko, Keno, Pulse) & full ID/EN sync.'}</li>
+                      <li>{isId ? '6 gim Rocky Originals (Limbo, Chicken, Le Rocky, Plinko, Keno, Pulse) & dukungan ID/EN penuh.' : '6 Rocky Originals titles (Limbo, Chicken, Le Rocky, Plinko, Keno, Pulse) & full ID/EN sync.'}</li>
                       <li>{isId ? 'Pasar P2P Rekber Escrow, Saham Tokenized, Pinjaman Kripto, Bot Trading & rilis PWA/APK Android.' : 'P2P Rekber Escrow, Tokenized Stocks, Crypto Loans, Trading Bots & PWA/Android APK.'}</li>
                     </ul>
                   </div>

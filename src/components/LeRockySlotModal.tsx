@@ -22,6 +22,13 @@ import {
   leRockySlotService
 } from '../services/leRockySlotService';
 import { GoldenRevealBadge, LeRockySymbolView, RockyBoatAnimatedScene } from './LeRockySymbols';
+import {
+  CrateClusterCometOverlay,
+  HookLightningBeamsOverlay,
+  IntroAmbientBubbles,
+  RiverLifeLayer,
+  WinFireworksAndCoinsLayer
+} from './LeRockyVfxLayer';
 import { ArcadeGameTarget } from './KenoGameModal';
 import { GameCurrencySelector } from './GameCurrencySelector';
 import { GameBetReceiptData, GameBetReceiptModal } from './GameBetReceiptModal';
@@ -392,6 +399,11 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
   } | null>(null);
   const [celebrationCount, setCelebrationCount] = useState<number>(0);
   const [isCelebratingBoat, setIsCelebratingBoat] = useState<boolean>(false);
+  const [activeClusterCoords, setActiveClusterCoords] = useState<Array<{ col: number; row: number }>>([]);
+  const [hookBeamTargets, setHookBeamTargets] = useState<
+    Array<{ col: number; row: number; tone?: 'gold' | 'cyan' }>
+  >([]);
+  const [riverSplashKey, setRiverSplashKey] = useState<number>(0);
 
   const [isSpinning, setIsSpinning] = useState(false);
   const isSpinningRef = useRef(false);
@@ -658,6 +670,8 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
       setClusterWinPopup(null);
       setWinCelebration(null);
       setIsCelebratingBoat(false);
+      setActiveClusterCoords([]);
+      setHookBeamTargets([]);
       setBannerMessage('');
 
       // Debit stake upfront if not inside free spins
@@ -714,19 +728,30 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
 
       await sleep(Math.round(240 * speedFactor));
 
-      // 2. Play Each Cluster Cascade Step with Floating Win Tag & Board Shake
+      // 2. Play Each Cluster Cascade Step with Golden Comet Sweep, Floating Win Tag & Board Shake
       let runningMult = 0;
       for (let idx = 0; idx < outcome.cascades.length; idx++) {
         if (!mountedRef.current) break;
         const step = outcome.cascades[idx];
         const coordsKeys = new Set(step.explodingCoords.map(p => `${p.col}-${p.row}`));
 
-        // Highlight winning clusters with pulsing electric gold ring
+        // Highlight winning clusters + trace sweeping golden comet trail across matched tiles
         setHighlightSet(coordsKeys);
+        setActiveClusterCoords(step.explodingCoords);
         setIsCelebratingBoat(true);
+        setRiverSplashKey(k => k + 1);
+        if (step.explodingCoords.length >= 6) {
+          setHookBeamTargets(
+            step.explodingCoords.slice(0, 6).map((p, bi) => ({
+              col: p.col,
+              row: p.row,
+              tone: bi % 2 === 0 ? 'gold' : 'cyan'
+            }))
+          );
+        }
         playSfx('cluster_pop', idx);
         NativeBridge.hapticFeedback('light');
-        await sleep(Math.round(310 * speedFactor));
+        await sleep(Math.round(330 * speedFactor));
 
         // Calculate centroid for floating step win tag
         const avgCol =
@@ -738,6 +763,8 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
 
         // Explode & reveal Golden Square beneath + Shake crate + Pop floating tag!
         setHighlightSet(new Set());
+        setActiveClusterCoords([]);
+        setHookBeamTargets([]);
         setExplodingSet(coordsKeys);
         setBoardShake(true);
         setGoldenSquares(step.markedSquaresAfterStep);
@@ -763,15 +790,25 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
       }
 
       setClusterWinPopup(null);
+      setActiveClusterCoords([]);
+      setHookBeamTargets([]);
 
-      // 3. Rainbow Hook Golden Squares Reveal!
+      // 3. Rainbow Hook Golden Squares Reveal with Electric Gold & Cyan Hook Beams!
       if (outcome.rainbowTriggered && outcome.goldenReveals.length > 0) {
         playSfx('rainbow');
         NativeBridge.hapticFeedback('medium');
         setBoardShake(true);
         setIsCelebratingBoat(true);
+        setRiverSplashKey(k => k + 1);
+        setHookBeamTargets(
+          outcome.goldenReveals.map((g, gi) => ({
+            col: g.col,
+            row: g.row,
+            tone: g.revealType === 'clover_mult' || gi % 3 === 1 ? 'cyan' : 'gold'
+          }))
+        );
         setBannerMessage(isId ? 'KAIL PELANGI AKTIF!' : 'RAINBOW HOOK REVEAL!');
-        await sleep(Math.round(340 * speedFactor));
+        await sleep(Math.round(380 * speedFactor));
         setBoardShake(false);
 
         const revealAcc: Record<string, GoldenSquareRevealItem> = {};
@@ -785,6 +822,7 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
         }
 
         setRoundWinDisplay(outcome.payoutAmount);
+        setHookBeamTargets([]);
         await sleep(Math.round(520 * speedFactor));
         setGoldenRevealMap({});
       }
@@ -816,6 +854,7 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
         if (outcome.totalMultiplier >= 3) {
           playSfx('bigwin');
           NativeBridge.hapticFeedback('success');
+          setRiverSplashKey(k => k + 1);
           setBannerMessage(
             outcome.isMaxWin
               ? `MAX WIN ${LE_ROCKY_MAX_WIN_MULT.toLocaleString()}×!`
@@ -840,14 +879,14 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
           }
 
           // Smooth count-up animation for celebration banner
-          const steps = 16;
+          const steps = 18;
           const targetAmt = outcome.payoutAmount;
           for (let s = 1; s <= steps; s++) {
             if (!mountedRef.current) break;
             setCelebrationCount(Number(((targetAmt * s) / steps).toFixed(2)));
             await sleep(Math.max(25, Math.round(45 * speedFactor)));
           }
-          await sleep(Math.round(900 * speedFactor));
+          await sleep(Math.round(1250 * speedFactor));
           if (mountedRef.current) {
             setWinCelebration(null);
           }
@@ -1316,6 +1355,17 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
           className="absolute inset-0 bg-gradient-to-b from-[#072b30]/40 via-transparent to-[#051a20]/70 pointer-events-none z-[2]"
         />
 
+        {/* Living River Trout Leaps & Splash Crowns (visible on Intro & Board) */}
+        {stage !== 'splash' && (
+          <RiverLifeLayer
+            splashBurstKey={riverSplashKey}
+            isCelebrating={isCelebratingBoat || Boolean(winCelebration)}
+          />
+        )}
+
+        {/* Sunlit Rising Bubbles on Intro Stage */}
+        {stage === 'intro' && <IntroAmbientBubbles />}
+
         {/* ============================================================
             STAGE 1: SPLASH LOADING SCREEN (Screenshot 2)
            ============================================================ */}
@@ -1354,7 +1404,7 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
         )}
 
         {/* ============================================================
-            STAGE 2: BONUS BOUNTY / HIDDEN EPIC INTRO CARD (Screenshot 3)
+            STAGE 2: BONUS BOUNTY / HIDDEN EPIC INTRO CARD (Video Intro)
            ============================================================ */}
         {stage === 'intro' && (
           <div
@@ -1369,20 +1419,20 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
               >
                 LE ROCKY
               </div>
-              <div className="mt-1.5 px-4 py-1 rounded-full bg-[#e11d48] border-2 border-[#4c0519] shadow-lg flex items-center gap-1.5">
+              <div className="mt-1.5 px-4 py-1 rounded-full bg-[#e11d48] border-2 border-[#4c0519] shadow-[0_6px_16px_rgba(225,29,72,0.55)] flex items-center gap-1.5">
                 <span className="text-[11px] font-black tracking-wider text-white uppercase">
                   VOLATILITY
                 </span>
-                <span className="flex items-center text-yellow-300 text-xs">
+                <span className="flex items-center text-yellow-300 text-xs drop-shadow">
                   ⚡⚡⚡⚡⚡
                 </span>
               </div>
             </div>
 
             {/* Center Amber Tackle Bucket + Hidden Epic Starburst Badge */}
-            <div className="relative w-[270px] sm:w-[300px] my-auto">
+            <div className="relative w-[275px] sm:w-[305px] my-auto animate-float-slow">
               {/* Cyan Starburst Sticker */}
-              <div className="absolute -top-3 -right-2 z-20 px-3 py-2 rounded-2xl bg-[#22d3ee] border-[3px] border-[#082f49] shadow-xl rotate-6">
+              <div className="absolute -top-3 -right-2 z-20 px-3 py-2 rounded-2xl bg-[#22d3ee] border-[3px] border-[#082f49] shadow-[0_8px_20px_rgba(34,211,238,0.5)] rotate-6">
                 <div className="text-[10px] font-black leading-none text-[#082f49] uppercase">
                   {introMode === 'bonus_bounty' ? 'FREE SPINS' : 'HIDDEN'}
                 </div>
@@ -1391,13 +1441,14 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
                 </div>
               </div>
 
-              <div className="relative rounded-3xl overflow-hidden border-[4px] border-[#2e1608] shadow-[0_16px_40px_rgba(0,0,0,0.65)] bg-[#113d3f]">
+              <div className="relative rounded-3xl overflow-hidden border-[4px] border-[#fde047]/80 shadow-[0_16px_44px_rgba(0,0,0,0.68),0_0_24px_rgba(52,211,153,0.4)] bg-[#113d3f]">
                 <img
                   src={bonusBucketImg}
                   alt="Bonus Bounty Bucket"
                   className="w-full aspect-square object-cover"
                 />
-                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#3b1506] via-[#5c2309]/95 to-transparent px-4 pt-6 pb-4">
+                <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/20 to-transparent animate-gold-shimmer pointer-events-none" />
+                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#3b1506] via-[#5c2309]/92 to-transparent px-4 pt-6 pb-4">
                   <div className="text-lg sm:text-xl font-black tracking-wide text-[#fde047] uppercase drop-shadow-[0_2px_0_#1e0a02]">
                     {introMode === 'hidden_epic' ? 'HIDDEN EPIC BONUS' : 'BONUS BOUNTY'}
                   </div>
@@ -1410,11 +1461,11 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
               </div>
             </div>
 
-            {/* Flashing Cartoon Continue Text */}
+            {/* Bright Glowing Gold-Outlined Continue Text */}
             <div className="pb-3">
               <div
-                className="font-poster-display text-xl sm:text-2xl font-black uppercase tracking-wide text-[#fef08a] drop-shadow-[0_3px_0_#1c0d02] animate-pulse"
-                style={{ WebkitTextStroke: '1.5px #1c0d02' }}
+                className="font-poster-display text-2xl sm:text-[28px] font-black uppercase tracking-wider text-[#fef08a] drop-shadow-[0_0_16px_rgba(250,204,21,0.95)] animate-pulse"
+                style={{ WebkitTextStroke: '1.6px #1c0d02' }}
               >
                 {isId ? 'KLIK UNTUK MELANJUTKAN' : 'CLICK TO CONTINUE'}
               </div>
@@ -1579,8 +1630,22 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
                     </div>
                   )}
 
-                  {/* Inner 6x5 Grid Container */}
-                  <div className="grid grid-cols-6 gap-[2px] bg-[#1e0e06] p-1 rounded-xl border-2 border-[#2d1407] overflow-hidden">
+                  {/* Inner 6x5 Grid Container + Video-Style Comet Trails & Hook Lightning Overlay */}
+                  <div className="relative grid grid-cols-6 gap-[2px] bg-[#1e0e06] p-1 rounded-xl border-2 border-[#2d1407] overflow-visible">
+                    {activeClusterCoords.length >= 2 && (
+                      <CrateClusterCometOverlay
+                        coords={activeClusterCoords}
+                        cols={LE_ROCKY_COLS}
+                        rows={LE_ROCKY_ROWS}
+                      />
+                    )}
+                    {hookBeamTargets.length > 0 && (
+                      <HookLightningBeamsOverlay
+                        targets={hookBeamTargets}
+                        cols={LE_ROCKY_COLS}
+                        rows={LE_ROCKY_ROWS}
+                      />
+                    )}
                     {Array.from({ length: LE_ROCKY_ROWS }).map((_, r) =>
                       Array.from({ length: LE_ROCKY_COLS }).map((__, c) => {
                         const sym = grid[c]?.[r] || '10';
@@ -1821,48 +1886,54 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
         )}
 
         {/* ============================================================
-            WIN / BIG CATCH SUNBURST CELEBRATION OVERLAY
+            WIN / MEGA WIN FIREWORKS, COIN FOUNTAIN & COMIC CELEBRATION
            ============================================================ */}
         {winCelebration && stage === 'board' && (
           <div
             onClick={() => setWinCelebration(null)}
-            className="absolute inset-0 z-30 bg-black/60 backdrop-blur-[2px] flex flex-col items-center justify-center p-4 cursor-pointer animate-fade-in"
+            className="absolute inset-0 z-30 bg-black/28 flex flex-col items-center justify-center p-4 cursor-pointer"
           >
-            {/* Spinning Sunrays Behind Celebration */}
-            <div className="relative flex flex-col items-center justify-center text-center">
+            {/* Blooming Fireworks Above Crate + Erupting Spinning Coin Fountain */}
+            <WinFireworksAndCoinsLayer active={true} tier={winCelebration.tier} />
+
+            {/* Floating Comic 3D Gold MEGA WIN / BIG CATCH Banner (Lets Board & Cheering Rocky Show Through!) */}
+            <div className="relative z-30 flex flex-col items-center justify-center text-center mt-6 animate-mega-win-slam">
               <div
                 aria-hidden="true"
-                className="w-64 h-64 rounded-full opacity-45 animate-sunray-spin pointer-events-none absolute"
+                className="w-72 h-72 rounded-full opacity-55 animate-sunray-spin pointer-events-none absolute"
                 style={{
                   background:
-                    'repeating-conic-gradient(from 0deg, rgba(250,204,21,0.7) 0deg 15deg, transparent 15deg 30deg)'
+                    'repeating-conic-gradient(from 0deg, rgba(250,204,21,0.75) 0deg 14deg, transparent 14deg 28deg)'
                 }}
               />
-              <div className="relative z-10 px-6 py-4 rounded-3xl bg-gradient-to-b from-[#3f1c06]/95 via-[#271003]/95 to-[#160801]/95 border-[3px] border-[#facc15] shadow-[0_0_40px_rgba(250,204,21,0.75)] animate-multiplier-pop">
-                <div className="text-xs font-black tracking-[0.2em] text-[#22d3ee] uppercase">
-                  {winCelebration.tier === 'epic'
-                    ? isId
-                      ? 'TANGKAPAN EPIK!!'
-                      : 'EPIC CATCH!!'
-                    : winCelebration.tier === 'mega'
-                    ? isId
-                      ? 'TANGKAPAN MEGA!'
-                      : 'MEGA CATCH!'
-                    : isId
-                    ? 'TANGKAPAN BESAR!'
-                    : 'BIG CATCH!'}
-                </div>
-                <div
-                  className="font-poster-display text-4xl sm:text-5xl font-black text-[#fde047] drop-shadow-[0_3px_0_#451a03] tabular-nums mt-1"
-                  style={{ WebkitTextStroke: '1.5px #2e1002' }}
-                >
-                  {formatMoney(celebrationCount || winCelebration.amount)}
-                </div>
-                <div className="mt-1.5 inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-[#facc15] text-[#291001] text-xs font-black tabular-nums">
-                  <span>{winCelebration.multiplier}×</span>
-                  <span>·</span>
-                  <span>{isId ? 'KETUK LANJUT' : 'TAP TO CONTINUE'}</span>
-                </div>
+              <div
+                className="relative z-10 font-poster-display text-5xl sm:text-6xl font-black uppercase tracking-tight leading-none text-transparent bg-clip-text bg-gradient-to-b from-[#fef9c3] via-[#facc15] to-[#d97706] drop-shadow-[0_5px_0_#451a03]"
+                style={{ WebkitTextStroke: '2.2px #2e1002' }}
+              >
+                {winCelebration.tier === 'epic'
+                  ? isId
+                    ? 'EPIC WIN!'
+                    : 'EPIC WIN!'
+                  : winCelebration.tier === 'mega'
+                  ? 'MEGA WIN'
+                  : 'BIG WIN'}
+              </div>
+
+              <div
+                className="relative z-10 font-poster-display text-3xl sm:text-4xl font-black text-white drop-shadow-[0_4px_0_#1c0d02] tabular-nums mt-0.5"
+                style={{ WebkitTextStroke: '1.6px #2e1002' }}
+              >
+                {formatMoney(celebrationCount || winCelebration.amount)}
+              </div>
+
+              <div className="relative z-10 mt-3 px-5 py-1.5 rounded-full bg-gradient-to-b from-[#3b2109]/95 to-[#1c0d03]/95 border-2 border-[#facc15] shadow-[0_6px_20px_rgba(250,204,21,0.65)] flex items-center gap-2 text-xs font-black tabular-nums">
+                <span className="text-[#fde047] uppercase tracking-wider">
+                  {isId ? 'WIN' : 'WIN'}
+                </span>
+                <span className="text-white text-sm">
+                  {formatMoney(winCelebration.amount)}
+                </span>
+                <span className="text-[#22d3ee]">· {winCelebration.multiplier}×</span>
               </div>
             </div>
           </div>

@@ -379,7 +379,7 @@ export const RockyBoatAnimatedScene: React.FC<{
         </linearGradient>
       </defs>
 
-      {/* Water Ripples & Wake Around Boat */}
+      {/* Water Ripples, Wake & Comic Celebration Splashes Around Boat */}
       <ellipse
         cx="165"
         cy="196"
@@ -388,7 +388,7 @@ export const RockyBoatAnimatedScene: React.FC<{
         fill="none"
         stroke="#67e8f9"
         strokeWidth="2.5"
-        opacity="0.5"
+        opacity="0.55"
         className="animate-water-ripple"
       />
       <path
@@ -397,8 +397,32 @@ export const RockyBoatAnimatedScene: React.FC<{
         stroke="#a5f3fc"
         strokeWidth="3"
         strokeLinecap="round"
-        opacity="0.7"
+        opacity="0.75"
       />
+      {(isCelebrating || isSpinning) && (
+        <g className="animate-water-splash-crown" style={{ transformOrigin: '165px 190px' }}>
+          {/* Bow Left Comic Splash */}
+          <path
+            d="M36 184 Q20 164 12 172 Q22 176 28 189 M44 179 Q36 154 24 160 Q35 166 40 183"
+            fill="none"
+            stroke="#e0f2fe"
+            strokeWidth="4.5"
+            strokeLinecap="round"
+          />
+          <circle cx="10" cy="164" r="3.5" fill="#ffffff" />
+          <circle cx="23" cy="151" r="2.8" fill="#bae6fd" />
+          {/* Stern Right Comic Splash */}
+          <path
+            d="M286 182 Q302 158 312 167 Q301 172 294 186 M276 177 Q288 148 299 156 Q288 164 282 180"
+            fill="none"
+            stroke="#e0f2fe"
+            strokeWidth="4.5"
+            strokeLinecap="round"
+          />
+          <circle cx="313" cy="158" r="3.5" fill="#ffffff" />
+          <circle cx="298" cy="146" r="3" fill="#bae6fd" />
+        </g>
+      )}
 
       {/* Wooden Rowboat Hull (Back Rim) */}
       <path
@@ -481,16 +505,30 @@ export const RockyBoatAnimatedScene: React.FC<{
         <polygon points="145,52 138,34 157,43" fill="#ea580c" stroke="#160a03" strokeWidth="3.4" strokeLinejoin="round" />
         <polygon points="204,52 211,34 192,43" fill="#ea580c" stroke="#160a03" strokeWidth="3.4" strokeLinejoin="round" />
 
-        {/* Fierce Cool Eyes & Brows */}
-        <circle cx="163" cy="67" r="4.5" fill="#ffffff" stroke="#160a03" strokeWidth="2.2" />
-        <circle cx="164" cy="67" r="2.2" fill="#0f172a" />
-        <circle cx="187" cy="67" r="4.5" fill="#ffffff" stroke="#160a03" strokeWidth="2.2" />
-        <circle cx="186" cy="67" r="2.2" fill="#0f172a" />
-        <path d="M155 59 L169 63" stroke="#160a03" strokeWidth="3.5" strokeLinecap="round" />
-        <path d="M195 59 L181 63" stroke="#160a03" strokeWidth="3.5" strokeLinecap="round" />
+        {/* Eyes & Brows (Cheerful Sparkle Eyes on Celebration!) */}
+        {isCelebrating ? (
+          <>
+            <path d="M157 68 Q163 60 169 68" fill="none" stroke="#160a03" strokeWidth="3.4" strokeLinecap="round" />
+            <path d="M181 68 Q187 60 193 68" fill="none" stroke="#160a03" strokeWidth="3.4" strokeLinecap="round" />
+            <circle cx="151" cy="76" r="4" fill="#fb7185" opacity="0.55" />
+            <circle cx="199" cy="76" r="4" fill="#fb7185" opacity="0.55" />
+          </>
+        ) : (
+          <>
+            <circle cx="163" cy="67" r="4.5" fill="#ffffff" stroke="#160a03" strokeWidth="2.2" />
+            <circle cx="164" cy="67" r="2.2" fill="#0f172a" />
+            <circle cx="187" cy="67" r="4.5" fill="#ffffff" stroke="#160a03" strokeWidth="2.2" />
+            <circle cx="186" cy="67" r="2.2" fill="#0f172a" />
+            <path d="M155 59 L169 63" stroke="#160a03" strokeWidth="3.5" strokeLinecap="round" />
+            <path d="M195 59 L181 63" stroke="#160a03" strokeWidth="3.5" strokeLinecap="round" />
+          </>
+        )}
 
-        {/* Nose & Thick Handlebar Mustache */}
+        {/* Nose, Smile & Handlebar Mustache */}
         <ellipse cx="175" cy="74" rx="5.5" ry="4" fill="#160a03" />
+        {isCelebrating && (
+          <path d="M167 86 Q175 95 183 86 Z" fill="#e11d48" stroke="#160a03" strokeWidth="2" />
+        )}
         <path
           d="M175 78 C166 78 158 87 151 82 C155 91 168 89 175 83 C182 89 195 91 199 82 C192 87 184 78 175 78 Z"
           fill="#29170b"
@@ -518,22 +556,44 @@ export const RockyBoatAnimatedScene: React.FC<{
         <path d="M158 34 L164 46" stroke="#ef4444" strokeWidth="3" strokeLinecap="round" />
         <circle cx="187" cy="43" r="3.5" fill="#22d3ee" stroke="#160a03" strokeWidth="2" />
 
-        {/* Left Arm Reaching for Rod */}
-        <path
-          d="M196 108 Q210 124 195 138"
-          fill="none"
-          stroke="#fb923c"
-          strokeWidth="12"
-          strokeLinecap="round"
-        />
-        <path
-          d="M196 108 Q210 124 195 138"
-          fill="none"
-          stroke="#160a03"
-          strokeWidth="3.5"
-          strokeLinecap="round"
-        />
-        <circle cx="195" cy="138" r="6.5" fill="#fef3c7" stroke="#160a03" strokeWidth="3" />
+        {/* Right / Left Arm: Raises Cheer Fist on Celebration, Holds Rod Otherwise */}
+        {isCelebrating ? (
+          <g>
+            <path
+              d="M152 108 Q132 88 124 68"
+              fill="none"
+              stroke="#fb923c"
+              strokeWidth="12"
+              strokeLinecap="round"
+            />
+            <path
+              d="M152 108 Q132 88 124 68"
+              fill="none"
+              stroke="#160a03"
+              strokeWidth="3.5"
+              strokeLinecap="round"
+            />
+            <circle cx="123" cy="64" r="7.5" fill="#fef3c7" stroke="#160a03" strokeWidth="3" />
+          </g>
+        ) : (
+          <g>
+            <path
+              d="M196 108 Q210 124 195 138"
+              fill="none"
+              stroke="#fb923c"
+              strokeWidth="12"
+              strokeLinecap="round"
+            />
+            <path
+              d="M196 108 Q210 124 195 138"
+              fill="none"
+              stroke="#160a03"
+              strokeWidth="3.5"
+              strokeLinecap="round"
+            />
+            <circle cx="195" cy="138" r="6.5" fill="#fef3c7" stroke="#160a03" strokeWidth="3" />
+          </g>
+        )}
       </g>
 
       {/* Wooden Rowboat Front Gunwale (Overlaps Lower Boots cleanly!) */}
@@ -577,6 +637,17 @@ export const RockyBoatAnimatedScene: React.FC<{
           strokeWidth="3.5"
           strokeLinecap="round"
         />
+        {/* Golden Energy Spark at Rod Tip when Active */}
+        {(isCelebrating || isSpinning) && (
+          <circle
+            cx="274"
+            cy="44"
+            r="7"
+            fill="#fde047"
+            opacity="0.85"
+            className="animate-ping"
+          />
+        )}
         {/* Reel Spinner */}
         <circle cx="188" cy="128" r="8" fill="#eab308" stroke="#160a03" strokeWidth="3" />
         <circle cx="188" cy="128" r="3" fill="#160a03" />
@@ -604,7 +675,7 @@ export const RockyBoatAnimatedScene: React.FC<{
           <path
             d="M274 128 L274 146 C274 155 262 155 261 146 L264 143"
             fill="none"
-            stroke="#f8fafc"
+            stroke={isCelebrating ? '#fde047' : '#f8fafc'}
             strokeWidth="2.6"
             strokeLinecap="round"
           />

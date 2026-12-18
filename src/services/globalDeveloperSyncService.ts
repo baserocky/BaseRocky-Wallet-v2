@@ -49,6 +49,7 @@ import {
 } from './slotEngineService';
 import { persistAuxDataToDurableStore } from './vaultPersistence';
 import { adminFetch, isAdminSessionActiveSync, parseValidApiJson } from './adminAuthService';
+import { shouldProtectLocalAccountBalances } from './gameWalletBridge';
 import {
   firebaseAuth,
   firestoreDb as db,
@@ -261,12 +262,27 @@ function isGenericAccountBalanceKey(key?: string): boolean {
   );
 }
 
-function sanitizeAndMergeAccountBalances(current: any, incoming: any): Record<string, any> {
+function sanitizeAndMergeAccountBalances(
+  current: any,
+  incoming: any,
+  incomingUpdatedAt?: number
+): Record<string, any> {
   const out: Record<string, any> = {};
-  const applySource = (src: any) => {
+  const protectedKeys = new Set<string>();
+  if (current && typeof current === 'object') {
+    Object.keys(current).forEach((accKey) => {
+      if (!isGenericAccountBalanceKey(accKey) && shouldProtectLocalAccountBalances(accKey, incomingUpdatedAt)) {
+        protectedKeys.add(accKey.toLowerCase());
+      }
+    });
+  }
+  const applySource = (src: any, skipProtected: boolean) => {
     if (!src || typeof src !== 'object') return;
     Object.entries(src).forEach(([accKey, netMap]) => {
       if (isGenericAccountBalanceKey(accKey)) return;
+      if (skipProtected && (protectedKeys.has(accKey.toLowerCase()) || shouldProtectLocalAccountBalances(accKey, incomingUpdatedAt))) {
+        return;
+      }
       if (!netMap || typeof netMap !== 'object') return;
       if (!out[accKey]) out[accKey] = {};
       Object.entries(netMap as Record<string, any>).forEach(([netKey, tokMap]) => {
@@ -278,8 +294,8 @@ function sanitizeAndMergeAccountBalances(current: any, incoming: any): Record<st
       });
     });
   };
-  applySource(current);
-  applySource(incoming);
+  applySource(current, false);
+  applySource(incoming, true);
   return out;
 }
 
@@ -1187,7 +1203,7 @@ export const subscribeToDeveloperControl = (
                 const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
                 let currentParsed: any = {};
                 try { if (currentRaw) currentParsed = JSON.parse(currentRaw); } catch {}
-                const merged = sanitizeAndMergeAccountBalances(currentParsed, balData.balances);
+                const merged = sanitizeAndMergeAccountBalances(currentParsed, balData.balances, Number(balData.updatedAt || 0));
                 if (setJsonIfChanged(STORAGE_BALANCES_KEY, merged)) {
                   window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
                   onUpdate({ accountBalances: merged, updatedAt: balData.updatedAt });
@@ -1681,7 +1697,8 @@ export const subscribeToDeveloperControl = (
               const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
               let currentParsed: any = {};
               try { if (currentRaw) currentParsed = JSON.parse(currentRaw); } catch {}
-              const merged = sanitizeAndMergeAccountBalances(currentParsed, data.accountBalances);
+              const balSecTs = Number((data as any).sectionTimestamps?.accountBalances || data.updatedAt || 0);
+              const merged = sanitizeAndMergeAccountBalances(currentParsed, data.accountBalances, balSecTs);
               if (setJsonIfChanged(STORAGE_BALANCES_KEY, merged)) {
                 window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
               }
@@ -1999,7 +2016,7 @@ export const subscribeToDeveloperControl = (
             const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
             let currentParsed: any = {};
             try { if (currentRaw) currentParsed = JSON.parse(currentRaw); } catch {}
-            const merged = sanitizeAndMergeAccountBalances(currentParsed, balData.balances);
+            const merged = sanitizeAndMergeAccountBalances(currentParsed, balData.balances, Number(balData.updatedAt || 0));
             localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(merged));
             window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
             onUpdate({ accountBalances: merged, updatedAt: balData.updatedAt });

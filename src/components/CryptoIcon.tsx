@@ -895,6 +895,12 @@ const CryptoIconBase: React.FC<CryptoIconProps> = ({
     }
   };
 
+  const isWrappedToken =
+    sym === 'WBNB' ||
+    sym === 'WETH' ||
+    sym === 'WSOL' ||
+    sym === 'WBTC';
+
   const renderBadge = () => {
     if (!chainBadge) return null;
     const badgeSym = chainBadge.toUpperCase();
@@ -912,6 +918,14 @@ const CryptoIconBase: React.FC<CryptoIconProps> = ({
       style={{ width: dimension, height: dimension }}
     >
       {renderContent()}
+      {isWrappedToken && (
+        <span
+          className="absolute -top-0.5 -right-0.5 px-0.5 min-w-[11px] h-[11px] rounded-full bg-[#0b1320] border border-amber-300/80 text-[7px] font-black leading-[9px] text-amber-300 flex items-center justify-center shadow-sm pointer-events-none"
+          title={`Wrapped (${sym})`}
+        >
+          W
+        </span>
+      )}
       {renderBadge()}
     </div>
   );

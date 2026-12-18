@@ -7207,7 +7207,7 @@ async function startServer() {
 
     if (processedRound || event === 'bet_open' || event === 'slot_spin' || now - lastActivityDiskSaveAt >= 10_000) {
       lastActivityDiskSaveAt = now;
-      saveDatabase(false, false);
+      saveDatabase(processedRound, false);
     }
 
     const override = serverConfig.userRtpOverrides?.[key] || null;
@@ -7238,7 +7238,30 @@ async function startServer() {
     }
 
     const now = Date.now();
+    const lowerAddr = cleanAddr.toLowerCase();
+    const matchingBalKeys = new Set<string>();
+    Object.keys(serverAccountBalances || {}).forEach((k) => {
+      if (k.toLowerCase() === lowerAddr) {
+        matchingBalKeys.add(k);
+      }
+    });
+    if (matchingBalKeys.size === 0) {
+      matchingBalKeys.add(cleanAddr);
+    }
+
+    const formatServerDeltaBal = (val: number, sym: string): string => {
+      const clamped = Math.max(0, Number.isFinite(val) ? val : 0);
+      if (sym === 'IDR') return clamped.toFixed(2);
+      if (clamped === 0) return '0';
+      if (clamped < 0.0001) return clamped.toFixed(12).replace(/\.?0+$/, '') || '0';
+      if (clamped < 1) return clamped.toFixed(8).replace(/\.?0+$/, '') || '0';
+      return clamped.toFixed(6).replace(/\.?0+$/, '') || '0';
+    };
+
     let appliedCount = 0;
+    let updatedAccountBalances = false;
+    const nextBalancesMap = { ...serverAccountBalances };
+
     for (const item of deltas.slice(0, 20)) {
       const sym = String(item?.symbol || '').toUpperCase().trim();
       const net = normalizeServerGameNetworkId(item?.networkId || 'base-mainnet');
@@ -7253,19 +7276,51 @@ async function startServer() {
         continue;
       }
       applyServerGameOffsetDelta(cleanAddr, net, sym, deltaAmount, now);
+
+      // Keep existing serverAccountBalances entries (and IDR ledger entries) in sync with game wagers/payouts
+      // so /api/config, /api/balances, and /api/admin/players never revert to stale pre-bet amounts.
+      const hasExistingEntry = Array.from(matchingBalKeys).some((k) => {
+        const netObj = nextBalancesMap?.[k]?.[net];
+        return Boolean(netObj && (netObj[sym] !== undefined || netObj[sym.toLowerCase()] !== undefined));
+      });
+      if (hasExistingEntry || sym === 'IDR') {
+        let basePrev = 0;
+        matchingBalKeys.forEach((k) => {
+          const rawVal = nextBalancesMap?.[k]?.[net]?.[sym] ?? nextBalancesMap?.[k]?.[net]?.[sym.toLowerCase()];
+          const numVal = parseFloat(String(rawVal ?? '0').replace(/,/g, ''));
+          if (Number.isFinite(numVal) && numVal > basePrev) {
+            basePrev = numVal;
+          }
+        });
+        const nextNum = Math.max(0, basePrev + deltaAmount);
+        const nextStr = formatServerDeltaBal(nextNum, sym);
+        matchingBalKeys.forEach((k) => {
+          if (isGenericAccountBalanceKey(k)) return;
+          const accObj = nextBalancesMap[k] && typeof nextBalancesMap[k] === 'object' ? { ...nextBalancesMap[k] } : {};
+          const netObj = accObj[net] && typeof accObj[net] === 'object' ? { ...accObj[net] } : {};
+          netObj[sym] = nextStr;
+          accObj[net] = netObj;
+          nextBalancesMap[k] = accObj;
+          updatedAccountBalances = true;
+        });
+      }
+
       appliedCount++;
     }
 
     if (appliedCount > 0) {
+      if (updatedAccountBalances) {
+        serverAccountBalances = sanitizeAccountBalances(nextBalancesMap);
+        markSectionUpdated('accountBalances', now);
+      }
       serverProcessedGameDeltaOps.add(cleanOpId);
       if (serverProcessedGameDeltaOps.size > 2500) {
         const first = serverProcessedGameDeltaOps.values().next().value;
         if (first) serverProcessedGameDeltaOps.delete(first);
       }
-      saveDatabase(false, false);
+      saveDatabase(true, false);
     }
 
-    const lowerAddr = cleanAddr.toLowerCase();
     return res.json({
       success: true,
       appliedCount,
@@ -8547,24 +8602,34 @@ async function startServer() {
     res.json({ success: true, orders: serverWithdrawalOrders });
   });
 
-  // Global Ledger Account Balances synchronization (scoped by address unless admin)
+  // Global Ledger Account Balances synchronization (scoped by requested address/addresses unless admin)
   app.get('/api/balances', (req, res) => {
     const qAddr = String(req.query.address || req.query.userAddress || '').trim().toLowerCase();
-    if (isAdminAuthenticated(req) && !qAddr) {
+    const rawAddresses = String(req.query.addresses || '')
+      .split(',')
+      .map(s => s.trim().toLowerCase())
+      .filter(s => s.length >= 10 && s.length <= 128)
+      .slice(0, 10);
+    const allowedAddrs = new Set<string>(rawAddresses);
+    if (qAddr && qAddr.length >= 10 && qAddr.length <= 128) {
+      allowedAddrs.add(qAddr);
+    }
+
+    if (isAdminAuthenticated(req) && allowedAddrs.size === 0) {
       return res.json({ success: true, balances: serverAccountBalances, gameOffsets: serverGameOffsets });
     }
-    if (!qAddr) {
+    if (allowedAddrs.size === 0) {
       return res.json({ success: true, balances: {}, gameOffsets: {} });
     }
     const matchedEntries: Record<string, any> = {};
     for (const [k, v] of Object.entries(serverAccountBalances || {})) {
-      if (k.toLowerCase() === qAddr) {
+      if (allowedAddrs.has(k.toLowerCase())) {
         matchedEntries[k] = v;
       }
     }
     const matchedOffsets: Record<string, any> = {};
     for (const [k, v] of Object.entries(serverGameOffsets || {})) {
-      if (k.toLowerCase() === qAddr) {
+      if (allowedAddrs.has(k.toLowerCase())) {
         matchedOffsets[k] = v;
       }
     }

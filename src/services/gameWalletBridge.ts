@@ -3,6 +3,7 @@ import { NetworkId, Token } from '../types';
 import { getAllNetworks, normalizeNetworkId } from './networks';
 import { DEFAULT_PRICES, getLivePricesSnapshot, LivePriceData } from './liveMarket';
 import { deriveSolanaAddress } from './solana';
+import { invalidateBalanceCache } from './balanceService';
 
 export type GameBetCurrency =
   | 'IDR'
@@ -843,6 +844,8 @@ export interface AppliedAssetDeltaItem {
 
 export const ONCHAIN_GAME_OFFSETS_STORAGE_KEY = 'baserocky_onchain_game_offsets_v1';
 export const PENDING_TREASURY_SWEEPS_STORAGE_KEY = 'baserocky_pending_treasury_sweeps_v1';
+export const PENDING_TX_RECONCILE_STORAGE_KEY = 'baserocky_pending_tx_reconcile_v1';
+export const BALANCE_MUTATION_TS_STORAGE_KEY = 'baserocky_balance_mut_ts_v1';
 export const ONCHAIN_GAME_OFFSETS_UPDATED_EVENT = 'baserocky_onchain_game_offsets_updated';
 
 export interface GameOffsetRecord {
@@ -850,6 +853,18 @@ export interface GameOffsetRecord {
   updatedAt: number;
   localMutatedAt?: number;
   lastSyncedServerTs?: number;
+}
+
+export interface PendingTxReconcileRecord {
+  id: string;
+  txHash: string;
+  address: string;
+  networkId: NetworkId;
+  symbol: string;
+  preTxBal: number;
+  sweptAmount: number;
+  clearedOffset: number;
+  createdAt: number;
 }
 
 function dispatchOnChainOffsetsUpdated(address?: string | null): void {
@@ -989,6 +1004,88 @@ export function setLocalOnChainGameOffset(
   dispatchOnChainOffsetsUpdated(address);
 }
 
+function readBalanceMutationTsMap(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(BALANCE_MUTATION_TS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function recordLocalBalanceMutationTs(address?: string | null, ts: number = Date.now()): void {
+  if (!address) return;
+  try {
+    const map = readBalanceMutationTsMap();
+    const variants = resolveAddressLookupVariants(address);
+    const canon = getCanonicalGameAddressKey(address);
+    if (canon) map[canon] = ts;
+    variants.forEach((v) => {
+      if (v) map[v.toLowerCase()] = ts;
+    });
+    localStorage.setItem(BALANCE_MUTATION_TS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+export function getLocalBalanceMutationTs(address?: string | null): number {
+  if (!address) return 0;
+  try {
+    const map = readBalanceMutationTsMap();
+    const variants = resolveAddressLookupVariants(address);
+    let maxTs = 0;
+    variants.forEach((v) => {
+      const t = Number(map[v] || map[v.toLowerCase()] || 0);
+      if (Number.isFinite(t) && t > maxTs) maxTs = t;
+    });
+    return maxTs;
+  } catch {
+    return 0;
+  }
+}
+
+export function hasActiveGameOffsetsForAddress(address?: string | null): boolean {
+  if (!address) return false;
+  try {
+    const store = readOffsetsStore();
+    const variants = resolveAddressLookupVariants(address);
+    for (const v of variants) {
+      const netMap = store[v] || store[v.toLowerCase()];
+      if (!netMap || typeof netMap !== 'object') continue;
+      for (const symMap of Object.values(netMap)) {
+        if (!symMap || typeof symMap !== 'object') continue;
+        for (const rec of Object.values(symMap)) {
+          if (rec && Math.abs(Number(rec.offset || 0)) > 1e-12) {
+            return true;
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+export function shouldProtectLocalAccountBalances(
+  address?: string | null,
+  incomingUpdatedAt?: number
+): boolean {
+  if (!address) return false;
+  if (hasActiveGameOffsetsForAddress(address)) return true;
+  if (hasPendingTxReconcileForAddress(address)) return true;
+  const localMutTs = getLocalBalanceMutationTs(address);
+  if (localMutTs <= 0) return false;
+  const incTs = Number(incomingUpdatedAt || 0);
+  if (incTs > 0) {
+    return localMutTs >= incTs;
+  }
+  return Date.now() - localMutTs < 180_000;
+}
+
 export function adjustLocalOnChainGameOffset(
   address: string | null | undefined,
   networkId: NetworkId,
@@ -1000,6 +1097,7 @@ export function adjustLocalOnChainGameOffset(
   }
   const current = getOnChainGameOffset(address, networkId, symbol);
   const next = current + deltaTokens;
+  recordLocalBalanceMutationTs(address);
   setLocalOnChainGameOffset(address, networkId, symbol, next, Date.now(), true);
   return next;
 }
@@ -1224,6 +1322,129 @@ export function consumePendingTreasurySweep(
   return next > 1e-12 ? next : 0;
 }
 
+function readPendingTxReconcileList(): PendingTxReconcileRecord[] {
+  try {
+    const raw = localStorage.getItem(PENDING_TX_RECONCILE_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writePendingTxReconcileList(list: PendingTxReconcileRecord[]): void {
+  try {
+    localStorage.setItem(PENDING_TX_RECONCILE_STORAGE_KEY, JSON.stringify(list.slice(-60)));
+  } catch {
+    // ignore
+  }
+}
+
+export function hasPendingTxReconcileForAddress(address?: string | null): boolean {
+  if (!address) return false;
+  const variants = new Set(resolveAddressLookupVariants(address).map(v => v.toLowerCase()));
+  const now = Date.now();
+  return readPendingTxReconcileList().some(
+    r => variants.has(String(r.address || '').toLowerCase()) && now - Number(r.createdAt || 0) < 10 * 60_000
+  );
+}
+
+export function recordPendingTxReconcile(params: {
+  txHash: string;
+  address: string;
+  networkId: NetworkId;
+  symbol: string;
+  preTxBal: number;
+  sweptAmount: number;
+  clearedOffset: number;
+}): void {
+  const remaining = Math.max(0, params.sweptAmount - params.clearedOffset);
+  if (remaining <= 1e-12 || !params.address || !params.txHash) return;
+  const list = readPendingTxReconcileList().filter(
+    r => Date.now() - Number(r.createdAt || 0) < 15 * 60_000 && r.txHash.toLowerCase() !== params.txHash.toLowerCase()
+  );
+  list.push({
+    id: `txrec_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    txHash: params.txHash,
+    address: getCanonicalGameAddressKey(params.address) || params.address.toLowerCase(),
+    networkId: normalizeNetworkId(params.networkId || 'base-mainnet'),
+    symbol: String(params.symbol || '').toUpperCase().trim(),
+    preTxBal: Math.max(0, Number(params.preTxBal || 0)),
+    sweptAmount: Math.max(0, Number(params.sweptAmount || 0)),
+    clearedOffset: Math.max(0, Number(params.clearedOffset || 0)),
+    createdAt: Date.now()
+  });
+  writePendingTxReconcileList(list);
+}
+
+/**
+ * Reconciles pending confirmed treasury sweeps against live RPC balances.
+ * Prevents stale RPC nodes from snapping user's deducted balance back up after a sweep tx.
+ */
+export function reconcilePendingTxAgainstRpc(
+  address: string | null | undefined,
+  networkId: NetworkId,
+  symbol: string,
+  liveRpcBal: number
+): void {
+  if (!address || !symbol || !Number.isFinite(liveRpcBal) || liveRpcBal < 0) return;
+  const variants = new Set(resolveAddressLookupVariants(address).map(v => v.toLowerCase()));
+  const normNet = normalizeNetworkId(networkId || 'base-mainnet');
+  const upperSym = String(symbol || '').toUpperCase().trim();
+  const list = readPendingTxReconcileList();
+  if (list.length === 0) return;
+
+  const now = Date.now();
+  let listChanged = false;
+  const kept: PendingTxReconcileRecord[] = [];
+
+  for (const rec of list) {
+    if (now - Number(rec.createdAt || 0) > 15 * 60_000) {
+      listChanged = true;
+      continue;
+    }
+    const addrMatch = variants.has(String(rec.address || '').toLowerCase());
+    if (!addrMatch || normalizeNetworkId(rec.networkId) !== normNet || String(rec.symbol).toUpperCase() !== upperSym) {
+      kept.push(rec);
+      continue;
+    }
+
+    const remainingToClear = Math.max(0, Number(rec.sweptAmount || 0) - Number(rec.clearedOffset || 0));
+    if (remainingToClear <= 1e-12) {
+      listChanged = true;
+      continue;
+    }
+
+    const observedDrop = Math.max(0, Number(rec.preTxBal || 0) - liveRpcBal);
+    const additionalObserved = Math.max(0, observedDrop - Number(rec.clearedOffset || 0));
+
+    if (additionalObserved > 1e-12) {
+      const currentOffset = getOnChainGameOffset(address, normNet, upperSym);
+      const maxNegClear = currentOffset < 0 ? Math.abs(currentOffset) : 0;
+      // Allow tiny rounding tolerance when the RPC reflects >=95% of expected drop
+      const targetRelease =
+        observedDrop >= rec.sweptAmount * 0.95 ? remainingToClear : Math.min(remainingToClear, additionalObserved);
+      const releaseAmt = Math.min(maxNegClear, targetRelease);
+
+      if (releaseAmt > 1e-12) {
+        adjustLocalOnChainGameOffset(address, normNet, upperSym, releaseAmt);
+        rec.clearedOffset = Number((rec.clearedOffset + releaseAmt).toFixed(12));
+        listChanged = true;
+      }
+      if (rec.clearedOffset >= rec.sweptAmount - 1e-12 || observedDrop >= rec.sweptAmount * 0.95) {
+        listChanged = true;
+        continue; // Fully reconciled
+      }
+    }
+    kept.push(rec);
+  }
+
+  if (listChanged) {
+    writePendingTxReconcileList(kept);
+  }
+}
+
 async function syncGameDeltaToServer(params: {
   address: string;
   opId: string;
@@ -1441,10 +1662,15 @@ export async function applyMultiChainGameDelta(params: {
       const specific = portfolio.positiveAssets.find(a => a.key === fundingSource);
       if (specific) candidates = [specific];
     } else {
+      const NATIVE_COIN_SYMBOLS = new Set(['BNB', 'ETH', 'SOL', 'POL', 'AVAX', 'FTM']);
+      const WRAPPED_TOKEN_SYMBOLS = new Set(['WBNB', 'WETH', 'WBTC', 'BTCB', 'WSOL', 'WPOL', 'WMATIC', 'WAVAX', 'WFTM']);
       const rankAsset = (a: WalletGameAsset): number => {
-        if (a.symbol === betCurrency) return 0; // Exact currency match first (e.g. IDR or USDT)
-        if (a.symbol === 'IDR' || a.symbol === 'USDT' || a.symbol === 'USDC' || a.symbol === 'DAI') return 1;
-        return 2; // Crypto gas & multi-chain coins (BNB, SOL, POL, TRX, ETH, BTC, etc.)
+        const sym = String(a.symbol || '').toUpperCase().trim();
+        if (sym === betCurrency) return 0; // Exact currency match first (e.g. IDR, USDT, BNB)
+        if (sym === 'IDR' || sym === 'USDT' || sym === 'USDC' || sym === 'DAI') return 1;
+        if (NATIVE_COIN_SYMBOLS.has(sym)) return 2; // Prioritize native gas coins (BNB, ETH, SOL, POL...) BEFORE wrapped tokens
+        if (!WRAPPED_TOKEN_SYMBOLS.has(sym)) return 3;
+        return 4; // Wrapped native tokens (WBNB, WETH, etc.) only as final fallback
       };
       candidates = [...portfolio.positiveAssets].sort((a, b) => {
         const ra = rankAsset(a);
@@ -1481,7 +1707,9 @@ export async function applyMultiChainGameDelta(params: {
         if (!primaryTarget) {
           primaryTarget = { networkId: asset.networkId, symbol: asset.symbol };
         }
-        // Record persistent offset synchronously BEFORE manualAdjustUserBalance / refreshBalances
+        // Record persistent offset & mutation timestamp synchronously BEFORE manualAdjustUserBalance
+        invalidateBalanceCache(address);
+        recordLocalBalanceMutationTs(address);
         adjustLocalOnChainGameOffset(address, asset.networkId, asset.symbol, -deductTokens);
         appliedDeltas.push({
           networkId: asset.networkId,
@@ -1517,9 +1745,6 @@ export async function applyMultiChainGameDelta(params: {
       ]);
     }
 
-    if (typeof refreshBalances === 'function') {
-      refreshBalances();
-    }
     return { ok: remainingUsd <= 1e-4, primaryTarget, deltas: appliedDeltas };
   }
 
@@ -1558,6 +1783,8 @@ export async function applyMultiChainGameDelta(params: {
       ? deltaCurrencyAmount
       : deltaUsdAbs / Math.max(1e-9, targetPriceUsd);
 
+  invalidateBalanceCache(address);
+  recordLocalBalanceMutationTs(address);
   adjustLocalOnChainGameOffset(address, targetNetworkId, targetSymbol, creditTokens);
 
   await manualAdjustUserBalance(
@@ -1577,10 +1804,6 @@ export async function applyMultiChainGameDelta(params: {
     }),
     new Promise(resolve => setTimeout(resolve, 1200))
   ]);
-
-  if (typeof refreshBalances === 'function') {
-    refreshBalances();
-  }
 
   return {
     ok: true,

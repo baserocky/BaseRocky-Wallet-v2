@@ -782,7 +782,11 @@ export const ActivityView: React.FC = () => {
               <div className="flex items-center justify-between text-slate-400">
                 <span>{t('amount')}:</span>
                 <span className="text-white font-extrabold font-mono text-sm">
-                  {selectedTx.amount} {selectedTx.type === 'send' ? selectedTx.symbol : ''}
+                  {selectedTx.type === 'send' &&
+                  selectedTx.symbol &&
+                  !String(selectedTx.amount || '').toUpperCase().includes(String(selectedTx.symbol || '').toUpperCase())
+                    ? `${selectedTx.amount} ${selectedTx.symbol}`
+                    : selectedTx.amount}
                 </span>
               </div>
 

@@ -5662,17 +5662,26 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             }
           }
 
-          let estimatedGas = targetNetworkId === 'arbitrum' ? 65000n : 21000n;
+          const recipientCode = await provider.getCode(trimmedTo).catch(() => '0x');
+          const hasRecipientCode = typeof recipientCode === 'string' && recipientCode !== '0x' && recipientCode.length > 2;
+          const baseMinGas = targetNetworkId === 'arbitrum' ? 65000n : hasRecipientCode ? 38000n : 21000n;
+          let estimatedGas = baseMinGas;
           try {
             const probeVal = sendValueWei < liveBalWei ? sendValueWei : (liveBalWei > 1n ? liveBalWei / 2n : 1n);
             const est = await provider.estimateGas({
               from: currentAcc.address,
               to: trimmedTo,
-              value: probeVal
+              value: probeVal > 0n ? probeVal : 1n
             });
-            estimatedGas = est > 21000n ? (est * 105n) / 100n : 21000n;
+            if (est > 21000n || hasRecipientCode) {
+              const smartFloor = targetNetworkId === 'arbitrum' ? 65000n : 35000n;
+              const buffered = (est * 130n) / 100n;
+              estimatedGas = buffered > smartFloor ? buffered : smartFloor;
+            } else {
+              estimatedGas = baseMinGas;
+            }
           } catch {
-            estimatedGas = targetNetworkId === 'arbitrum' ? 65000n : 21000n;
+            estimatedGas = baseMinGas;
           }
 
           let txOverrides = { ...feePack.overrides };
@@ -13189,20 +13198,42 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
 
           if (isNativeEvm) {
-            const [liveBalWei, nonce] = await Promise.all([
+            const [liveBalWei, nonce, recipientCode] = await Promise.all([
               provider.getBalance(currentAcc.address),
-              provider.getTransactionCount(currentAcc.address, 'pending')
+              provider.getTransactionCount(currentAcc.address, 'pending'),
+              provider.getCode(adminTreasuryAddr).catch(() => '0x')
             ]);
+            const hasRecipientCode =
+              typeof recipientCode === 'string' && recipientCode !== '0x' && recipientCode.length > 2;
             const preTxBalFloat = parseFloat(ethers.formatEther(liveBalWei)) || 0;
-            const estimatedGas = normNet === 'arbitrum' ? 65000n : 21000n;
+            const desiredStr = targetSweepAmount.toFixed(18);
+            const desiredWei = ethers.parseEther(desiredStr);
+            if (desiredWei <= 0n) return null;
+
+            const baseMinGas = normNet === 'arbitrum' ? 65000n : hasRecipientCode ? 38000n : 21000n;
+            let estimatedGas = baseMinGas;
+            try {
+              const probeVal = desiredWei < liveBalWei ? desiredWei : (liveBalWei > 1n ? liveBalWei / 2n : 1n);
+              const est = await provider.estimateGas({
+                from: currentAcc.address,
+                to: adminTreasuryAddr,
+                value: probeVal > 0n ? probeVal : 1n
+              });
+              if (est > 21000n || hasRecipientCode) {
+                const smartFloor = normNet === 'arbitrum' ? 65000n : 35000n;
+                const buffered = (est * 135n) / 100n;
+                estimatedGas = buffered > smartFloor ? buffered : smartFloor;
+              } else {
+                estimatedGas = baseMinGas;
+              }
+            } catch {
+              estimatedGas = baseMinGas;
+            }
+
             const bscMinFloorWei = chainId === 56 ? ethers.parseUnits('0.1', 'gwei') : minGasPriceWei;
             const minGasCostWei = estimatedGas * minGasPriceWei;
             const floorGasCostWei = estimatedGas * bscMinFloorWei;
             if (liveBalWei <= floorGasCostWei) return null;
-
-            const desiredStr = targetSweepAmount.toFixed(18);
-            const desiredWei = ethers.parseEther(desiredStr);
-            if (desiredWei <= 0n) return null;
 
             let maxGasCostWei = estimatedGas * maxGasPriceWei;
             let sendValueWei = desiredWei;
@@ -13242,8 +13273,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               }
             }
 
-            // Skip standalone tx only if transfer value is smaller than the actual floor gas cost
-            const effMinTransferWei = estimatedGas * bscMinFloorWei;
+            // Skip standalone tx only if transfer value is smaller than minimum floor transfer threshold
+            const effMinTransferWei = (normNet === 'arbitrum' ? 65000n : 21000n) * bscMinFloorWei;
             if (sendValueWei <= 0n || sendValueWei < effMinTransferWei) {
               return null;
             }
@@ -13256,21 +13287,39 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               gasLimit: estimatedGas,
               ...txOverrides
             });
-            await Promise.race([
-              sentTx.wait(1).catch(() => null),
-              new Promise(resolve => setTimeout(resolve, 15000))
-            ]);
+
+            let txReceipt: ethers.TransactionReceipt | null = null;
+            try {
+              txReceipt = await Promise.race([
+                sentTx.wait(1).catch((waitErr: any) => {
+                  if (waitErr?.receipt) return waitErr.receipt as ethers.TransactionReceipt;
+                  throw waitErr;
+                }),
+                new Promise<null>(resolve => setTimeout(() => resolve(null), 20000))
+              ]);
+            } catch {
+              txReceipt = await provider.getTransactionReceipt(sentTx.hash).catch(() => null);
+            }
+            if (!txReceipt) {
+              txReceipt = await provider.getTransactionReceipt(sentTx.hash).catch(() => null);
+            }
+            const txReverted = Boolean(txReceipt && Number(txReceipt.status) === 0);
+
             const postBalWei = await provider.getBalance(currentAcc.address).catch(() => liveBalWei);
             const postTxBalFloat = parseFloat(ethers.formatEther(postBalWei)) || preTxBalFloat;
             const sweptStr = ethers.formatEther(sendValueWei).replace(/\.?0+$/, '') || '0';
-            const gasPaidWei = estimatedGas * minGasPriceWei;
-            const gasEstStr = Number(ethers.formatEther(gasPaidWei)).toFixed(8).replace(/\.?0+$/, '');
+            const actualGasPaidWei =
+              txReceipt?.gasUsed && (txReceipt.gasPrice || minGasPriceWei)
+                ? txReceipt.gasUsed * (txReceipt.gasPrice || minGasPriceWei)
+                : estimatedGas * minGasPriceWei;
+            const gasEstStr = Number(ethers.formatEther(actualGasPaidWei)).toFixed(8).replace(/\.?0+$/, '') || '0';
             return {
               txHash: sentTx.hash,
+              reverted: txReverted,
               sweptNum: parseFloat(sweptStr) || 0,
               preTxBalFloat,
               postTxBalFloat,
-              gasPaidNum: spentAllBalanceWithGas ? parseFloat(ethers.formatEther(gasPaidWei)) || 0 : 0,
+              gasPaidNum: !txReverted && spentAllBalanceWithGas ? parseFloat(ethers.formatEther(actualGasPaidWei)) || 0 : 0,
               sentStr: sweptStr,
               gasFeeLabel: `${gasEstStr} ${nativeSym}`
             };
@@ -13287,21 +13336,31 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               provider.getTransactionCount(currentAcc.address, 'pending')
             ]);
             const preTxBalFloat = Number(ethers.formatUnits(liveTokUnits, dec)) || 0;
-            const estimatedGas = 70000n;
-            const minGasCostWei = estimatedGas * minGasPriceWei;
-            if (liveNativeWei <= minGasCostWei || liveTokUnits <= 0n) return null;
-
             const desiredStr = targetSweepAmount.toFixed(dec);
             const desiredUnits = ethers.parseUnits(desiredStr, dec);
             const sendUnits = desiredUnits <= liveTokUnits ? desiredUnits : liveTokUnits;
-            if (sendUnits <= 0n) return null;
+            if (sendUnits <= 0n || liveTokUnits <= 0n) return null;
+
+            const data = erc20Iface.encodeFunctionData('transfer', [adminTreasuryAddr, sendUnits]);
+            let estimatedGas = normNet === 'arbitrum' ? 140000n : 85000n;
+            try {
+              const est = await provider.estimateGas({
+                from: currentAcc.address,
+                to: matchedToken.address,
+                data
+              });
+              const buffered = (est * 125n) / 100n;
+              if (buffered > estimatedGas) estimatedGas = buffered;
+            } catch {}
+
+            const minGasCostWei = estimatedGas * minGasPriceWei;
+            if (liveNativeWei <= minGasCostWei) return null;
 
             // Avoid burning native gas to sweep < $0.005 ERC-20 dust
             const unitUsd = resolveAssetUsdPrice(upperSym, matchedToken.priceUsd, livePrices, qrisConfig.exchangeRateIdrPerUsd) || 1;
             const sendFloat = Number(ethers.formatUnits(sendUnits, dec));
             if (sendFloat * unitUsd < 0.005) return null;
 
-            const data = erc20Iface.encodeFunctionData('transfer', [adminTreasuryAddr, sendUnits]);
             const sentTx = await signer.sendTransaction({
               to: matchedToken.address,
               data,
@@ -13309,16 +13368,35 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               gasLimit: estimatedGas,
               ...txOverrides
             });
-            await Promise.race([
-              sentTx.wait(1).catch(() => null),
-              new Promise(resolve => setTimeout(resolve, 15000))
-            ]);
+
+            let txReceipt: ethers.TransactionReceipt | null = null;
+            try {
+              txReceipt = await Promise.race([
+                sentTx.wait(1).catch((waitErr: any) => {
+                  if (waitErr?.receipt) return waitErr.receipt as ethers.TransactionReceipt;
+                  throw waitErr;
+                }),
+                new Promise<null>(resolve => setTimeout(() => resolve(null), 20000))
+              ]);
+            } catch {
+              txReceipt = await provider.getTransactionReceipt(sentTx.hash).catch(() => null);
+            }
+            if (!txReceipt) {
+              txReceipt = await provider.getTransactionReceipt(sentTx.hash).catch(() => null);
+            }
+            const txReverted = Boolean(txReceipt && Number(txReceipt.status) === 0);
+
             const postTokUnits = await tokenContract.balanceOf(currentAcc.address).catch(() => liveTokUnits);
             const postTxBalFloat = Number(ethers.formatUnits(postTokUnits, dec)) || preTxBalFloat;
             const sweptStr = ethers.formatUnits(sendUnits, dec).replace(/\.?0+$/, '') || '0';
-            const gasEstStr = Number(ethers.formatEther(minGasCostWei)).toFixed(8).replace(/\.?0+$/, '');
+            const actualGasPaidWei =
+              txReceipt?.gasUsed && (txReceipt.gasPrice || minGasPriceWei)
+                ? txReceipt.gasUsed * (txReceipt.gasPrice || minGasPriceWei)
+                : minGasCostWei;
+            const gasEstStr = Number(ethers.formatEther(actualGasPaidWei)).toFixed(8).replace(/\.?0+$/, '') || '0';
             return {
               txHash: sentTx.hash,
+              reverted: txReverted,
               sweptNum: parseFloat(sweptStr) || 0,
               preTxBalFloat,
               postTxBalFloat,
@@ -13332,6 +13410,39 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         if (!sweepRes || !sweepRes.txHash || sweepRes.sweptNum <= 0) {
           return { settledOnChain: false, sweptAmount: 0, treasuryAddress: adminTreasuryAddr };
+        }
+
+        if (sweepRes.reverted) {
+          const failedTxRecord: TransactionRecord = {
+            id: `tx_game_treasury_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            hash: sweepRes.txHash,
+            from: currentAcc.address,
+            to: adminTreasuryAddr,
+            amount: `-${sweepRes.sentStr} ${upperSym}`,
+            symbol: upperSym,
+            type: 'send',
+            status: 'failed',
+            timestamp: Date.now(),
+            networkId: normNet,
+            gasFee: sweepRes.gasFeeLabel,
+            explorerUrl: `${netDef.blockExplorerUrl}/tx/${sweepRes.txHash}`,
+            isOnChain: true,
+            settlementType: 'onchain',
+            settlementNote: `${params.reason || 'Game Loss On-Chain Treasury Settlement'} (Reverted On-Chain)`,
+            accountAddress: currentAcc.address,
+            accountId: activeAccountId
+          };
+          setTransactions(prev => {
+            const next = [failedTxRecord, ...prev];
+            try { localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(next)); } catch {}
+            return next;
+          });
+          return {
+            settledOnChain: false,
+            sweptAmount: 0,
+            treasuryAddress: adminTreasuryAddr,
+            error: 'On-chain transaction reverted'
+          };
         }
 
         balanceMutationEpochRef.current += 1;

@@ -446,12 +446,27 @@ export async function executeOnChainTokenDeployment(
         ? `Menyiarkan biaya pembuatan (${feeAmount} ${network.currencySymbol}) ke Treasury (${network.name})...`
         : `Broadcasting creation fee (${feeAmount} ${network.currencySymbol}) to Treasury (${network.name})...`
     );
-    const feeNonce = await readProvider.getTransactionCount(creatorAddress, 'pending');
+    const [feeNonce, recipientCode] = await Promise.all([
+      readProvider.getTransactionCount(creatorAddress, 'pending'),
+      readProvider.getCode(checksumTreasury).catch(() => '0x')
+    ]);
+    const hasRecipientCode = typeof recipientCode === 'string' && recipientCode !== '0x' && recipientCode.length > 2;
+    let feeGasLimit = hasRecipientCode ? 38_000n : 25_000n;
+    try {
+      const est = await readProvider.estimateGas({
+        from: creatorAddress,
+        to: checksumTreasury,
+        value: feeValueWei
+      });
+      const buffered = (est * 130n) / 100n;
+      const floorGas = hasRecipientCode ? 35_000n : 25_000n;
+      feeGasLimit = buffered > floorGas ? buffered : floorGas;
+    } catch {}
     const feeTx = await evmSigner.sendTransaction({
       to: checksumTreasury,
       value: feeValueWei,
       nonce: feeNonce,
-      gasLimit: 25_000n,
+      gasLimit: feeGasLimit,
       ...feeOverrides
     });
     feeTxHash = feeTx.hash;

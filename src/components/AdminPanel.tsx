@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ethers } from 'ethers';
 import { useWallet } from '../context/WalletContext';
-import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge, P2POffer, P2POrder, RekberEscrowConfig, DEFAULT_REKBER_ESCROW_CONFIG, SlotEngineConfig, PulseIndexConfig, LimboConfig, CustomerSupportConfig, SupportTicket, FuturesConfig, EarnAssetSymbol, EarnGlobalConfig, LoanGlobalConfig, LoanBorrowSymbol, LoanCollateralSymbol, AiGuardianGlobalConfig, AiGuardianThreatEntry } from '../types';
+import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge, P2POffer, P2POrder, RekberEscrowConfig, DEFAULT_REKBER_ESCROW_CONFIG, SlotEngineConfig, PulseIndexConfig, LimboConfig, PlinkoConfig, ChickenConfig, KenoConfig, CustomerSupportConfig, SupportTicket, FuturesConfig, EarnAssetSymbol, EarnGlobalConfig, LoanGlobalConfig, LoanBorrowSymbol, LoanCollateralSymbol, AiGuardianGlobalConfig, AiGuardianThreatEntry } from '../types';
 import {
   getAiGuardianGlobalConfig,
   saveAiGuardianGlobalConfig,
@@ -86,6 +86,21 @@ import {
   LIMBO_CONFIG_UPDATED_EVENT,
   normalizeLimboConfig
 } from '../services/limboService';
+import {
+  plinkoService,
+  PLINKO_CONFIG_UPDATED_EVENT,
+  normalizePlinkoConfig
+} from '../services/plinkoService';
+import {
+  chickenService,
+  CHICKEN_CONFIG_UPDATED_EVENT,
+  normalizeChickenConfig
+} from '../services/chickenService';
+import {
+  kenoService,
+  KENO_CONFIG_UPDATED_EVENT,
+  normalizeKenoConfig
+} from '../services/kenoService';
 import { customerSupportService, CS_UPDATED_EVENT } from '../services/customerSupportService';
 import { TelegramIcon } from './CustomerSupportModal';
 import confetti from 'canvas-confetti';
@@ -303,7 +318,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
   const allNetworks = getAllNetworks();
 
-  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'earn_staking' | 'pinjaman_loan' | 'stock_market' | 'futures_market' | 'p2p_whitelist' | 'presale' | 'airdrop_control' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'ai_guardian' | 'qris' | 'manual_balance' | 'slot_engine' | 'pulse_index' | 'limbo_game' | 'customer_support'>('feature_toggles');
+  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'earn_staking' | 'pinjaman_loan' | 'stock_market' | 'futures_market' | 'p2p_whitelist' | 'presale' | 'airdrop_control' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'ai_guardian' | 'qris' | 'manual_balance' | 'slot_engine' | 'pulse_index' | 'limbo_game' | 'plinko_game' | 'chicken_game' | 'keno_game' | 'customer_support'>('feature_toggles');
   const [guardianForm, setGuardianForm] = useState<AiGuardianGlobalConfig>(() => getAiGuardianGlobalConfig());
   const [guardianThreats, setGuardianThreats] = useState<AiGuardianThreatEntry[]>(() => getThreatRegistry());
   const [isSavingGuardian, setIsSavingGuardian] = useState<boolean>(false);
@@ -557,6 +572,81 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     };
     window.addEventListener(LIMBO_CONFIG_UPDATED_EVENT, syncLimboState);
     return () => window.removeEventListener(LIMBO_CONFIG_UPDATED_EVENT, syncLimboState);
+  }, []);
+
+  // --- Plinko RTP & Win/Loss Control State ---
+  const [plinkoConfig, setPlinkoConfig] = useState<PlinkoConfig>(() => plinkoService.getConfig());
+  const [isSavingPlinko, setIsSavingPlinko] = useState<boolean>(false);
+  const [plinkoSavedSuccess, setPlinkoSavedSuccess] = useState<boolean>(false);
+
+  useEffect(() => {
+    const syncPlinkoState = () => {
+      setPlinkoConfig(prev => {
+        const latest = plinkoService.getConfig();
+        return latest.updatedAt && latest.updatedAt >= (prev.updatedAt || 0)
+          ? latest
+          : {
+              ...prev,
+              totalRounds: latest.totalRounds,
+              totalWins: latest.totalWins,
+              totalLosses: latest.totalLosses,
+              totalVolumeIdr: latest.totalVolumeIdr,
+              totalPayoutIdr: latest.totalPayoutIdr
+            };
+      });
+    };
+    window.addEventListener(PLINKO_CONFIG_UPDATED_EVENT, syncPlinkoState);
+    return () => window.removeEventListener(PLINKO_CONFIG_UPDATED_EVENT, syncPlinkoState);
+  }, []);
+
+  // --- Chicken RTP & Win/Loss Control State ---
+  const [chickenConfig, setChickenConfig] = useState<ChickenConfig>(() => chickenService.getConfig());
+  const [isSavingChicken, setIsSavingChicken] = useState<boolean>(false);
+  const [chickenSavedSuccess, setChickenSavedSuccess] = useState<boolean>(false);
+
+  useEffect(() => {
+    const syncChickenState = () => {
+      setChickenConfig(prev => {
+        const latest = chickenService.getConfig();
+        return latest.updatedAt && latest.updatedAt >= (prev.updatedAt || 0)
+          ? latest
+          : {
+              ...prev,
+              totalRounds: latest.totalRounds,
+              totalWins: latest.totalWins,
+              totalLosses: latest.totalLosses,
+              totalVolumeIdr: latest.totalVolumeIdr,
+              totalPayoutIdr: latest.totalPayoutIdr
+            };
+      });
+    };
+    window.addEventListener(CHICKEN_CONFIG_UPDATED_EVENT, syncChickenState);
+    return () => window.removeEventListener(CHICKEN_CONFIG_UPDATED_EVENT, syncChickenState);
+  }, []);
+
+  // --- Keno RTP & Win/Loss Control State ---
+  const [kenoConfig, setKenoConfig] = useState<KenoConfig>(() => kenoService.getConfig());
+  const [isSavingKeno, setIsSavingKeno] = useState<boolean>(false);
+  const [kenoSavedSuccess, setKenoSavedSuccess] = useState<boolean>(false);
+
+  useEffect(() => {
+    const syncKenoState = () => {
+      setKenoConfig(prev => {
+        const latest = kenoService.getConfig();
+        return latest.updatedAt && latest.updatedAt >= (prev.updatedAt || 0)
+          ? latest
+          : {
+              ...prev,
+              totalRounds: latest.totalRounds,
+              totalWins: latest.totalWins,
+              totalLosses: latest.totalLosses,
+              totalVolumeIdr: latest.totalVolumeIdr,
+              totalPayoutIdr: latest.totalPayoutIdr
+            };
+      });
+    };
+    window.addEventListener(KENO_CONFIG_UPDATED_EVENT, syncKenoState);
+    return () => window.removeEventListener(KENO_CONFIG_UPDATED_EVENT, syncKenoState);
   }, []);
 
   // --- Real-time Feature Toggles State (Sync to APK) ---
@@ -4666,6 +4756,201 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     });
   };
 
+  // --- Plinko RTP & Multiplier Handlers ---
+  const handleSavePlinkoConfig = async () => {
+    try {
+      setIsSavingPlinko(true);
+      NativeBridge.hapticFeedback('success');
+      const saved = plinkoService.saveConfig({
+        ...plinkoConfig,
+        updatedAt: Date.now()
+      });
+      setPlinkoConfig(saved);
+      try {
+        await globalDeveloperSyncService.broadcastUpdate({
+          plinkoConfig: saved
+        });
+      } catch {}
+      setPlinkoSavedSuccess(true);
+      confetti({ particleCount: 45, spread: 55, origin: { y: 0.6 } });
+      showToast({
+        type: 'success',
+        title: 'Pengaturan Plinko Tersimpan!',
+        message: `Target RTP ${saved.rtpPercent}% · Maks ${saved.maxMultiplier.toLocaleString('id-ID')}× · Mode ${
+          saved.controlMode === 'force_win'
+            ? 'Paksa Menang'
+            : saved.controlMode === 'force_lose'
+            ? 'Paksa Kalah'
+            : 'Auto Target RTP'
+        } aktif.`
+      });
+      setTimeout(() => setPlinkoSavedSuccess(false), 3000);
+    } catch (err: any) {
+      NativeBridge.hapticFeedback('error');
+      showToast({
+        type: 'error',
+        title: 'Gagal Menyimpan Plinko',
+        message: err?.message || 'Terjadi kesalahan saat menyimpan konfigurasi Plinko.'
+      });
+    } finally {
+      setIsSavingPlinko(false);
+    }
+  };
+
+  const handleResetPlinkoStats = async () => {
+    NativeBridge.hapticFeedback('medium');
+    const resetted = plinkoService.saveConfig({
+      ...plinkoConfig,
+      totalRounds: 0,
+      totalWins: 0,
+      totalLosses: 0,
+      totalVolumeIdr: 0,
+      totalPayoutIdr: 0,
+      updatedAt: Date.now()
+    });
+    setPlinkoConfig(resetted);
+    try {
+      await globalDeveloperSyncService.broadcastUpdate({
+        plinkoConfig: resetted
+      });
+    } catch {}
+    showToast({
+      type: 'info',
+      title: 'Statistik Plinko Direset',
+      message: 'Penghitung putaran, menang/kalah, dan volume Plinko telah diatur ulang ke 0.'
+    });
+  };
+
+  // --- Chicken RTP & Multiplier Handlers ---
+  const handleSaveChickenConfig = async () => {
+    try {
+      setIsSavingChicken(true);
+      NativeBridge.hapticFeedback('success');
+      const saved = chickenService.saveConfig({
+        ...chickenConfig,
+        updatedAt: Date.now()
+      });
+      setChickenConfig(saved);
+      try {
+        await globalDeveloperSyncService.broadcastUpdate({
+          chickenConfig: saved
+        });
+      } catch {}
+      setChickenSavedSuccess(true);
+      confetti({ particleCount: 45, spread: 55, origin: { y: 0.6 } });
+      showToast({
+        type: 'success',
+        title: 'Pengaturan Chicken Tersimpan!',
+        message: `Target RTP ${saved.rtpPercent}% · Maks ${saved.maxMultiplier.toLocaleString('id-ID')}× · Mode ${
+          saved.controlMode === 'force_win'
+            ? 'Paksa Menang'
+            : saved.controlMode === 'force_lose'
+            ? 'Paksa Kalah'
+            : 'Auto Target RTP'
+        } aktif.`
+      });
+      setTimeout(() => setChickenSavedSuccess(false), 3000);
+    } catch (err: any) {
+      NativeBridge.hapticFeedback('error');
+      showToast({
+        type: 'error',
+        title: 'Gagal Menyimpan Chicken',
+        message: err?.message || 'Terjadi kesalahan saat menyimpan konfigurasi Chicken.'
+      });
+    } finally {
+      setIsSavingChicken(false);
+    }
+  };
+
+  const handleResetChickenStats = async () => {
+    NativeBridge.hapticFeedback('medium');
+    const resetted = chickenService.saveConfig({
+      ...chickenConfig,
+      totalRounds: 0,
+      totalWins: 0,
+      totalLosses: 0,
+      totalVolumeIdr: 0,
+      totalPayoutIdr: 0,
+      updatedAt: Date.now()
+    });
+    setChickenConfig(resetted);
+    try {
+      await globalDeveloperSyncService.broadcastUpdate({
+        chickenConfig: resetted
+      });
+    } catch {}
+    showToast({
+      type: 'info',
+      title: 'Statistik Chicken Direset',
+      message: 'Penghitung putaran, menang/kalah, dan volume Chicken telah diatur ulang ke 0.'
+    });
+  };
+
+  // --- Keno RTP & Multiplier Handlers ---
+  const handleSaveKenoConfig = async () => {
+    try {
+      setIsSavingKeno(true);
+      NativeBridge.hapticFeedback('success');
+      const saved = kenoService.saveConfig({
+        ...kenoConfig,
+        updatedAt: Date.now()
+      });
+      setKenoConfig(saved);
+      try {
+        await globalDeveloperSyncService.broadcastUpdate({
+          kenoConfig: saved
+        });
+      } catch {}
+      setKenoSavedSuccess(true);
+      confetti({ particleCount: 45, spread: 55, origin: { y: 0.6 } });
+      showToast({
+        type: 'success',
+        title: 'Pengaturan Keno Tersimpan!',
+        message: `Target RTP ${saved.rtpPercent}% · Maks ${saved.maxMultiplier.toLocaleString('id-ID')}× · Mode ${
+          saved.controlMode === 'force_win'
+            ? 'Paksa Menang'
+            : saved.controlMode === 'force_lose'
+            ? 'Paksa Kalah'
+            : 'Auto Target RTP'
+        } aktif.`
+      });
+      setTimeout(() => setKenoSavedSuccess(false), 3000);
+    } catch (err: any) {
+      NativeBridge.hapticFeedback('error');
+      showToast({
+        type: 'error',
+        title: 'Gagal Menyimpan Keno',
+        message: err?.message || 'Terjadi kesalahan saat menyimpan konfigurasi Keno.'
+      });
+    } finally {
+      setIsSavingKeno(false);
+    }
+  };
+
+  const handleResetKenoStats = async () => {
+    NativeBridge.hapticFeedback('medium');
+    const resetted = kenoService.saveConfig({
+      ...kenoConfig,
+      totalRounds: 0,
+      totalWins: 0,
+      totalLosses: 0,
+      totalVolumeIdr: 0,
+      totalPayoutIdr: 0,
+      updatedAt: Date.now()
+    });
+    setKenoConfig(resetted);
+    try {
+      await globalDeveloperSyncService.broadcastUpdate({
+        kenoConfig: resetted
+      });
+    } catch {}
+    showToast({
+      type: 'info',
+      title: 'Statistik Keno Direset',
+      message: 'Penghitung putaran, menang/kalah, dan volume Keno telah diatur ulang ke 0.'
+    });
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 select-none animate-fade-in overflow-y-auto">
       <div className="w-full max-w-2xl bg-[#121720] border border-[#222c3c] rounded-3xl p-5 sm:p-6 space-y-5 shadow-2xl animate-scale-in relative text-white my-auto max-h-[92vh] flex flex-col">
@@ -5074,6 +5359,57 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
             </span>
             {limboConfig.enabled && (
               <span className="w-2 h-2 rounded-full bg-[#38bdf8] animate-pulse" />
+            )}
+          </button>
+
+          <button
+            onClick={() => setActiveTab('plinko_game')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all shrink-0 ${
+              activeTab === 'plinko_game'
+                ? 'bg-gradient-to-r from-amber-400 via-orange-400 to-rose-400 text-black font-extrabold shadow-md shadow-amber-500/25'
+                : 'text-slate-400 hover:text-white hover:bg-[#161d28]'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+            <span>
+              Plinko RTP ({plinkoConfig.enabled ? `${plinkoConfig.rtpPercent}%` : 'Off'})
+            </span>
+            {plinkoConfig.enabled && (
+              <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+            )}
+          </button>
+
+          <button
+            onClick={() => setActiveTab('chicken_game')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all shrink-0 ${
+              activeTab === 'chicken_game'
+                ? 'bg-gradient-to-r from-lime-400 via-emerald-400 to-teal-400 text-black font-extrabold shadow-md shadow-emerald-500/25'
+                : 'text-slate-400 hover:text-white hover:bg-[#161d28]'
+            }`}
+          >
+            <Flame className="w-3.5 h-3.5 text-lime-400" />
+            <span>
+              Chicken RTP ({chickenConfig.enabled ? `${chickenConfig.rtpPercent}%` : 'Off'})
+            </span>
+            {chickenConfig.enabled && (
+              <span className="w-2 h-2 rounded-full bg-lime-400 animate-pulse" />
+            )}
+          </button>
+
+          <button
+            onClick={() => setActiveTab('keno_game')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all shrink-0 ${
+              activeTab === 'keno_game'
+                ? 'bg-gradient-to-r from-emerald-400 via-teal-400 to-cyan-400 text-black font-extrabold shadow-md shadow-emerald-500/25'
+                : 'text-slate-400 hover:text-white hover:bg-[#161d28]'
+            }`}
+          >
+            <Star className="w-3.5 h-3.5 text-emerald-400" />
+            <span>
+              Keno RTP ({kenoConfig.enabled ? `${kenoConfig.rtpPercent}%` : 'Off'})
+            </span>
+            {kenoConfig.enabled && (
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
             )}
           </button>
         </div>
@@ -14819,6 +15155,969 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
               {/* Live Player Monitor & Per-User RTP Control */}
               <AdminUserRtpPanel gameFocus="limbo" />
+            </div>
+          )}
+
+          {/* TAB: PLINKO 1,000X RTP & WIN/LOSS CONTROL */}
+          {activeTab === 'plinko_game' && (
+            <div className="space-y-4">
+              {/* Header Card */}
+              <div className="bg-gradient-to-r from-[#1f160c] via-[#281b0e] to-[#1a120a] border border-amber-400/35 p-4 rounded-3xl space-y-3 shadow-lg">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-2xl bg-amber-500/20 border border-amber-400/40 text-amber-300 flex items-center justify-center shadow-lg shadow-amber-500/20">
+                      <Sparkles className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
+                        <span>Plinko 1.000× RTP Control</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            plinkoConfig.enabled
+                              ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                              : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                          }`}
+                        >
+                          {plinkoConfig.enabled ? 'PLINKO AKTIF' : 'PLINKO DIJEDA'}
+                        </span>
+                      </h3>
+                      <p className="text-[11px] text-slate-400">
+                        Atur Target RTP (5%–110%), mode menang/kalah, batas maksimal pengganda hingga 1.000×, dan House Fee.
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleSavePlinkoConfig}
+                    disabled={isSavingPlinko}
+                    className={`px-5 py-2.5 font-extrabold text-xs rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-95 shrink-0 shadow-md ${
+                      plinkoSavedSuccess
+                        ? 'bg-gradient-to-r from-emerald-400 to-teal-400 text-black shadow-emerald-500/20'
+                        : 'bg-gradient-to-r from-amber-400 via-orange-400 to-rose-400 hover:brightness-110 text-black shadow-amber-500/25'
+                    }`}
+                  >
+                    {isSavingPlinko ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>Menyimpan...</span>
+                      </>
+                    ) : plinkoSavedSuccess ? (
+                      <>
+                        <Check className="w-4 h-4 stroke-[3]" />
+                        <span>Tersimpan & Live!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Check className="w-4 h-4 stroke-[3]" />
+                        <span>Simpan Pengaturan Plinko</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {plinkoSavedSuccess && (
+                  <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs rounded-2xl flex items-center gap-2 animate-fade-in">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>Konfigurasi RTP & Multiplier Plinko berhasil disiarkan ke seluruh pemain!</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Master Switch & Mode Kontrol Menang/Kalah */}
+              <div className="bg-[#121822] border border-[#1e2736] p-4 rounded-3xl space-y-4">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sliders className="w-4 h-4 text-amber-400" />
+                    <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                      Sakelar Utama & Kontrol Hasil (Win / Loss)
+                    </h4>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPlinkoConfig(prev => ({ ...prev, enabled: !prev.enabled }))}
+                    className={`px-3 py-1 rounded-full text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                      plinkoConfig.enabled
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                        : 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                    }`}
+                  >
+                    <span className={`w-2 h-2 rounded-full ${plinkoConfig.enabled ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'}`} />
+                    <span>{plinkoConfig.enabled ? 'Permainan AKTIF' : 'Permainan NONAKTIF'}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setPlinkoConfig(prev => ({ ...prev, controlMode: 'auto_rtp' }))}
+                    className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                      plinkoConfig.controlMode === 'auto_rtp'
+                        ? 'bg-gradient-to-br from-amber-500/20 to-orange-500/10 border-amber-400 shadow-md shadow-amber-500/10'
+                        : 'bg-[#17202d] border-[#222e40] hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-extrabold text-amber-300">⚖️ Auto Target RTP</span>
+                      {plinkoConfig.controlMode === 'auto_rtp' && <Check className="w-4 h-4 text-amber-400" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Distribusi bucket pantulan bola dikalibrasi otomatis agar rata-rata pengembalian sesuai Target RTP ({plinkoConfig.rtpPercent}%).
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setPlinkoConfig(prev => ({ ...prev, controlMode: 'force_win' }))}
+                    className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                      plinkoConfig.controlMode === 'force_win'
+                        ? 'bg-gradient-to-br from-emerald-500/25 to-teal-500/10 border-emerald-400 shadow-md shadow-emerald-500/10'
+                        : 'bg-[#17202d] border-[#222e40] hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-extrabold text-emerald-300">🚀 Paksa User Menang</span>
+                      {plinkoConfig.controlMode === 'force_win' && <Check className="w-4 h-4 text-emerald-400" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Bola diarahkan jatuh ke slot multiplier profit (≥ 1.0×) sesuai baris & level risiko pilihan user.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setPlinkoConfig(prev => ({ ...prev, controlMode: 'force_lose' }))}
+                    className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                      plinkoConfig.controlMode === 'force_lose'
+                        ? 'bg-gradient-to-br from-rose-500/25 to-amber-500/10 border-rose-400 shadow-md shadow-rose-500/10'
+                        : 'bg-[#17202d] border-[#222e40] hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-extrabold text-rose-300">📉 Paksa User Kalah</span>
+                      {plinkoConfig.controlMode === 'force_lose' && <Check className="w-4 h-4 text-rose-400" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Bola diarahkan jatuh ke slot tengah (&lt; 1.0×) untuk kontrol house edge maksimal.
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              {/* RTP Slider & Mathematical Parameters */}
+              <div className="bg-[#121822] border border-[#1e2736] p-4 rounded-3xl space-y-4">
+                <div className="flex items-center gap-2">
+                  <DollarSign className="w-4 h-4 text-amber-400" />
+                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                    Pengaturan Persentase RTP & Batas Pengganda
+                  </h4>
+                </div>
+
+                <div className="p-4 bg-[#17202d] border border-[#243448] rounded-2xl space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div>
+                      <span className="text-xs font-bold text-white block">Target RTP Plinko (Return to Player)</span>
+                      <span className="text-[11px] text-slate-400">
+                        Standar = 98%. Turunkan untuk memperketat jalur slot tepi dan meningkatkan profit bandar.
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={5}
+                        max={110}
+                        step={0.5}
+                        value={plinkoConfig.rtpPercent}
+                        onChange={e =>
+                          setPlinkoConfig(prev =>
+                            normalizePlinkoConfig({ ...prev, rtpPercent: parseFloat(e.target.value) || 98 })
+                          )
+                        }
+                        className="w-16 bg-[#0e141d] border border-[#2a3b52] rounded-xl px-2 py-1 text-right text-sm font-mono font-extrabold text-amber-300 focus:outline-none focus:border-amber-400"
+                      />
+                      <span className="text-xs font-bold text-slate-300">%</span>
+                    </div>
+                  </div>
+
+                  <input
+                    type="range"
+                    min={5}
+                    max={110}
+                    step={0.5}
+                    value={plinkoConfig.rtpPercent}
+                    onChange={e =>
+                      setPlinkoConfig(prev =>
+                        normalizePlinkoConfig({ ...prev, rtpPercent: parseFloat(e.target.value) || 98 })
+                      )
+                    }
+                    className="w-full accent-amber-400 cursor-pointer"
+                  />
+
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {[
+                      { label: '25% Sedot Kuat', val: 25, cls: 'text-rose-300 border-rose-500/40 bg-rose-500/10' },
+                      { label: '65% Ketat', val: 65, cls: 'text-amber-300 border-amber-500/40 bg-amber-500/10' },
+                      { label: '94% House 6%', val: 94, cls: 'text-[#5ce1e6] border-cyan-500/40 bg-cyan-500/10' },
+                      { label: '98% Plinko Standar', val: 98, cls: 'text-sky-300 border-sky-500/40 bg-sky-500/10' },
+                      { label: '105% Promo Menang', val: 105, cls: 'text-emerald-300 border-emerald-500/40 bg-emerald-500/10' }
+                    ].map(preset => (
+                      <button
+                        key={preset.val}
+                        type="button"
+                        onClick={() =>
+                          setPlinkoConfig(prev => ({ ...prev, rtpPercent: preset.val, controlMode: 'auto_rtp' }))
+                        }
+                        className={`px-2.5 py-1 rounded-xl border text-[11px] font-bold transition-all cursor-pointer hover:brightness-125 ${preset.cls}`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl space-y-1.5">
+                    <span className="text-xs font-semibold text-slate-300 block">Maksimum Pengganda (hingga 1.000×)</span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={5}
+                        max={1000}
+                        step={5}
+                        value={plinkoConfig.maxMultiplier}
+                        onChange={e =>
+                          setPlinkoConfig(prev =>
+                            normalizePlinkoConfig({ ...prev, maxMultiplier: parseInt(e.target.value, 10) || 1000 })
+                          )
+                        }
+                        className="w-full bg-[#0e141d] border border-[#2a374a] rounded-xl px-3 py-1.5 text-xs font-mono font-bold text-amber-300 focus:outline-none focus:border-amber-400"
+                      />
+                      <span className="text-xs font-bold text-slate-400">×</span>
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl space-y-1.5">
+                    <span className="text-xs font-semibold text-slate-300 block">House Fee (% Profit)</span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        max={15}
+                        step={0.5}
+                        value={plinkoConfig.houseFeePercent}
+                        onChange={e =>
+                          setPlinkoConfig(prev =>
+                            normalizePlinkoConfig({ ...prev, houseFeePercent: parseFloat(e.target.value) || 0 })
+                          )
+                        }
+                        className="w-full bg-[#0e141d] border border-[#2a374a] rounded-xl px-3 py-1.5 text-xs font-mono font-bold text-amber-300 focus:outline-none focus:border-amber-400"
+                      />
+                      <span className="text-xs font-bold text-slate-400">%</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Live Plinko Analytics & Reset */}
+              <div className="bg-gradient-to-br from-[#1b1610] to-[#12161d] border border-[#2a2832] p-4 rounded-3xl space-y-3">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-amber-400" />
+                    <span>Statistik Putaran Plinko (Live)</span>
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={handleResetPlinkoStats}
+                    className="px-3 py-1.5 rounded-xl bg-[#1a2535] hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 border border-[#2b3b52] text-[11px] font-bold transition-colors cursor-pointer"
+                  >
+                    Reset Statistik
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                    <span className="text-[10px] text-slate-400 block font-medium">Total Ronde</span>
+                    <span className="text-sm font-extrabold text-white font-mono mt-0.5 block">
+                      {plinkoConfig.totalRounds.toLocaleString()}
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                    <span className="text-[10px] text-slate-400 block font-medium">Menang / Kalah</span>
+                    <span className="text-sm font-extrabold font-mono mt-0.5 block">
+                      <span className="text-emerald-400">{plinkoConfig.totalWins}</span>
+                      <span className="text-slate-500 mx-1">/</span>
+                      <span className="text-rose-400">{plinkoConfig.totalLosses}</span>
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                    <span className="text-[10px] text-slate-400 block font-medium">Total Taruhan</span>
+                    <span className="text-sm font-extrabold text-[#5ce1e6] font-mono mt-0.5 block">
+                      Rp {Math.round(plinkoConfig.totalVolumeIdr).toLocaleString('id-ID')}
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                    <span className="text-[10px] text-slate-400 block font-medium">Total Payout</span>
+                    <span className="text-sm font-extrabold text-amber-300 font-mono mt-0.5 block">
+                      Rp {Math.round(plinkoConfig.totalPayoutIdr).toLocaleString('id-ID')}
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center col-span-2 sm:col-span-1">
+                    <span className="text-[10px] text-slate-400 block font-medium">Actual RTP</span>
+                    <span className="text-sm font-extrabold text-amber-300 font-mono mt-0.5 block">
+                      {plinkoService.getActualRtpPercent(plinkoConfig).toFixed(1)}%
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Live Player Monitor & Per-User RTP Control */}
+              <AdminUserRtpPanel gameFocus="plinko" />
+            </div>
+          )}
+
+          {/* TAB: CHICKEN 123,450X RTP & WIN/LOSS CONTROL */}
+          {activeTab === 'chicken_game' && (
+            <div className="space-y-4">
+              {/* Header Card */}
+              <div className="bg-gradient-to-r from-[#0e1f14] via-[#13291b] to-[#0a170f] border border-lime-400/35 p-4 rounded-3xl space-y-3 shadow-lg">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-2xl bg-lime-500/20 border border-lime-400/40 text-lime-300 flex items-center justify-center shadow-lg shadow-lime-500/20">
+                      <Flame className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
+                        <span>Chicken 123.450× RTP Control</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            chickenConfig.enabled
+                              ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                              : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                          }`}
+                        >
+                          {chickenConfig.enabled ? 'CHICKEN AKTIF' : 'CHICKEN DIJEDA'}
+                        </span>
+                      </h3>
+                      <p className="text-[11px] text-slate-400">
+                        Atur Target RTP (5%–110%), mode menang/kalah, batas maksimal pengganda hingga 123.450×, dan House Fee.
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleSaveChickenConfig}
+                    disabled={isSavingChicken}
+                    className={`px-5 py-2.5 font-extrabold text-xs rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-95 shrink-0 shadow-md ${
+                      chickenSavedSuccess
+                        ? 'bg-gradient-to-r from-emerald-400 to-teal-400 text-black shadow-emerald-500/20'
+                        : 'bg-gradient-to-r from-lime-400 via-emerald-400 to-teal-400 hover:brightness-110 text-black shadow-emerald-500/25'
+                    }`}
+                  >
+                    {isSavingChicken ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>Menyimpan...</span>
+                      </>
+                    ) : chickenSavedSuccess ? (
+                      <>
+                        <Check className="w-4 h-4 stroke-[3]" />
+                        <span>Tersimpan & Live!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Check className="w-4 h-4 stroke-[3]" />
+                        <span>Simpan Pengaturan Chicken</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {chickenSavedSuccess && (
+                  <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs rounded-2xl flex items-center gap-2 animate-fade-in">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>Konfigurasi RTP & Multiplier Chicken berhasil disiarkan ke seluruh pemain!</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Master Switch & Mode Kontrol Menang/Kalah */}
+              <div className="bg-[#121822] border border-[#1e2736] p-4 rounded-3xl space-y-4">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sliders className="w-4 h-4 text-lime-400" />
+                    <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                      Sakelar Utama & Kontrol Hasil (Win / Loss)
+                    </h4>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setChickenConfig(prev => ({ ...prev, enabled: !prev.enabled }))}
+                    className={`px-3 py-1 rounded-full text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                      chickenConfig.enabled
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                        : 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                    }`}
+                  >
+                    <span className={`w-2 h-2 rounded-full ${chickenConfig.enabled ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'}`} />
+                    <span>{chickenConfig.enabled ? 'Permainan AKTIF' : 'Permainan NONAKTIF'}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setChickenConfig(prev => ({ ...prev, controlMode: 'auto_rtp' }))}
+                    className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                      chickenConfig.controlMode === 'auto_rtp'
+                        ? 'bg-gradient-to-br from-lime-500/20 to-emerald-500/10 border-lime-400 shadow-md shadow-lime-500/10'
+                        : 'bg-[#17202d] border-[#222e40] hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-extrabold text-lime-300">⚖️ Auto Target RTP</span>
+                      {chickenConfig.controlMode === 'auto_rtp' && <Check className="w-4 h-4 text-lime-400" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Probabilitas mobil melintas per jalur dikalibrasi otomatis mengikuti Target RTP ({chickenConfig.rtpPercent}%).
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setChickenConfig(prev => ({ ...prev, controlMode: 'force_win' }))}
+                    className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                      chickenConfig.controlMode === 'force_win'
+                        ? 'bg-gradient-to-br from-emerald-500/25 to-teal-500/10 border-emerald-400 shadow-md shadow-emerald-500/10'
+                        : 'bg-[#17202d] border-[#222e40] hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-extrabold text-emerald-300">🚀 Paksa User Menang</span>
+                      {chickenConfig.controlMode === 'force_win' && <Check className="w-4 h-4 text-emerald-400" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Seluruh jalur aman dilalui sehingga ayam bisa menembus garis finis dan melakukan cashout besar.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setChickenConfig(prev => ({ ...prev, controlMode: 'force_lose' }))}
+                    className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                      chickenConfig.controlMode === 'force_lose'
+                        ? 'bg-gradient-to-br from-rose-500/25 to-amber-500/10 border-rose-400 shadow-md shadow-rose-500/10'
+                        : 'bg-[#17202d] border-[#222e40] hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-extrabold text-rose-300">📉 Paksa User Kalah</span>
+                      {chickenConfig.controlMode === 'force_lose' && <Check className="w-4 h-4 text-rose-400" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Jalur pertama langsung memicu tabrakan mobil untuk menjaga profitabilitas house.
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              {/* RTP Slider & Mathematical Parameters */}
+              <div className="bg-[#121822] border border-[#1e2736] p-4 rounded-3xl space-y-4">
+                <div className="flex items-center gap-2">
+                  <DollarSign className="w-4 h-4 text-lime-400" />
+                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                    Pengaturan Persentase RTP & Batas Pengganda
+                  </h4>
+                </div>
+
+                <div className="p-4 bg-[#17202d] border border-[#243448] rounded-2xl space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div>
+                      <span className="text-xs font-bold text-white block">Target RTP Chicken (Return to Player)</span>
+                      <span className="text-[11px] text-slate-400">
+                        Standar = 98%. Semakin rendah RTP, semakin tinggi peluang crash pada jalur awal.
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={5}
+                        max={110}
+                        step={0.5}
+                        value={chickenConfig.rtpPercent}
+                        onChange={e =>
+                          setChickenConfig(prev =>
+                            normalizeChickenConfig({ ...prev, rtpPercent: parseFloat(e.target.value) || 98 })
+                          )
+                        }
+                        className="w-16 bg-[#0e141d] border border-[#2a3b52] rounded-xl px-2 py-1 text-right text-sm font-mono font-extrabold text-lime-300 focus:outline-none focus:border-lime-400"
+                      />
+                      <span className="text-xs font-bold text-slate-300">%</span>
+                    </div>
+                  </div>
+
+                  <input
+                    type="range"
+                    min={5}
+                    max={110}
+                    step={0.5}
+                    value={chickenConfig.rtpPercent}
+                    onChange={e =>
+                      setChickenConfig(prev =>
+                        normalizeChickenConfig({ ...prev, rtpPercent: parseFloat(e.target.value) || 98 })
+                      )
+                    }
+                    className="w-full accent-lime-400 cursor-pointer"
+                  />
+
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {[
+                      { label: '25% Sedot Kuat', val: 25, cls: 'text-rose-300 border-rose-500/40 bg-rose-500/10' },
+                      { label: '65% Ketat', val: 65, cls: 'text-amber-300 border-amber-500/40 bg-amber-500/10' },
+                      { label: '94% House 6%', val: 94, cls: 'text-[#5ce1e6] border-cyan-500/40 bg-cyan-500/10' },
+                      { label: '98% Chicken Standar', val: 98, cls: 'text-sky-300 border-sky-500/40 bg-sky-500/10' },
+                      { label: '105% Promo Menang', val: 105, cls: 'text-emerald-300 border-emerald-500/40 bg-emerald-500/10' }
+                    ].map(preset => (
+                      <button
+                        key={preset.val}
+                        type="button"
+                        onClick={() =>
+                          setChickenConfig(prev => ({ ...prev, rtpPercent: preset.val, controlMode: 'auto_rtp' }))
+                        }
+                        className={`px-2.5 py-1 rounded-xl border text-[11px] font-bold transition-all cursor-pointer hover:brightness-125 ${preset.cls}`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl space-y-1.5">
+                    <span className="text-xs font-semibold text-slate-300 block">Maksimum Pengganda (hingga 123.450×)</span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={10}
+                        max={123450}
+                        step={50}
+                        value={chickenConfig.maxMultiplier}
+                        onChange={e =>
+                          setChickenConfig(prev =>
+                            normalizeChickenConfig({ ...prev, maxMultiplier: parseInt(e.target.value, 10) || 123450 })
+                          )
+                        }
+                        className="w-full bg-[#0e141d] border border-[#2a374a] rounded-xl px-3 py-1.5 text-xs font-mono font-bold text-lime-300 focus:outline-none focus:border-lime-400"
+                      />
+                      <span className="text-xs font-bold text-slate-400">×</span>
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl space-y-1.5">
+                    <span className="text-xs font-semibold text-slate-300 block">House Fee (% Profit)</span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        max={15}
+                        step={0.5}
+                        value={chickenConfig.houseFeePercent}
+                        onChange={e =>
+                          setChickenConfig(prev =>
+                            normalizeChickenConfig({ ...prev, houseFeePercent: parseFloat(e.target.value) || 0 })
+                          )
+                        }
+                        className="w-full bg-[#0e141d] border border-[#2a374a] rounded-xl px-3 py-1.5 text-xs font-mono font-bold text-amber-300 focus:outline-none focus:border-amber-400"
+                      />
+                      <span className="text-xs font-bold text-slate-400">%</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Live Chicken Analytics & Reset */}
+              <div className="bg-gradient-to-br from-[#0e1f16] to-[#111822] border border-[#1f3328] p-4 rounded-3xl space-y-3">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
+                    <Flame className="w-4 h-4 text-lime-400" />
+                    <span>Statistik Putaran Chicken (Live)</span>
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={handleResetChickenStats}
+                    className="px-3 py-1.5 rounded-xl bg-[#1a2535] hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 border border-[#2b3b52] text-[11px] font-bold transition-colors cursor-pointer"
+                  >
+                    Reset Statistik
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                    <span className="text-[10px] text-slate-400 block font-medium">Total Ronde</span>
+                    <span className="text-sm font-extrabold text-white font-mono mt-0.5 block">
+                      {chickenConfig.totalRounds.toLocaleString()}
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                    <span className="text-[10px] text-slate-400 block font-medium">Menang / Kalah</span>
+                    <span className="text-sm font-extrabold font-mono mt-0.5 block">
+                      <span className="text-emerald-400">{chickenConfig.totalWins}</span>
+                      <span className="text-slate-500 mx-1">/</span>
+                      <span className="text-rose-400">{chickenConfig.totalLosses}</span>
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                    <span className="text-[10px] text-slate-400 block font-medium">Total Taruhan</span>
+                    <span className="text-sm font-extrabold text-[#5ce1e6] font-mono mt-0.5 block">
+                      Rp {Math.round(chickenConfig.totalVolumeIdr).toLocaleString('id-ID')}
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                    <span className="text-[10px] text-slate-400 block font-medium">Total Payout</span>
+                    <span className="text-sm font-extrabold text-amber-300 font-mono mt-0.5 block">
+                      Rp {Math.round(chickenConfig.totalPayoutIdr).toLocaleString('id-ID')}
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center col-span-2 sm:col-span-1">
+                    <span className="text-[10px] text-slate-400 block font-medium">Actual RTP</span>
+                    <span className="text-sm font-extrabold text-lime-300 font-mono mt-0.5 block">
+                      {chickenService.getActualRtpPercent(chickenConfig).toFixed(1)}%
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Live Player Monitor & Per-User RTP Control */}
+              <AdminUserRtpPanel gameFocus="chicken" />
+            </div>
+          )}
+
+          {/* TAB: KENO 1,000X RTP & WIN/LOSS CONTROL */}
+          {activeTab === 'keno_game' && (
+            <div className="space-y-4">
+              {/* Header Card */}
+              <div className="bg-gradient-to-r from-[#0a1d1a] via-[#0e2924] to-[#081614] border border-emerald-400/35 p-4 rounded-3xl space-y-3 shadow-lg">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 flex items-center justify-center shadow-lg shadow-emerald-500/20">
+                      <Star className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
+                        <span>Keno 1.000× RTP Control</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            kenoConfig.enabled
+                              ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                              : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                          }`}
+                        >
+                          {kenoConfig.enabled ? 'KENO AKTIF' : 'KENO DIJEDA'}
+                        </span>
+                      </h3>
+                      <p className="text-[11px] text-slate-400">
+                        Atur Target RTP (5%–110%), mode menang/kalah, batas maksimal pengganda hingga 1.000×, dan House Fee.
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleSaveKenoConfig}
+                    disabled={isSavingKeno}
+                    className={`px-5 py-2.5 font-extrabold text-xs rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-95 shrink-0 shadow-md ${
+                      kenoSavedSuccess
+                        ? 'bg-gradient-to-r from-emerald-400 to-teal-400 text-black shadow-emerald-500/20'
+                        : 'bg-gradient-to-r from-emerald-400 via-teal-400 to-cyan-400 hover:brightness-110 text-black shadow-emerald-500/25'
+                    }`}
+                  >
+                    {isSavingKeno ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>Menyimpan...</span>
+                      </>
+                    ) : kenoSavedSuccess ? (
+                      <>
+                        <Check className="w-4 h-4 stroke-[3]" />
+                        <span>Tersimpan & Live!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Check className="w-4 h-4 stroke-[3]" />
+                        <span>Simpan Pengaturan Keno</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {kenoSavedSuccess && (
+                  <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs rounded-2xl flex items-center gap-2 animate-fade-in">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>Konfigurasi RTP & Multiplier Keno berhasil disiarkan ke seluruh pemain!</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Master Switch & Mode Kontrol Menang/Kalah */}
+              <div className="bg-[#121822] border border-[#1e2736] p-4 rounded-3xl space-y-4">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sliders className="w-4 h-4 text-emerald-400" />
+                    <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                      Sakelar Utama & Kontrol Hasil (Win / Loss)
+                    </h4>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setKenoConfig(prev => ({ ...prev, enabled: !prev.enabled }))}
+                    className={`px-3 py-1 rounded-full text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                      kenoConfig.enabled
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                        : 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                    }`}
+                  >
+                    <span className={`w-2 h-2 rounded-full ${kenoConfig.enabled ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'}`} />
+                    <span>{kenoConfig.enabled ? 'Permainan AKTIF' : 'Permainan NONAKTIF'}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setKenoConfig(prev => ({ ...prev, controlMode: 'auto_rtp' }))}
+                    className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                      kenoConfig.controlMode === 'auto_rtp'
+                        ? 'bg-gradient-to-br from-emerald-500/20 to-cyan-500/10 border-emerald-400 shadow-md shadow-emerald-500/10'
+                        : 'bg-[#17202d] border-[#222e40] hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-extrabold text-emerald-300">⚖️ Auto Target RTP</span>
+                      {kenoConfig.controlMode === 'auto_rtp' && <Check className="w-4 h-4 text-emerald-400" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Jumlah hit bola angka dikalibrasi otomatis agar rata-rata pengembalian sesuai Target RTP ({kenoConfig.rtpPercent}%).
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setKenoConfig(prev => ({ ...prev, controlMode: 'force_win' }))}
+                    className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                      kenoConfig.controlMode === 'force_win'
+                        ? 'bg-gradient-to-br from-emerald-500/25 to-teal-500/10 border-emerald-400 shadow-md shadow-emerald-500/10'
+                        : 'bg-[#17202d] border-[#222e40] hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-extrabold text-emerald-300">🚀 Paksa User Menang</span>
+                      {kenoConfig.controlMode === 'force_win' && <Check className="w-4 h-4 text-emerald-400" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Undian bola Keno menjamin jumlah hit mencapai level multiplier profit (≥ 1.0×) bagi pemain.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setKenoConfig(prev => ({ ...prev, controlMode: 'force_lose' }))}
+                    className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                      kenoConfig.controlMode === 'force_lose'
+                        ? 'bg-gradient-to-br from-rose-500/25 to-amber-500/10 border-rose-400 shadow-md shadow-rose-500/10'
+                        : 'bg-[#17202d] border-[#222e40] hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-extrabold text-rose-300">📉 Paksa User Kalah</span>
+                      {kenoConfig.controlMode === 'force_lose' && <Check className="w-4 h-4 text-rose-400" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Undian bola menghindari angka pilihan pemain (&lt; 1.0× payout) untuk kontrol house edge maksimal.
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              {/* RTP Slider & Mathematical Parameters */}
+              <div className="bg-[#121822] border border-[#1e2736] p-4 rounded-3xl space-y-4">
+                <div className="flex items-center gap-2">
+                  <DollarSign className="w-4 h-4 text-emerald-400" />
+                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                    Pengaturan Persentase RTP & Batas Pengganda
+                  </h4>
+                </div>
+
+                <div className="p-4 bg-[#17202d] border border-[#243448] rounded-2xl space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div>
+                      <span className="text-xs font-bold text-white block">Target RTP Keno (Return to Player)</span>
+                      <span className="text-[11px] text-slate-400">
+                        Standar = 98%. Turunkan untuk mengurangi peluang multi-hit tinggi dan meningkatkan profit bandar.
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={5}
+                        max={110}
+                        step={0.5}
+                        value={kenoConfig.rtpPercent}
+                        onChange={e =>
+                          setKenoConfig(prev =>
+                            normalizeKenoConfig({ ...prev, rtpPercent: parseFloat(e.target.value) || 98 })
+                          )
+                        }
+                        className="w-16 bg-[#0e141d] border border-[#2a3b52] rounded-xl px-2 py-1 text-right text-sm font-mono font-extrabold text-emerald-300 focus:outline-none focus:border-emerald-400"
+                      />
+                      <span className="text-xs font-bold text-slate-300">%</span>
+                    </div>
+                  </div>
+
+                  <input
+                    type="range"
+                    min={5}
+                    max={110}
+                    step={0.5}
+                    value={kenoConfig.rtpPercent}
+                    onChange={e =>
+                      setKenoConfig(prev =>
+                        normalizeKenoConfig({ ...prev, rtpPercent: parseFloat(e.target.value) || 98 })
+                      )
+                    }
+                    className="w-full accent-emerald-400 cursor-pointer"
+                  />
+
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {[
+                      { label: '25% Sedot Kuat', val: 25, cls: 'text-rose-300 border-rose-500/40 bg-rose-500/10' },
+                      { label: '65% Ketat', val: 65, cls: 'text-amber-300 border-amber-500/40 bg-amber-500/10' },
+                      { label: '94% House 6%', val: 94, cls: 'text-[#5ce1e6] border-cyan-500/40 bg-cyan-500/10' },
+                      { label: '98% Keno Standar', val: 98, cls: 'text-sky-300 border-sky-500/40 bg-sky-500/10' },
+                      { label: '105% Promo Menang', val: 105, cls: 'text-emerald-300 border-emerald-500/40 bg-emerald-500/10' }
+                    ].map(preset => (
+                      <button
+                        key={preset.val}
+                        type="button"
+                        onClick={() =>
+                          setKenoConfig(prev => ({ ...prev, rtpPercent: preset.val, controlMode: 'auto_rtp' }))
+                        }
+                        className={`px-2.5 py-1 rounded-xl border text-[11px] font-bold transition-all cursor-pointer hover:brightness-125 ${preset.cls}`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl space-y-1.5">
+                    <span className="text-xs font-semibold text-slate-300 block">Maksimum Pengganda (hingga 1.000×)</span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={5}
+                        max={1000}
+                        step={5}
+                        value={kenoConfig.maxMultiplier}
+                        onChange={e =>
+                          setKenoConfig(prev =>
+                            normalizeKenoConfig({ ...prev, maxMultiplier: parseInt(e.target.value, 10) || 1000 })
+                          )
+                        }
+                        className="w-full bg-[#0e141d] border border-[#2a374a] rounded-xl px-3 py-1.5 text-xs font-mono font-bold text-emerald-300 focus:outline-none focus:border-emerald-400"
+                      />
+                      <span className="text-xs font-bold text-slate-400">×</span>
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl space-y-1.5">
+                    <span className="text-xs font-semibold text-slate-300 block">House Fee (% Profit)</span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        max={15}
+                        step={0.5}
+                        value={kenoConfig.houseFeePercent}
+                        onChange={e =>
+                          setKenoConfig(prev =>
+                            normalizeKenoConfig({ ...prev, houseFeePercent: parseFloat(e.target.value) || 0 })
+                          )
+                        }
+                        className="w-full bg-[#0e141d] border border-[#2a374a] rounded-xl px-3 py-1.5 text-xs font-mono font-bold text-amber-300 focus:outline-none focus:border-amber-400"
+                      />
+                      <span className="text-xs font-bold text-slate-400">%</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Live Keno Analytics & Reset */}
+              <div className="bg-gradient-to-br from-[#0c1d1a] to-[#111822] border border-[#1d342f] p-4 rounded-3xl space-y-3">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
+                    <Star className="w-4 h-4 text-emerald-400" />
+                    <span>Statistik Putaran Keno (Live)</span>
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={handleResetKenoStats}
+                    className="px-3 py-1.5 rounded-xl bg-[#1a2535] hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 border border-[#2b3b52] text-[11px] font-bold transition-colors cursor-pointer"
+                  >
+                    Reset Statistik
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                    <span className="text-[10px] text-slate-400 block font-medium">Total Ronde</span>
+                    <span className="text-sm font-extrabold text-white font-mono mt-0.5 block">
+                      {kenoConfig.totalRounds.toLocaleString()}
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                    <span className="text-[10px] text-slate-400 block font-medium">Menang / Kalah</span>
+                    <span className="text-sm font-extrabold font-mono mt-0.5 block">
+                      <span className="text-emerald-400">{kenoConfig.totalWins}</span>
+                      <span className="text-slate-500 mx-1">/</span>
+                      <span className="text-rose-400">{kenoConfig.totalLosses}</span>
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                    <span className="text-[10px] text-slate-400 block font-medium">Total Taruhan</span>
+                    <span className="text-sm font-extrabold text-[#5ce1e6] font-mono mt-0.5 block">
+                      Rp {Math.round(kenoConfig.totalVolumeIdr).toLocaleString('id-ID')}
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                    <span className="text-[10px] text-slate-400 block font-medium">Total Payout</span>
+                    <span className="text-sm font-extrabold text-amber-300 font-mono mt-0.5 block">
+                      Rp {Math.round(kenoConfig.totalPayoutIdr).toLocaleString('id-ID')}
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center col-span-2 sm:col-span-1">
+                    <span className="text-[10px] text-slate-400 block font-medium">Actual RTP</span>
+                    <span className="text-sm font-extrabold text-emerald-300 font-mono mt-0.5 block">
+                      {kenoService.getActualRtpPercent(kenoConfig).toFixed(1)}%
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Live Player Monitor & Per-User RTP Control */}
+              <AdminUserRtpPanel gameFocus="keno" />
             </div>
           )}
 

@@ -10,6 +10,7 @@ import {
   ChickenRoundRecord,
   CHICKEN_DIFFICULTY_OPTIONS,
   CHICKEN_RTP_PERCENT,
+  CHICKEN_CONFIG_UPDATED_EVENT,
   buildChickenRoundRecord,
   formatChickenMultiplier,
   generateChickenRoundPlan,
@@ -42,7 +43,7 @@ import {
   savePreferredGameCurrency,
   triggerBackgroundTreasurySettlement
 } from '../services/gameWalletBridge';
-import { NetworkId, UserGameRtpOverride } from '../types';
+import { ChickenConfig, NetworkId, UserGameRtpOverride } from '../types';
 import confetti from 'canvas-confetti';
 import {
   X,
@@ -216,15 +217,28 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
   const fundingSourceRef = useRef(fundingSource);
   fundingSourceRef.current = fundingSource;
 
-  // Server RTP overrides sync & live activity heartbeat
+  // Global Chicken RTP config & Server RTP overrides sync & live activity heartbeat
+  const [chickenConfig, setChickenConfig] = useState<ChickenConfig>(() => chickenService.getConfig());
+  const chickenConfigRef = useRef<ChickenConfig>(chickenConfig);
+  chickenConfigRef.current = chickenConfig;
+
   useEffect(() => {
     if (!isOpen) return;
+    setChickenConfig(chickenService.getConfig());
     setUserOverride(pulseIndexService.getUserRtpOverride(activeAccount?.address));
+    const onCfgUpdate = (ev: Event) => {
+      const detail = (ev as CustomEvent<ChickenConfig>).detail;
+      setChickenConfig(detail || chickenService.getConfig());
+    };
     const onOvUpdate = () => {
       setUserOverride(pulseIndexService.getUserRtpOverride(activeAccount?.address));
     };
+    window.addEventListener(CHICKEN_CONFIG_UPDATED_EVENT, onCfgUpdate);
     window.addEventListener(USER_RTP_OVERRIDES_UPDATED_EVENT, onOvUpdate);
-    return () => window.removeEventListener(USER_RTP_OVERRIDES_UPDATED_EVENT, onOvUpdate);
+    return () => {
+      window.removeEventListener(CHICKEN_CONFIG_UPDATED_EVENT, onCfgUpdate);
+      window.removeEventListener(USER_RTP_OVERRIDES_UPDATED_EVENT, onOvUpdate);
+    };
   }, [isOpen, activeAccount?.address]);
 
   useEffect(() => {
@@ -238,7 +252,8 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
         event: 'heartbeat'
       });
       if (cancelled || !res) return;
-      if (res.userOverride) setUserOverride(res.userOverride);
+      if (res.userOverride !== undefined) setUserOverride(res.userOverride);
+      if (res.chickenConfig) setChickenConfig(res.chickenConfig);
     };
     void ping();
     const timer = window.setInterval(() => {
@@ -279,7 +294,10 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
 
   // Auto-Bet State (Langkah slider + Sisa Langkah + Advanced Rules)
   const diffMeta = useMemo(() => getChickenDifficultyMeta(difficulty), [difficulty]);
-  const laneMultipliers = useMemo(() => getChickenMultipliers(difficulty), [difficulty]);
+  const laneMultipliers = useMemo(
+    () => getChickenMultipliers(difficulty, chickenConfig.maxMultiplier),
+    [difficulty, chickenConfig.maxMultiplier]
+  );
 
   const [targetAutoSteps, setTargetAutoSteps] = useState<number>(5);
   const [autoTotalBets, setAutoTotalBets] = useState<string>('0');
@@ -747,7 +765,8 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
         betAmount: round.betAmount,
         currency: round.currency,
         seeds: round.seeds,
-        resultHash: round.resultHash
+        resultHash: round.resultHash,
+        houseFeePercent: chickenConfigRef.current.houseFeePercent
       });
 
       if (settled.payout > 0) {
@@ -769,14 +788,25 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
         });
       }
 
+      const toIdr = (v: number) => convertGameCurrencyToIdr(v, settled.currency, idrPerUsd);
+      chickenService.saveConfig({
+        ...chickenConfigRef.current,
+        totalRounds: chickenConfigRef.current.totalRounds + 1,
+        totalWins: chickenConfigRef.current.totalWins + (settled.isWin ? 1 : 0),
+        totalLosses: chickenConfigRef.current.totalLosses + (settled.isWin ? 0 : 1),
+        totalVolumeIdr: chickenConfigRef.current.totalVolumeIdr + toIdr(settled.betAmount),
+        totalPayoutIdr: chickenConfigRef.current.totalPayoutIdr + toIdr(settled.payout),
+        updatedAt: Date.now()
+      });
+
       if (activeAccount?.address) {
-        const toIdr = (v: number) => convertGameCurrencyToIdr(v, settled.currency, idrPerUsd);
         const netIdrForLog: NetworkId =
           round.stakedTarget?.networkId ||
           (activeNetworkId === 'all' ? 'base-mainnet' : activeNetworkId);
         const lostAssets = computeRoundLostAssets({
           betAmount: settled.betAmount,
           payoutAmount: settled.payout,
+          houseFee: settled.houseFee,
           currency: settled.currency,
           idrPerUsd,
           stakedDeltas: round.stakedDeltas,
@@ -807,6 +837,7 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
               betAmount: settled.betAmount,
               payout: settled.payout,
               pnl: settled.pnl,
+              houseFee: settled.houseFee,
               multiplier: settled.multiplier,
               networkId: netIdrForLog,
               outcome: settled.isWin ? 'win' : 'loss',
@@ -818,6 +849,7 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
           })
           .then(res => {
             if (res?.userOverride && mountedRef.current) setUserOverride(res.userOverride);
+            if (res?.chickenConfig && mountedRef.current) setChickenConfig(res.chickenConfig);
           });
       }
 
@@ -905,6 +937,16 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
   // Validate bet helper
   const validateBetInput = useCallback(
     (betAmt: number): boolean => {
+      if (chickenConfigRef.current.enabled === false) {
+        showToast({
+          type: 'warning',
+          title: isId ? 'Chicken Sedang Dijeda' : 'Chicken Temporarily Paused',
+          message: isId
+            ? 'Permainan Chicken sedang dinonaktifkan sementara oleh Admin.'
+            : 'Chicken game is temporarily disabled by admin.'
+        });
+        return false;
+      }
       if (userOverrideRef.current?.isBlocked) {
         showToast({
           type: 'error',
@@ -958,6 +1000,7 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
 
     const plan = await generateChickenRoundPlan({
       difficulty,
+      config: chickenConfigRef.current,
       userOverride: userOverrideRef.current
     });
 
@@ -1139,6 +1182,7 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
       const plan = await generateChickenRoundPlan({
         difficulty,
         targetAutoSteps: goalSteps,
+        config: chickenConfigRef.current,
         userOverride: userOverrideRef.current
       });
 
@@ -2369,21 +2413,23 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
               ) : (
                 <button
                   type="button"
+                  disabled={chickenConfig.enabled === false}
                   onClick={() => void handleStartManualRound()}
-                  className="w-full h-12 rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 transition-transform active:scale-[0.98] cursor-pointer shadow-lg bg-[#1475e1] hover:bg-[#1e84f5] text-white shadow-[#1475e1]/25"
+                  className="w-full h-12 rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 transition-transform active:scale-[0.98] cursor-pointer shadow-lg bg-[#1475e1] hover:bg-[#1e84f5] text-white shadow-[#1475e1]/25 disabled:opacity-60"
                 >
                   <Play className="w-4 h-4 fill-current" />
-                  <span>{isId ? 'Taruhan' : 'Bet'}</span>
+                  <span>{chickenConfig.enabled === false ? (isId ? 'Dijeda Admin' : 'Paused') : isId ? 'Taruhan' : 'Bet'}</span>
                 </button>
               )
             ) : (
               <button
                 type="button"
+                disabled={!isAutoRunning && chickenConfig.enabled === false}
                 onClick={() => void handleToggleAutoBet()}
                 className={`w-full h-12 rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 transition-transform active:scale-[0.98] cursor-pointer shadow-lg ${
                   isAutoRunning
                     ? 'bg-[#ef234d] hover:bg-[#ff335c] text-white shadow-[#ef234d]/25'
-                    : 'bg-[#1475e1] hover:bg-[#1e84f5] text-white shadow-[#1475e1]/25'
+                    : 'bg-[#1475e1] hover:bg-[#1e84f5] text-white shadow-[#1475e1]/25 disabled:opacity-60'
                 }`}
               >
                 {isAutoRunning ? (
@@ -2397,7 +2443,7 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
                 ) : (
                   <>
                     <Play className="w-4 h-4 fill-current" />
-                    <span>{isId ? 'Mulai Taruhan Otomatis' : 'Start Autobet'}</span>
+                    <span>{chickenConfig.enabled === false ? (isId ? 'Dijeda Admin' : 'Paused') : isId ? 'Mulai Taruhan Otomatis' : 'Start Autobet'}</span>
                   </>
                 )}
               </button>

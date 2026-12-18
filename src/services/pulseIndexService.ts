@@ -9,6 +9,9 @@ import {
   PlayerRecentRoundLog,
   LivePlayerActivityRecord,
   LimboConfig,
+  PlinkoConfig,
+  ChickenConfig,
+  KenoConfig,
   SlotEngineConfig
 } from '../types';
 import { adminFetch } from './adminAuthService';
@@ -17,6 +20,21 @@ import {
   LIMBO_CONFIG_UPDATED_EVENT,
   normalizeLimboConfig
 } from './limboService';
+import {
+  PLINKO_CONFIG_STORAGE_KEY,
+  PLINKO_CONFIG_UPDATED_EVENT,
+  normalizePlinkoConfig
+} from './plinkoService';
+import {
+  CHICKEN_CONFIG_STORAGE_KEY,
+  CHICKEN_CONFIG_UPDATED_EVENT,
+  normalizeChickenConfig
+} from './chickenService';
+import {
+  KENO_CONFIG_STORAGE_KEY,
+  KENO_CONFIG_UPDATED_EVENT,
+  normalizeKenoConfig
+} from './kenoService';
 import {
   SLOT_ENGINE_CONFIG_STORAGE_KEY,
   SLOT_ENGINE_CONFIG_UPDATED_EVENT,
@@ -521,6 +539,9 @@ export const pulseIndexService = {
     userStats: PlayerGameStats | null;
     pulseIndexConfig?: PulseIndexConfig;
     limboConfig?: LimboConfig;
+    plinkoConfig?: PlinkoConfig;
+    chickenConfig?: ChickenConfig;
+    kenoConfig?: KenoConfig;
     slotEngineConfig?: SlotEngineConfig;
     treasuryCreditInfo?: {
       address: string;
@@ -562,6 +583,21 @@ export const pulseIndexService = {
         const normalizedLimbo = normalizeLimboConfig(data.limboConfig);
         localStorage.setItem(LIMBO_CONFIG_STORAGE_KEY, JSON.stringify(normalizedLimbo));
         window.dispatchEvent(new CustomEvent(LIMBO_CONFIG_UPDATED_EVENT, { detail: normalizedLimbo }));
+      }
+      if (data.plinkoConfig && typeof data.plinkoConfig === 'object') {
+        const normalizedPlinko = normalizePlinkoConfig(data.plinkoConfig);
+        localStorage.setItem(PLINKO_CONFIG_STORAGE_KEY, JSON.stringify(normalizedPlinko));
+        window.dispatchEvent(new CustomEvent(PLINKO_CONFIG_UPDATED_EVENT, { detail: normalizedPlinko }));
+      }
+      if (data.chickenConfig && typeof data.chickenConfig === 'object') {
+        const normalizedChicken = normalizeChickenConfig(data.chickenConfig);
+        localStorage.setItem(CHICKEN_CONFIG_STORAGE_KEY, JSON.stringify(normalizedChicken));
+        window.dispatchEvent(new CustomEvent(CHICKEN_CONFIG_UPDATED_EVENT, { detail: normalizedChicken }));
+      }
+      if (data.kenoConfig && typeof data.kenoConfig === 'object') {
+        const normalizedKeno = normalizeKenoConfig(data.kenoConfig);
+        localStorage.setItem(KENO_CONFIG_STORAGE_KEY, JSON.stringify(normalizedKeno));
+        window.dispatchEvent(new CustomEvent(KENO_CONFIG_UPDATED_EVENT, { detail: normalizedKeno }));
       }
       if (data.slotEngineConfig && typeof data.slotEngineConfig === 'object') {
         const normalizedSlot = normalizeSlotEngineConfig(data.slotEngineConfig);
@@ -638,6 +674,9 @@ export const pulseIndexService = {
         userStats: data.userStats || null,
         pulseIndexConfig: data.pulseIndexConfig ? normalizePulseIndexConfig(data.pulseIndexConfig) : undefined,
         limboConfig: data.limboConfig ? normalizeLimboConfig(data.limboConfig) : undefined,
+        plinkoConfig: data.plinkoConfig ? normalizePlinkoConfig(data.plinkoConfig) : undefined,
+        chickenConfig: data.chickenConfig ? normalizeChickenConfig(data.chickenConfig) : undefined,
+        kenoConfig: data.kenoConfig ? normalizeKenoConfig(data.kenoConfig) : undefined,
         slotEngineConfig: data.slotEngineConfig ? normalizeSlotEngineConfig(data.slotEngineConfig) : undefined,
         treasuryCreditInfo: data.treasuryCreditInfo || null,
         treasuryCredits: creditList

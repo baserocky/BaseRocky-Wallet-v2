@@ -1,4 +1,4 @@
-import { UserGameRtpOverride } from '../types';
+import { ArcadeRtpControlMode, PlinkoConfig, UserGameRtpOverride } from '../types';
 import { sha256Hex } from './kenoService';
 import { GameBetCurrency, roundGameCurrencyAmount } from './gameWalletBridge';
 
@@ -16,6 +16,7 @@ export interface PlinkoRoundRecord {
   multiplier: number;
   betAmount: number;
   payout: number;
+  houseFee?: number;
   pnl: number;
   currency: PlinkoCurrencyMode;
   clientSeed: string;
@@ -42,6 +43,53 @@ export const PLINKO_RISK_OPTIONS: {
   { id: 'medium', labelId: 'Medium', labelEn: 'Medium' },
   { id: 'high', labelId: 'Tinggi', labelEn: 'High' }
 ];
+
+export const PLINKO_CONFIG_STORAGE_KEY = 'baserocky_plinko_config_v1';
+export const PLINKO_CONFIG_UPDATED_EVENT = 'plinko-config-updated';
+export const PLINKO_MAX_MULTIPLIER_CAP = 1000;
+
+export const DEFAULT_PLINKO_CONFIG: PlinkoConfig = {
+  enabled: true,
+  rtpPercent: 99.0,
+  controlMode: 'auto_rtp',
+  houseFeePercent: 0,
+  maxMultiplier: PLINKO_MAX_MULTIPLIER_CAP,
+  totalRounds: 0,
+  totalWins: 0,
+  totalLosses: 0,
+  totalVolumeIdr: 0,
+  totalPayoutIdr: 0,
+  updatedAt: 0
+};
+
+const clamp = (val: number, min: number, max: number) => Math.max(min, Math.min(max, val));
+
+export function normalizePlinkoConfig(raw?: Partial<PlinkoConfig> | null): PlinkoConfig {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const mode: ArcadeRtpControlMode =
+    src.controlMode === 'force_win' || src.controlMode === 'force_lose' || src.controlMode === 'auto_rtp'
+      ? src.controlMode
+      : 'auto_rtp';
+  const rtpRaw = Number(src.rtpPercent);
+  const feeRaw = Number(src.houseFeePercent);
+  const maxMultRaw = Number(src.maxMultiplier);
+
+  return {
+    enabled: typeof src.enabled === 'boolean' ? src.enabled : true,
+    rtpPercent: Number.isFinite(rtpRaw) ? clamp(Math.round(rtpRaw * 10) / 10, 5, 110) : 99.0,
+    controlMode: mode,
+    houseFeePercent: Number.isFinite(feeRaw) ? clamp(Math.round(feeRaw * 100) / 100, 0, 15) : 0,
+    maxMultiplier: Number.isFinite(maxMultRaw)
+      ? clamp(Math.round(maxMultRaw), 5, PLINKO_MAX_MULTIPLIER_CAP)
+      : PLINKO_MAX_MULTIPLIER_CAP,
+    totalRounds: Math.max(0, Math.floor(Number(src.totalRounds) || 0)),
+    totalWins: Math.max(0, Math.floor(Number(src.totalWins) || 0)),
+    totalLosses: Math.max(0, Math.floor(Number(src.totalLosses) || 0)),
+    totalVolumeIdr: Math.max(0, Number(src.totalVolumeIdr) || 0),
+    totalPayoutIdr: Math.max(0, Number(src.totalPayoutIdr) || 0),
+    updatedAt: Number(src.updatedAt) || 0
+  };
+}
 
 const PLINKO_HISTORY_KEY = 'baserocky_plinko_history_v1';
 const PLINKO_SEEDS_KEY = 'baserocky_plinko_seeds_v1';
@@ -85,8 +133,15 @@ export const PLINKO_PAYOUT_TABLES: Record<PlinkoRiskLevel, Record<PlinkoRows, nu
   }
 };
 
-export function getPlinkoMultipliers(risk: PlinkoRiskLevel, rows: PlinkoRows): number[] {
-  return PLINKO_PAYOUT_TABLES[risk]?.[rows] || PLINKO_PAYOUT_TABLES.low[16];
+export function getPlinkoMultipliers(
+  risk: PlinkoRiskLevel,
+  rows: PlinkoRows,
+  maxMultiplierCap: number = PLINKO_MAX_MULTIPLIER_CAP
+): number[] {
+  const base = PLINKO_PAYOUT_TABLES[risk]?.[rows] || PLINKO_PAYOUT_TABLES.low[16];
+  const cleanCap = clamp(Number(maxMultiplierCap) || PLINKO_MAX_MULTIPLIER_CAP, 5, PLINKO_MAX_MULTIPLIER_CAP);
+  if (cleanCap >= PLINKO_MAX_MULTIPLIER_CAP) return base;
+  return base.map(m => (m > cleanCap ? cleanCap : m));
 }
 
 function combination(n: number, k: number): number {
@@ -153,7 +208,102 @@ function shuffleDirections(rightCount: number, totalRows: number): ('L' | 'R')[]
   return arr;
 }
 
+function sampleCalibratedPlinkoBucket(
+  rows: number,
+  multTable: number[],
+  targetRtpPercent: number
+): number {
+  const probs: number[] = [];
+  let baseEv = 0;
+  for (let i = 0; i <= rows; i++) {
+    const p = combination(rows, i) / Math.pow(2, rows);
+    probs.push(p);
+    baseEv += p * (multTable[i] ?? 0);
+  }
+  const targetEv = clamp(targetRtpPercent / 100, 0.05, 1.1);
+  if (Math.abs(targetEv - baseEv) <= 0.005) {
+    const r = Math.random();
+    let acc = 0;
+    for (let i = 0; i < probs.length; i++) {
+      acc += probs[i];
+      if (r <= acc) return i;
+    }
+    return probs.length - 1;
+  }
+
+  const computeWeighted = (beta: number) => {
+    const weights = probs.map((p, i) => {
+      const m = Math.max(0.05, multTable[i] ?? 0.05);
+      return p * Math.exp(beta * Math.log(m));
+    });
+    const sumW = weights.reduce((a, b) => a + b, 0) || 1;
+    let ev = 0;
+    const norm = weights.map((w, i) => {
+      const q = w / sumW;
+      ev += q * (multTable[i] ?? 0);
+      return q;
+    });
+    return { norm, ev };
+  };
+
+  let lo = -12;
+  let hi = 12;
+  let best = computeWeighted(0);
+  for (let iter = 0; iter < 32; iter++) {
+    const mid = (lo + hi) / 2;
+    const res = computeWeighted(mid);
+    best = res;
+    if (res.ev < targetEv) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+
+  const r = Math.random();
+  let acc = 0;
+  for (let i = 0; i < best.norm.length; i++) {
+    acc += best.norm[i];
+    if (r <= acc) return i;
+  }
+  return best.norm.length - 1;
+}
+
 export const plinkoService = {
+  getConfig(): PlinkoConfig {
+    try {
+      const raw = localStorage.getItem(PLINKO_CONFIG_STORAGE_KEY);
+      if (raw) {
+        return normalizePlinkoConfig(JSON.parse(raw));
+      }
+    } catch {
+      // ignore
+    }
+    return { ...DEFAULT_PLINKO_CONFIG };
+  },
+
+  saveConfig(cfg: Partial<PlinkoConfig>): PlinkoConfig {
+    const current = this.getConfig();
+    const merged = normalizePlinkoConfig({
+      ...current,
+      ...cfg,
+      updatedAt: cfg.updatedAt ?? Date.now()
+    });
+    try {
+      localStorage.setItem(PLINKO_CONFIG_STORAGE_KEY, JSON.stringify(merged));
+      window.dispatchEvent(new CustomEvent(PLINKO_CONFIG_UPDATED_EVENT, { detail: merged }));
+    } catch {
+      // ignore
+    }
+    return merged;
+  },
+
+  getActualRtpPercent(config?: PlinkoConfig): number {
+    const cfg = config || this.getConfig();
+    if (!cfg.totalVolumeIdr || cfg.totalVolumeIdr <= 0) return cfg.rtpPercent;
+    return Math.round((cfg.totalPayoutIdr / cfg.totalVolumeIdr) * 1000) / 10;
+  },
+
   loadSeeds(): PlinkoFairSeeds {
     try {
       const raw = localStorage.getItem(PLINKO_SEEDS_KEY);
@@ -240,46 +390,69 @@ export const plinkoService = {
     rows: PlinkoRows;
     betAmount: number;
     currency: PlinkoCurrencyMode;
+    config?: PlinkoConfig | null;
     userOverride?: UserGameRtpOverride | null;
   }): Promise<{
     round: PlinkoRoundRecord;
     nextSeeds: PlinkoFairSeeds;
   }> {
+    const cfg = normalizePlinkoConfig(params.config || this.getConfig());
     const seeds = await this.ensureHashedSeeds();
     const nextNonce = seeds.nonce + 1;
-    const multTable = getPlinkoMultipliers(params.risk, params.rows);
-
-    let directions: ('L' | 'R')[] = [];
-    for (let i = 0; i < params.rows; i++) {
-      directions.push(secureRandomBit() === 1 ? 'R' : 'L');
-    }
+    const multTable = getPlinkoMultipliers(params.risk, params.rows, cfg.maxMultiplier);
 
     const ov = params.userOverride;
+    let effectiveMode: ArcadeRtpControlMode = cfg.controlMode;
+    let effectiveRtp = cfg.rtpPercent;
+
     if (ov && ov.controlMode && ov.controlMode !== 'follow_global') {
-      if (ov.controlMode === 'force_win') {
-        const winBuckets = multTable
-          .map((m, idx) => ({ m, idx }))
-          .filter(x => x.m >= 1.4);
-        if (winBuckets.length > 0) {
-          const picked = winBuckets[Math.floor(Math.random() * winBuckets.length)];
-          directions = shuffleDirections(picked.idx, params.rows);
+      effectiveMode = ov.controlMode;
+      effectiveRtp = clamp(Number(ov.rtpPercent) || cfg.rtpPercent, 5, 110);
+    } else if (ov && ov.rtpPercent && ov.controlMode === 'auto_rtp') {
+      effectiveRtp = clamp(Number(ov.rtpPercent) || cfg.rtpPercent, 5, 110);
+    }
+
+    let directions: ('L' | 'R')[] = [];
+    if (effectiveMode === 'force_win') {
+      const winBuckets = multTable
+        .map((m, idx) => ({ m, idx }))
+        .filter(x => x.m >= 1.4);
+      const fallbackWin = winBuckets.length > 0 ? winBuckets : multTable.map((m, idx) => ({ m, idx })).filter(x => x.m > 1);
+      if (fallbackWin.length > 0) {
+        const picked = fallbackWin[Math.floor(Math.random() * fallbackWin.length)];
+        directions = shuffleDirections(picked.idx, params.rows);
+      }
+    } else if (effectiveMode === 'force_lose') {
+      const loseBuckets = multTable
+        .map((m, idx) => ({ m, idx }))
+        .filter(x => x.m < 1);
+      if (loseBuckets.length > 0) {
+        const picked = loseBuckets[Math.floor(Math.random() * loseBuckets.length)];
+        directions = shuffleDirections(picked.idx, params.rows);
+      }
+    }
+
+    if (directions.length === 0) {
+      if (Math.abs(effectiveRtp - 99.0) <= 0.5) {
+        for (let i = 0; i < params.rows; i++) {
+          directions.push(secureRandomBit() === 1 ? 'R' : 'L');
         }
-      } else if (ov.controlMode === 'force_lose') {
-        const loseBuckets = multTable
-          .map((m, idx) => ({ m, idx }))
-          .filter(x => x.m < 1);
-        if (loseBuckets.length > 0) {
-          const picked = loseBuckets[Math.floor(Math.random() * loseBuckets.length)];
-          directions = shuffleDirections(picked.idx, params.rows);
-        }
+      } else {
+        const targetBucket = sampleCalibratedPlinkoBucket(params.rows, multTable, effectiveRtp);
+        directions = shuffleDirections(targetBucket, params.rows);
       }
     }
 
     const bucketIndex = directions.filter(d => d === 'R').length;
     const multiplier = multTable[bucketIndex] ?? 0;
 
-    const rawPayout = params.betAmount * multiplier;
-    const payout = roundGameCurrencyAmount(rawPayout, params.currency, params.betAmount);
+    const grossPayout = params.betAmount * multiplier;
+    const profitPart = Math.max(0, grossPayout - params.betAmount);
+    const houseFeeRaw = profitPart > 0 && cfg.houseFeePercent > 0 ? profitPart * (cfg.houseFeePercent / 100) : 0;
+    const netPayoutRaw = Math.max(0, grossPayout - houseFeeRaw);
+
+    const payout = roundGameCurrencyAmount(netPayoutRaw, params.currency, params.betAmount);
+    const houseFee = roundGameCurrencyAmount(houseFeeRaw, params.currency, params.betAmount);
     const pnl = roundGameCurrencyAmount(payout - params.betAmount, params.currency, params.betAmount);
 
     const resultHash = await sha256Hex(
@@ -302,6 +475,7 @@ export const plinkoService = {
       multiplier,
       betAmount: params.betAmount,
       payout,
+      houseFee,
       pnl,
       currency: params.currency,
       clientSeed: seeds.clientSeed,

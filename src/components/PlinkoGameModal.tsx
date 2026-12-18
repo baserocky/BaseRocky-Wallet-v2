@@ -11,6 +11,7 @@ import {
   PlinkoFairSeeds,
   PLINKO_RISK_OPTIONS,
   PLINKO_ROW_OPTIONS,
+  PLINKO_CONFIG_UPDATED_EVENT,
   getPlinkoMultipliers,
   getPlinkoBucketChancePercent,
   formatPlinkoMultiplier,
@@ -43,7 +44,7 @@ import {
   savePreferredGameCurrency,
   triggerBackgroundTreasurySettlement
 } from '../services/gameWalletBridge';
-import { NetworkId, UserGameRtpOverride } from '../types';
+import { NetworkId, PlinkoConfig, UserGameRtpOverride } from '../types';
 import confetti from 'canvas-confetti';
 import {
   X,
@@ -252,7 +253,11 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
   const fundingSourceRef = useRef(fundingSource);
   fundingSourceRef.current = fundingSource;
 
-  // User override & backend activity sync
+  // Global Plinko RTP config, User override & backend activity sync
+  const [plinkoConfig, setPlinkoConfig] = useState<PlinkoConfig>(() => plinkoService.getConfig());
+  const plinkoConfigRef = useRef<PlinkoConfig>(plinkoConfig);
+  plinkoConfigRef.current = plinkoConfig;
+
   const [userOverride, setUserOverride] = useState<UserGameRtpOverride | null>(() =>
     pulseIndexService.getUserRtpOverride(activeAccount?.address)
   );
@@ -261,12 +266,21 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+    setPlinkoConfig(plinkoService.getConfig());
     setUserOverride(pulseIndexService.getUserRtpOverride(activeAccount?.address));
+    const onCfgUpdate = (ev: Event) => {
+      const detail = (ev as CustomEvent<PlinkoConfig>).detail;
+      setPlinkoConfig(detail || plinkoService.getConfig());
+    };
     const onOvUpdate = () => {
       setUserOverride(pulseIndexService.getUserRtpOverride(activeAccount?.address));
     };
+    window.addEventListener(PLINKO_CONFIG_UPDATED_EVENT, onCfgUpdate);
     window.addEventListener(USER_RTP_OVERRIDES_UPDATED_EVENT, onOvUpdate);
-    return () => window.removeEventListener(USER_RTP_OVERRIDES_UPDATED_EVENT, onOvUpdate);
+    return () => {
+      window.removeEventListener(PLINKO_CONFIG_UPDATED_EVENT, onCfgUpdate);
+      window.removeEventListener(USER_RTP_OVERRIDES_UPDATED_EVENT, onOvUpdate);
+    };
   }, [isOpen, activeAccount?.address]);
 
   useEffect(() => {
@@ -280,7 +294,8 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
         event: 'heartbeat'
       });
       if (cancelled || !res) return;
-      setUserOverride(res.userOverride);
+      if (res.userOverride !== undefined) setUserOverride(res.userOverride);
+      if (res.plinkoConfig) setPlinkoConfig(res.plinkoConfig);
     };
     void ping();
     const timer = window.setInterval(() => {
@@ -578,14 +593,26 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
         playSoundRef.current('loss');
       }
 
+      const toIdr = (v: number) => convertGameCurrencyToIdr(v, round.currency, idrPerUsd);
+      const isWin = round.pnl >= 0;
+      plinkoService.saveConfig({
+        ...plinkoConfigRef.current,
+        totalRounds: plinkoConfigRef.current.totalRounds + 1,
+        totalWins: plinkoConfigRef.current.totalWins + (isWin ? 1 : 0),
+        totalLosses: plinkoConfigRef.current.totalLosses + (isWin ? 0 : 1),
+        totalVolumeIdr: plinkoConfigRef.current.totalVolumeIdr + toIdr(round.betAmount),
+        totalPayoutIdr: plinkoConfigRef.current.totalPayoutIdr + toIdr(round.payout),
+        updatedAt: Date.now()
+      });
+
       if (activeAccount?.address) {
-        const toIdr = (v: number) => convertGameCurrencyToIdr(v, round.currency, idrPerUsd);
         const netIdForLog: NetworkId =
           ball.stakedTarget?.networkId ||
           (activeNetworkId === 'all' ? 'base-mainnet' : activeNetworkId);
         const lostAssets = computeRoundLostAssets({
           betAmount: round.betAmount,
           payoutAmount: round.payout,
+          houseFee: round.houseFee,
           currency: round.currency,
           idrPerUsd,
           stakedDeltas: ball.stakedDeltas,
@@ -616,9 +643,10 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
               betAmount: round.betAmount,
               payout: round.payout,
               pnl: round.pnl,
+              houseFee: round.houseFee,
               multiplier: round.multiplier,
               networkId: netIdForLog,
-              outcome: round.pnl >= 0 ? 'win' : 'loss',
+              outcome: isWin ? 'win' : 'loss',
               lostAssets,
               timestamp: round.timestamp,
               volumeIdr: toIdr(round.betAmount),
@@ -627,6 +655,7 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
           })
           .then(res => {
             if (res?.userOverride) setUserOverride(res.userOverride);
+            if (res?.plinkoConfig) setPlinkoConfig(res.plinkoConfig);
           });
       }
 
@@ -671,7 +700,7 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
       ctx.clearRect(0, 0, cssW, cssH);
 
       const R = rows;
-      const mults = getPlinkoMultipliers(risk, R);
+      const mults = getPlinkoMultipliers(risk, R, plinkoConfigRef.current.maxMultiplier);
       const bucketCount = R + 1;
 
       // Layout geometry inside fixed canvas box
@@ -895,6 +924,17 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
   // Drop Single Ball
   const dropSingleBall = useCallback(
     async (overrideBetAmount?: number): Promise<PlinkoRoundRecord | null> => {
+      if (plinkoConfigRef.current.enabled === false) {
+        showToast({
+          type: 'warning',
+          title: isId ? 'Plinko Sedang Dijeda' : 'Plinko Temporarily Paused',
+          message: isId
+            ? 'Permainan Plinko sedang dinonaktifkan sementara oleh Admin.'
+            : 'Plinko game is temporarily disabled by admin.'
+        });
+        return null;
+      }
+
       if (userOverrideRef.current?.isBlocked) {
         showToast({
           type: 'error',
@@ -943,6 +983,7 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
         rows,
         betAmount: activeBetAmt,
         currency: currencyMode,
+        config: plinkoConfigRef.current,
         userOverride: userOverrideRef.current
       });
 
@@ -1093,7 +1134,10 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
     return { profit, wagered, wins, losses, bestMult };
   }, [currencyMode, history, idrPerUsd, statsResetAt]);
 
-  const activeMultipliers = useMemo(() => getPlinkoMultipliers(risk, rows), [risk, rows]);
+  const activeMultipliers = useMemo(
+    () => getPlinkoMultipliers(risk, rows, plinkoConfig.maxMultiplier),
+    [risk, rows, plinkoConfig.maxMultiplier]
+  );
 
   if (!isOpen) return null;
 
@@ -1366,20 +1410,22 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
             {betMode === 'manual' ? (
               <button
                 type="button"
+                disabled={plinkoConfig.enabled === false}
                 onClick={handleManualDrop}
-                className="w-full h-12 rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 transition-transform active:scale-[0.98] cursor-pointer shadow-lg bg-[#1475e1] hover:bg-[#1e84f5] text-white shadow-[#1475e1]/25"
+                className="w-full h-12 rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 transition-transform active:scale-[0.98] cursor-pointer shadow-lg bg-[#1475e1] hover:bg-[#1e84f5] text-white shadow-[#1475e1]/25 disabled:opacity-60"
               >
                 <Play className="w-4 h-4 fill-current" />
-                <span>{isId ? 'Taruhan' : 'Bet'}</span>
+                <span>{plinkoConfig.enabled === false ? (isId ? 'Dijeda Admin' : 'Paused') : isId ? 'Taruhan' : 'Bet'}</span>
               </button>
             ) : (
               <button
                 type="button"
+                disabled={!isAutoRunning && plinkoConfig.enabled === false}
                 onClick={() => void handleToggleAutoBet()}
                 className={`w-full h-12 rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 transition-transform active:scale-[0.98] cursor-pointer shadow-lg ${
                   isAutoRunning
                     ? 'bg-[#ef234d] hover:bg-[#ff335c] text-white shadow-[#ef234d]/25'
-                    : 'bg-[#1475e1] hover:bg-[#1e84f5] text-white shadow-[#1475e1]/25'
+                    : 'bg-[#1475e1] hover:bg-[#1e84f5] text-white shadow-[#1475e1]/25 disabled:opacity-60'
                 }`}
               >
                 {isAutoRunning ? (
@@ -1393,7 +1439,7 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
                 ) : (
                   <>
                     <Play className="w-4 h-4 fill-current" />
-                    <span>{isId ? 'Mulai Taruhan Otomatis' : 'Start Autobet'}</span>
+                    <span>{plinkoConfig.enabled === false ? (isId ? 'Dijeda Admin' : 'Paused') : isId ? 'Mulai Taruhan Otomatis' : 'Start Autobet'}</span>
                   </>
                 )}
               </button>

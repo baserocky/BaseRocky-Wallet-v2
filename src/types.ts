@@ -848,6 +848,9 @@ export interface WalletSettings {
   slotEngineConfig?: SlotEngineConfig;
   pulseIndexConfig?: PulseIndexConfig;
   limboConfig?: LimboConfig;
+  plinkoConfig?: PlinkoConfig;
+  chickenConfig?: ChickenConfig;
+  kenoConfig?: KenoConfig;
   earnConfig?: EarnGlobalConfig;
   loanConfig?: LoanGlobalConfig;
 }
@@ -1267,6 +1270,50 @@ export interface LimboConfig {
   controlMode: LimboControlMode;
   houseFeePercent: number; // 0% - 15%
   maxMultiplier: number; // up to 1,000,000x
+  totalRounds: number;
+  totalWins: number;
+  totalLosses: number;
+  totalVolumeIdr: number;
+  totalPayoutIdr: number;
+  updatedAt?: number;
+}
+
+export type ArcadeRtpControlMode = 'auto_rtp' | 'force_win' | 'force_lose';
+
+export interface PlinkoConfig {
+  enabled: boolean;
+  rtpPercent: number; // 5% - 110% (default 99.0%)
+  controlMode: ArcadeRtpControlMode;
+  houseFeePercent: number; // 0% - 15%
+  maxMultiplier: number; // up to 1,000x
+  totalRounds: number;
+  totalWins: number;
+  totalLosses: number;
+  totalVolumeIdr: number;
+  totalPayoutIdr: number;
+  updatedAt?: number;
+}
+
+export interface ChickenConfig {
+  enabled: boolean;
+  rtpPercent: number; // 5% - 110% (default 98.0%)
+  controlMode: ArcadeRtpControlMode;
+  houseFeePercent: number; // 0% - 15%
+  maxMultiplier: number; // up to 123,450x
+  totalRounds: number;
+  totalWins: number;
+  totalLosses: number;
+  totalVolumeIdr: number;
+  totalPayoutIdr: number;
+  updatedAt?: number;
+}
+
+export interface KenoConfig {
+  enabled: boolean;
+  rtpPercent: number; // 5% - 110% (default 99.0%)
+  controlMode: ArcadeRtpControlMode;
+  houseFeePercent: number; // 0% - 15%
+  maxMultiplier: number; // up to 1,000x
   totalRounds: number;
   totalWins: number;
   totalLosses: number;

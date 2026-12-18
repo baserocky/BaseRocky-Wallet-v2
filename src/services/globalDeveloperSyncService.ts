@@ -23,6 +23,9 @@ import {
   FuturesMarketAdminConfig,
   PulseIndexConfig,
   LimboConfig,
+  PlinkoConfig,
+  ChickenConfig,
+  KenoConfig,
   UserGameRtpOverride
 } from '../types';
 import { safeSavePresaleCampaignsToStorage } from './imageCompressor';
@@ -42,6 +45,21 @@ import {
   LIMBO_CONFIG_UPDATED_EVENT,
   normalizeLimboConfig
 } from './limboService';
+import {
+  PLINKO_CONFIG_STORAGE_KEY,
+  PLINKO_CONFIG_UPDATED_EVENT,
+  normalizePlinkoConfig
+} from './plinkoService';
+import {
+  CHICKEN_CONFIG_STORAGE_KEY,
+  CHICKEN_CONFIG_UPDATED_EVENT,
+  normalizeChickenConfig
+} from './chickenService';
+import {
+  KENO_CONFIG_STORAGE_KEY,
+  KENO_CONFIG_UPDATED_EVENT,
+  normalizeKenoConfig
+} from './kenoService';
 import {
   SLOT_ENGINE_CONFIG_STORAGE_KEY,
   SLOT_ENGINE_CONFIG_UPDATED_EVENT,
@@ -89,6 +107,9 @@ const PUBLIC_DEV_CONTROL_PRIORITY_KEYS = [
   'stockMarketConfig',
   'pulseIndexConfig',
   'limboConfig',
+  'plinkoConfig',
+  'chickenConfig',
+  'kenoConfig',
   'slotEngineConfig',
   'priceOverrides',
   'customFuturesPairs',
@@ -329,6 +350,9 @@ export interface GlobalDeveloperControlPayload {
   futuresMarketConfig?: FuturesMarketAdminConfig;
   pulseIndexConfig?: PulseIndexConfig;
   limboConfig?: LimboConfig;
+  plinkoConfig?: PlinkoConfig;
+  chickenConfig?: ChickenConfig;
+  kenoConfig?: KenoConfig;
   userRtpOverrides?: Record<string, UserGameRtpOverride>;
   aiGuardianConfig?: any;
   updatedAt?: number;
@@ -932,6 +956,24 @@ export const subscribeToDeveloperControl = (
                 const normalizedLimbo = normalizeLimboConfig(data.limboConfig);
                 if (setJsonIfChanged(LIMBO_CONFIG_STORAGE_KEY, normalizedLimbo)) {
                   window.dispatchEvent(new CustomEvent(LIMBO_CONFIG_UPDATED_EVENT, { detail: normalizedLimbo }));
+                }
+              }
+              if (data.plinkoConfig && typeof data.plinkoConfig === 'object' && hasSectionChanged('dev_plinko', data.plinkoConfig)) {
+                const normalizedPlinko = normalizePlinkoConfig(data.plinkoConfig);
+                if (setJsonIfChanged(PLINKO_CONFIG_STORAGE_KEY, normalizedPlinko)) {
+                  window.dispatchEvent(new CustomEvent(PLINKO_CONFIG_UPDATED_EVENT, { detail: normalizedPlinko }));
+                }
+              }
+              if (data.chickenConfig && typeof data.chickenConfig === 'object' && hasSectionChanged('dev_chicken', data.chickenConfig)) {
+                const normalizedChicken = normalizeChickenConfig(data.chickenConfig);
+                if (setJsonIfChanged(CHICKEN_CONFIG_STORAGE_KEY, normalizedChicken)) {
+                  window.dispatchEvent(new CustomEvent(CHICKEN_CONFIG_UPDATED_EVENT, { detail: normalizedChicken }));
+                }
+              }
+              if (data.kenoConfig && typeof data.kenoConfig === 'object' && hasSectionChanged('dev_keno', data.kenoConfig)) {
+                const normalizedKeno = normalizeKenoConfig(data.kenoConfig);
+                if (setJsonIfChanged(KENO_CONFIG_STORAGE_KEY, normalizedKeno)) {
+                  window.dispatchEvent(new CustomEvent(KENO_CONFIG_UPDATED_EVENT, { detail: normalizedKeno }));
                 }
               }
               if (data.slotEngineConfig && typeof data.slotEngineConfig === 'object' && hasSectionChanged('dev_slot_engine', data.slotEngineConfig)) {
@@ -1752,6 +1794,24 @@ export const subscribeToDeveloperControl = (
                 window.dispatchEvent(new CustomEvent(LIMBO_CONFIG_UPDATED_EVENT, { detail: normalizedLimbo }));
               }
             }
+            if (data.plinkoConfig && typeof data.plinkoConfig === 'object' && hasSectionChanged('poll_plinko', data.plinkoConfig)) {
+              const normalizedPlinko = normalizePlinkoConfig(data.plinkoConfig);
+              if (setJsonIfChanged(PLINKO_CONFIG_STORAGE_KEY, normalizedPlinko)) {
+                window.dispatchEvent(new CustomEvent(PLINKO_CONFIG_UPDATED_EVENT, { detail: normalizedPlinko }));
+              }
+            }
+            if (data.chickenConfig && typeof data.chickenConfig === 'object' && hasSectionChanged('poll_chicken', data.chickenConfig)) {
+              const normalizedChicken = normalizeChickenConfig(data.chickenConfig);
+              if (setJsonIfChanged(CHICKEN_CONFIG_STORAGE_KEY, normalizedChicken)) {
+                window.dispatchEvent(new CustomEvent(CHICKEN_CONFIG_UPDATED_EVENT, { detail: normalizedChicken }));
+              }
+            }
+            if (data.kenoConfig && typeof data.kenoConfig === 'object' && hasSectionChanged('poll_keno', data.kenoConfig)) {
+              const normalizedKeno = normalizeKenoConfig(data.kenoConfig);
+              if (setJsonIfChanged(KENO_CONFIG_STORAGE_KEY, normalizedKeno)) {
+                window.dispatchEvent(new CustomEvent(KENO_CONFIG_UPDATED_EVENT, { detail: normalizedKeno }));
+              }
+            }
             if (data.slotEngineConfig && typeof data.slotEngineConfig === 'object' && hasSectionChanged('poll_slot_engine', data.slotEngineConfig)) {
               const normalizedSlot = normalizeSlotEngineConfig(data.slotEngineConfig);
               if (setJsonIfChanged(SLOT_ENGINE_CONFIG_STORAGE_KEY, normalizedSlot)) {
@@ -1790,6 +1850,9 @@ export const subscribeToDeveloperControl = (
               futuresMarketConfig: data.futuresMarketConfig,
               pulseIndexConfig: data.pulseIndexConfig,
               limboConfig: data.limboConfig,
+              plinkoConfig: data.plinkoConfig,
+              chickenConfig: data.chickenConfig,
+              kenoConfig: data.kenoConfig,
               slotEngineConfig: data.slotEngineConfig,
               userRtpOverrides: data.userRtpOverrides,
               supportConfig: data.supportConfig,
@@ -1875,6 +1938,30 @@ export const subscribeToDeveloperControl = (
               const normalized = normalizePulseIndexConfig(data.pulseIndexConfig);
               if (setJsonIfChanged(STORAGE_PULSE_INDEX_CONFIG_KEY, normalized)) {
                 window.dispatchEvent(new CustomEvent(PULSE_INDEX_CONFIG_UPDATED_EVENT, { detail: normalized }));
+              }
+            }
+            if (data.limboConfig && typeof data.limboConfig === 'object') {
+              const normalizedLimbo = normalizeLimboConfig(data.limboConfig);
+              if (setJsonIfChanged(LIMBO_CONFIG_STORAGE_KEY, normalizedLimbo)) {
+                window.dispatchEvent(new CustomEvent(LIMBO_CONFIG_UPDATED_EVENT, { detail: normalizedLimbo }));
+              }
+            }
+            if (data.plinkoConfig && typeof data.plinkoConfig === 'object') {
+              const normalizedPlinko = normalizePlinkoConfig(data.plinkoConfig);
+              if (setJsonIfChanged(PLINKO_CONFIG_STORAGE_KEY, normalizedPlinko)) {
+                window.dispatchEvent(new CustomEvent(PLINKO_CONFIG_UPDATED_EVENT, { detail: normalizedPlinko }));
+              }
+            }
+            if (data.chickenConfig && typeof data.chickenConfig === 'object') {
+              const normalizedChicken = normalizeChickenConfig(data.chickenConfig);
+              if (setJsonIfChanged(CHICKEN_CONFIG_STORAGE_KEY, normalizedChicken)) {
+                window.dispatchEvent(new CustomEvent(CHICKEN_CONFIG_UPDATED_EVENT, { detail: normalizedChicken }));
+              }
+            }
+            if (data.kenoConfig && typeof data.kenoConfig === 'object') {
+              const normalizedKeno = normalizeKenoConfig(data.kenoConfig);
+              if (setJsonIfChanged(KENO_CONFIG_STORAGE_KEY, normalizedKeno)) {
+                window.dispatchEvent(new CustomEvent(KENO_CONFIG_UPDATED_EVENT, { detail: normalizedKeno }));
               }
             }
             if (data.slotEngineConfig && typeof data.slotEngineConfig === 'object') {
@@ -2226,6 +2313,9 @@ export const broadcastDeveloperControlGlobally = async (
   if (payload.futuresMarketConfig) sectionTimestamps.futuresMarketConfig = nowTs;
   if (payload.pulseIndexConfig) sectionTimestamps.pulseIndexConfig = nowTs;
   if (payload.limboConfig) sectionTimestamps.limboConfig = nowTs;
+  if (payload.plinkoConfig) sectionTimestamps.plinkoConfig = nowTs;
+  if (payload.chickenConfig) sectionTimestamps.chickenConfig = nowTs;
+  if (payload.kenoConfig) sectionTimestamps.kenoConfig = nowTs;
   if (payload.slotEngineConfig) sectionTimestamps.slotEngineConfig = nowTs;
   if (payload.userRtpOverrides) sectionTimestamps.userRtpOverrides = nowTs;
   if (payload.supportConfig) sectionTimestamps.supportConfig = nowTs;
@@ -2377,6 +2467,21 @@ export const broadcastDeveloperControlGlobally = async (
       const normalizedLimbo = normalizeLimboConfig(payload.limboConfig);
       localStorage.setItem(LIMBO_CONFIG_STORAGE_KEY, JSON.stringify(normalizedLimbo));
       window.dispatchEvent(new CustomEvent(LIMBO_CONFIG_UPDATED_EVENT, { detail: normalizedLimbo }));
+    }
+    if (payload.plinkoConfig && typeof payload.plinkoConfig === 'object') {
+      const normalizedPlinko = normalizePlinkoConfig(payload.plinkoConfig);
+      localStorage.setItem(PLINKO_CONFIG_STORAGE_KEY, JSON.stringify(normalizedPlinko));
+      window.dispatchEvent(new CustomEvent(PLINKO_CONFIG_UPDATED_EVENT, { detail: normalizedPlinko }));
+    }
+    if (payload.chickenConfig && typeof payload.chickenConfig === 'object') {
+      const normalizedChicken = normalizeChickenConfig(payload.chickenConfig);
+      localStorage.setItem(CHICKEN_CONFIG_STORAGE_KEY, JSON.stringify(normalizedChicken));
+      window.dispatchEvent(new CustomEvent(CHICKEN_CONFIG_UPDATED_EVENT, { detail: normalizedChicken }));
+    }
+    if (payload.kenoConfig && typeof payload.kenoConfig === 'object') {
+      const normalizedKeno = normalizeKenoConfig(payload.kenoConfig);
+      localStorage.setItem(KENO_CONFIG_STORAGE_KEY, JSON.stringify(normalizedKeno));
+      window.dispatchEvent(new CustomEvent(KENO_CONFIG_UPDATED_EVENT, { detail: normalizedKeno }));
     }
     if (payload.slotEngineConfig && typeof payload.slotEngineConfig === 'object') {
       const normalizedSlot = normalizeSlotEngineConfig(payload.slotEngineConfig);

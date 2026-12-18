@@ -1,4 +1,4 @@
-import { UserGameRtpOverride } from '../types';
+import { ArcadeRtpControlMode, KenoConfig, UserGameRtpOverride } from '../types';
 import { GameBetCurrency, roundGameCurrencyAmount } from './gameWalletBridge';
 
 export type KenoRiskLevel = 'classic' | 'low' | 'medium' | 'high';
@@ -16,6 +16,7 @@ export interface KenoRoundRecord {
   multiplier: number;
   betAmount: number;
   payout: number;
+  houseFee?: number;
   pnl: number;
   currency: KenoCurrencyMode;
   clientSeed: string;
@@ -35,6 +36,53 @@ export const KENO_MAX_NUMBERS = 40;
 export const KENO_DRAW_COUNT = 10;
 export const KENO_MIN_PICKS = 1;
 export const KENO_MAX_PICKS = 10;
+
+export const KENO_CONFIG_STORAGE_KEY = 'baserocky_keno_config_v1';
+export const KENO_CONFIG_UPDATED_EVENT = 'keno-config-updated';
+export const KENO_MAX_MULTIPLIER_CAP = 1000;
+
+export const DEFAULT_KENO_CONFIG: KenoConfig = {
+  enabled: true,
+  rtpPercent: 99.0,
+  controlMode: 'auto_rtp',
+  houseFeePercent: 0,
+  maxMultiplier: KENO_MAX_MULTIPLIER_CAP,
+  totalRounds: 0,
+  totalWins: 0,
+  totalLosses: 0,
+  totalVolumeIdr: 0,
+  totalPayoutIdr: 0,
+  updatedAt: 0
+};
+
+const clamp = (val: number, min: number, max: number) => Math.max(min, Math.min(max, val));
+
+export function normalizeKenoConfig(raw?: Partial<KenoConfig> | null): KenoConfig {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const mode: ArcadeRtpControlMode =
+    src.controlMode === 'force_win' || src.controlMode === 'force_lose' || src.controlMode === 'auto_rtp'
+      ? src.controlMode
+      : 'auto_rtp';
+  const rtpRaw = Number(src.rtpPercent);
+  const feeRaw = Number(src.houseFeePercent);
+  const maxMultRaw = Number(src.maxMultiplier);
+
+  return {
+    enabled: typeof src.enabled === 'boolean' ? src.enabled : true,
+    rtpPercent: Number.isFinite(rtpRaw) ? clamp(Math.round(rtpRaw * 10) / 10, 5, 110) : 99.0,
+    controlMode: mode,
+    houseFeePercent: Number.isFinite(feeRaw) ? clamp(Math.round(feeRaw * 100) / 100, 0, 15) : 0,
+    maxMultiplier: Number.isFinite(maxMultRaw)
+      ? clamp(Math.round(maxMultRaw), 5, KENO_MAX_MULTIPLIER_CAP)
+      : KENO_MAX_MULTIPLIER_CAP,
+    totalRounds: Math.max(0, Math.floor(Number(src.totalRounds) || 0)),
+    totalWins: Math.max(0, Math.floor(Number(src.totalWins) || 0)),
+    totalLosses: Math.max(0, Math.floor(Number(src.totalLosses) || 0)),
+    totalVolumeIdr: Math.max(0, Number(src.totalVolumeIdr) || 0),
+    totalPayoutIdr: Math.max(0, Number(src.totalPayoutIdr) || 0),
+    updatedAt: Number(src.updatedAt) || 0
+  };
+}
 
 const KENO_HISTORY_KEY = 'baserocky_keno_history_v1';
 const KENO_SEEDS_KEY = 'baserocky_keno_seeds_v1';
@@ -150,9 +198,16 @@ export function getKenoHitChancePercent(picks: number, hits: number): number {
   return (ways / TOTAL_40_C_10) * 100;
 }
 
-export function getKenoMultipliers(risk: KenoRiskLevel, pickCount: number): number[] {
+export function getKenoMultipliers(
+  risk: KenoRiskLevel,
+  pickCount: number,
+  maxMultiplierCap: number = KENO_MAX_MULTIPLIER_CAP
+): number[] {
   const clamped = Math.max(1, Math.min(10, Math.round(pickCount)));
-  return KENO_PAYOUT_TABLES[risk]?.[clamped] || KENO_PAYOUT_TABLES.medium[clamped];
+  const base = KENO_PAYOUT_TABLES[risk]?.[clamped] || KENO_PAYOUT_TABLES.medium[clamped];
+  const cleanCap = clamp(Number(maxMultiplierCap) || KENO_MAX_MULTIPLIER_CAP, 5, KENO_MAX_MULTIPLIER_CAP);
+  if (cleanCap >= KENO_MAX_MULTIPLIER_CAP) return base;
+  return base.map(m => (m > cleanCap ? cleanCap : m));
 }
 
 function randomHex(bytes: number = 16): string {
@@ -227,7 +282,103 @@ export function formatKenoMultiplier(mult: number): string {
   return `${str}×`;
 }
 
+function sampleCalibratedKenoHits(
+  pickCount: number,
+  multTable: number[],
+  targetRtpPercent: number
+): number {
+  const probs: number[] = [];
+  let baseEv = 0;
+  for (let h = 0; h <= pickCount; h++) {
+    const p = getKenoHitChancePercent(pickCount, h) / 100;
+    probs.push(p);
+    baseEv += p * (multTable[h] ?? 0);
+  }
+  const targetEv = clamp(targetRtpPercent / 100, 0.05, 1.1);
+
+  const computeWeighted = (beta: number) => {
+    const weights = probs.map((p, h) => {
+      const m = Math.max(0.05, multTable[h] ?? 0.05);
+      return p * Math.exp(beta * Math.log(m));
+    });
+    const sumW = weights.reduce((a, b) => a + b, 0) || 1;
+    let ev = 0;
+    const norm = weights.map((w, h) => {
+      const q = w / sumW;
+      ev += q * (multTable[h] ?? 0);
+      return q;
+    });
+    return { norm, ev };
+  };
+
+  if (Math.abs(targetEv - baseEv) <= 0.005) {
+    const r = Math.random();
+    let acc = 0;
+    for (let h = 0; h < probs.length; h++) {
+      acc += probs[h];
+      if (r <= acc) return h;
+    }
+    return 0;
+  }
+
+  let lo = -12;
+  let hi = 12;
+  let best = computeWeighted(0);
+  for (let iter = 0; iter < 32; iter++) {
+    const mid = (lo + hi) / 2;
+    const res = computeWeighted(mid);
+    best = res;
+    if (res.ev < targetEv) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+
+  const r = Math.random();
+  let acc = 0;
+  for (let h = 0; h < best.norm.length; h++) {
+    acc += best.norm[h];
+    if (r <= acc) return h;
+  }
+  return best.norm.length - 1;
+}
+
 export const kenoService = {
+  getConfig(): KenoConfig {
+    try {
+      const raw = localStorage.getItem(KENO_CONFIG_STORAGE_KEY);
+      if (raw) {
+        return normalizeKenoConfig(JSON.parse(raw));
+      }
+    } catch {
+      // ignore
+    }
+    return { ...DEFAULT_KENO_CONFIG };
+  },
+
+  saveConfig(cfg: Partial<KenoConfig>): KenoConfig {
+    const current = this.getConfig();
+    const merged = normalizeKenoConfig({
+      ...current,
+      ...cfg,
+      updatedAt: cfg.updatedAt ?? Date.now()
+    });
+    try {
+      localStorage.setItem(KENO_CONFIG_STORAGE_KEY, JSON.stringify(merged));
+      window.dispatchEvent(new CustomEvent(KENO_CONFIG_UPDATED_EVENT, { detail: merged }));
+    } catch {
+      // ignore
+    }
+    return merged;
+  },
+
+  getActualRtpPercent(config?: KenoConfig): number {
+    const cfg = config || this.getConfig();
+    if (!cfg.totalVolumeIdr || cfg.totalVolumeIdr <= 0) return cfg.rtpPercent;
+    return Math.round((cfg.totalPayoutIdr / cfg.totalVolumeIdr) * 1000) / 10;
+  },
+
   loadSeeds(): KenoFairSeeds {
     try {
       const raw = localStorage.getItem(KENO_SEEDS_KEY);
@@ -314,11 +465,13 @@ export const kenoService = {
     risk: KenoRiskLevel;
     betAmount: number;
     currency: KenoCurrencyMode;
+    config?: KenoConfig | null;
     userOverride?: UserGameRtpOverride | null;
   }): Promise<{
     round: KenoRoundRecord;
     nextSeeds: KenoFairSeeds;
   }> {
+    const cfg = normalizeKenoConfig(params.config || this.getConfig());
     const picks = [...new Set(params.picks)]
       .filter(n => n >= 1 && n <= KENO_MAX_NUMBERS)
       .sort((a, b) => a - b)
@@ -326,25 +479,61 @@ export const kenoService = {
 
     const seeds = await this.ensureHashedSeeds();
     const nextNonce = seeds.nonce + 1;
-    const multTable = getKenoMultipliers(params.risk, picks.length);
+    const multTable = getKenoMultipliers(params.risk, picks.length, cfg.maxMultiplier);
 
-    let drawn = drawRandomUniqueNumbers(KENO_DRAW_COUNT);
-
-    // Optional admin player-specific override (honored cleanly like Slot & Pulse Index)
     const ov = params.userOverride;
+    let effectiveMode: ArcadeRtpControlMode = cfg.controlMode;
+    let effectiveRtp = cfg.rtpPercent;
+
     if (ov && ov.controlMode && ov.controlMode !== 'follow_global') {
-      if (ov.controlMode === 'force_win') {
-        const winningHits = multTable.findIndex(m => m >= 1.5);
-        const desiredHits = Math.min(picks.length, Math.max(1, winningHits > 0 ? winningHits : Math.ceil(picks.length / 2)));
-        const forcedPicks = picks.slice(0, desiredHits);
-        const fillers = drawRandomUniqueNumbers(KENO_DRAW_COUNT - forcedPicks.length, picks);
-        drawn = [...forcedPicks, ...fillers].sort(() => Math.random() - 0.5);
-      } else if (ov.controlMode === 'force_lose') {
-        const zeroIdx = multTable.findIndex(m => m === 0);
-        if (zeroIdx === 0) {
-          drawn = drawRandomUniqueNumbers(KENO_DRAW_COUNT, picks);
+      effectiveMode = ov.controlMode;
+      effectiveRtp = clamp(Number(ov.rtpPercent) || cfg.rtpPercent, 5, 110);
+    } else if (ov && ov.rtpPercent && ov.controlMode === 'auto_rtp') {
+      effectiveRtp = clamp(Number(ov.rtpPercent) || cfg.rtpPercent, 5, 110);
+    }
+
+    let drawn: number[];
+    const shufflePool = (arr: number[]) => {
+      const copy = [...arr];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = secureRandomInt(i + 1);
+        const tmp = copy[i];
+        copy[i] = copy[j];
+        copy[j] = tmp;
+      }
+      return copy;
+    };
+
+    if (effectiveMode === 'force_win') {
+      const winningHits = multTable.findIndex(m => m >= 1.5);
+      const fallbackHits = winningHits >= 0 ? winningHits : multTable.findIndex(m => m > 1);
+      const desiredHits = Math.min(picks.length, Math.max(1, fallbackHits > 0 ? fallbackHits : Math.ceil(picks.length / 2)));
+      const forcedPicks = shufflePool(picks).slice(0, desiredHits);
+      const fillers = drawRandomUniqueNumbers(KENO_DRAW_COUNT - forcedPicks.length, picks);
+      drawn = shufflePool([...forcedPicks, ...fillers]);
+    } else if (effectiveMode === 'force_lose') {
+      let loseHits = 0;
+      let lowestMult = multTable[0] ?? 0;
+      for (let h = 0; h < multTable.length; h++) {
+        if ((multTable[h] ?? 0) < lowestMult) {
+          lowestMult = multTable[h] ?? 0;
+          loseHits = h;
         }
       }
+      if (loseHits === 0) {
+        drawn = drawRandomUniqueNumbers(KENO_DRAW_COUNT, picks);
+      } else {
+        const forcedPicks = shufflePool(picks).slice(0, loseHits);
+        const fillers = drawRandomUniqueNumbers(KENO_DRAW_COUNT - forcedPicks.length, picks);
+        drawn = shufflePool([...forcedPicks, ...fillers]);
+      }
+    } else if (Math.abs(effectiveRtp - 99.0) <= 0.5) {
+      drawn = drawRandomUniqueNumbers(KENO_DRAW_COUNT);
+    } else {
+      const desiredHits = sampleCalibratedKenoHits(picks.length, multTable, effectiveRtp);
+      const forcedPicks = shufflePool(picks).slice(0, desiredHits);
+      const fillers = drawRandomUniqueNumbers(KENO_DRAW_COUNT - forcedPicks.length, picks);
+      drawn = shufflePool([...forcedPicks, ...fillers]);
     }
 
     const pickSet = new Set(picks);
@@ -352,8 +541,13 @@ export const kenoService = {
     const hitCount = hits.length;
     const multiplier = multTable[hitCount] ?? 0;
 
-    const rawPayout = params.betAmount * multiplier;
-    const payout = roundGameCurrencyAmount(rawPayout, params.currency, params.betAmount);
+    const grossPayout = params.betAmount * multiplier;
+    const profitPart = Math.max(0, grossPayout - params.betAmount);
+    const houseFeeRaw = profitPart > 0 && cfg.houseFeePercent > 0 ? profitPart * (cfg.houseFeePercent / 100) : 0;
+    const netPayoutRaw = Math.max(0, grossPayout - houseFeeRaw);
+
+    const payout = roundGameCurrencyAmount(netPayoutRaw, params.currency, params.betAmount);
+    const houseFee = roundGameCurrencyAmount(houseFeeRaw, params.currency, params.betAmount);
     const pnl = roundGameCurrencyAmount(payout - params.betAmount, params.currency, params.betAmount);
 
     const resultHash = await sha256Hex(
@@ -377,6 +571,7 @@ export const kenoService = {
       multiplier,
       betAmount: params.betAmount,
       payout,
+      houseFee,
       pnl,
       currency: params.currency,
       clientSeed: seeds.clientSeed,

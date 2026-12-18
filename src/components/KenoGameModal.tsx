@@ -11,6 +11,7 @@ import {
   KENO_RISK_OPTIONS,
   KENO_MAX_NUMBERS,
   KENO_MAX_PICKS,
+  KENO_CONFIG_UPDATED_EVENT,
   getKenoMultipliers,
   getKenoHitChancePercent,
   drawRandomUniqueNumbers,
@@ -42,7 +43,7 @@ import {
   savePreferredGameCurrency,
   triggerBackgroundTreasurySettlement
 } from '../services/gameWalletBridge';
-import { UserGameRtpOverride } from '../types';
+import { KenoConfig, UserGameRtpOverride } from '../types';
 import confetti from 'canvas-confetti';
 import {
   X,
@@ -172,7 +173,11 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
   fundingSourceRef.current = fundingSource;
   const lastBetTargetRef = useRef<AppliedAssetTarget | null>(null);
 
-  // User override & activity tracking
+  // Global Keno RTP config, User override & activity tracking
+  const [kenoConfig, setKenoConfig] = useState<KenoConfig>(() => kenoService.getConfig());
+  const kenoConfigRef = useRef<KenoConfig>(kenoConfig);
+  kenoConfigRef.current = kenoConfig;
+
   const [userOverride, setUserOverride] = useState<UserGameRtpOverride | null>(() =>
     pulseIndexService.getUserRtpOverride(activeAccount?.address)
   );
@@ -181,12 +186,21 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+    setKenoConfig(kenoService.getConfig());
     setUserOverride(pulseIndexService.getUserRtpOverride(activeAccount?.address));
+    const onCfgUpdate = (ev: Event) => {
+      const detail = (ev as CustomEvent<KenoConfig>).detail;
+      setKenoConfig(detail || kenoService.getConfig());
+    };
     const onOvUpdate = () => {
       setUserOverride(pulseIndexService.getUserRtpOverride(activeAccount?.address));
     };
+    window.addEventListener(KENO_CONFIG_UPDATED_EVENT, onCfgUpdate);
     window.addEventListener(USER_RTP_OVERRIDES_UPDATED_EVENT, onOvUpdate);
-    return () => window.removeEventListener(USER_RTP_OVERRIDES_UPDATED_EVENT, onOvUpdate);
+    return () => {
+      window.removeEventListener(KENO_CONFIG_UPDATED_EVENT, onCfgUpdate);
+      window.removeEventListener(USER_RTP_OVERRIDES_UPDATED_EVENT, onOvUpdate);
+    };
   }, [isOpen, activeAccount?.address]);
 
   useEffect(() => {
@@ -200,7 +214,8 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
         event: 'heartbeat'
       });
       if (cancelled || !res) return;
-      setUserOverride(res.userOverride);
+      if (res.userOverride !== undefined) setUserOverride(res.userOverride);
+      if (res.kenoConfig) setKenoConfig(res.kenoConfig);
     };
     void ping();
     const timer = window.setInterval(() => {
@@ -432,8 +447,8 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
 
   const activeMultipliers = useMemo(() => {
     if (picks.length === 0) return [];
-    return getKenoMultipliers(risk, picks.length);
-  }, [risk, picks.length]);
+    return getKenoMultipliers(risk, picks.length, kenoConfig.maxMultiplier);
+  }, [risk, picks.length, kenoConfig.maxMultiplier]);
 
   const currentRevealedHits = useMemo(() => {
     let count = 0;
@@ -508,6 +523,17 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
   // Execute Single Round
   const runSingleRound = useCallback(
     async (isFromAuto: boolean = false, overrideBetAmount?: number): Promise<KenoRoundRecord | null> => {
+      if (kenoConfigRef.current.enabled === false) {
+        showToast({
+          type: 'warning',
+          title: isId ? 'Keno Sedang Dijeda' : 'Keno Temporarily Paused',
+          message: isId
+            ? 'Permainan Keno sedang dinonaktifkan sementara oleh Admin.'
+            : 'Keno game is temporarily disabled by admin.'
+        });
+        return null;
+      }
+
       if (userOverrideRef.current?.isBlocked) {
         showToast({
           type: 'error',
@@ -571,6 +597,7 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
         risk,
         betAmount: activeBetAmt,
         currency: currencyMode,
+        config: kenoConfigRef.current,
         userOverride: userOverrideRef.current
       });
 
@@ -646,11 +673,23 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
       }
 
       // Report to backend activity monitor & treasury sync
+      const toIdr = (v: number) => convertGameCurrencyToIdr(v, round.currency, idrPerUsd);
+      const isWin = round.pnl > 0;
+      kenoService.saveConfig({
+        ...kenoConfigRef.current,
+        totalRounds: kenoConfigRef.current.totalRounds + 1,
+        totalWins: kenoConfigRef.current.totalWins + (isWin ? 1 : 0),
+        totalLosses: kenoConfigRef.current.totalLosses + (isWin ? 0 : 1),
+        totalVolumeIdr: kenoConfigRef.current.totalVolumeIdr + toIdr(round.betAmount),
+        totalPayoutIdr: kenoConfigRef.current.totalPayoutIdr + toIdr(round.payout),
+        updatedAt: Date.now()
+      });
+
       if (activeAccount?.address) {
-        const toIdr = (v: number) => convertGameCurrencyToIdr(v, round.currency, idrPerUsd);
         const lostAssets = computeRoundLostAssets({
           betAmount: round.betAmount,
           payoutAmount: round.payout,
+          houseFee: round.houseFee,
           currency: round.currency,
           idrPerUsd,
           stakedDeltas,
@@ -681,9 +720,10 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
               betAmount: round.betAmount,
               payout: round.payout,
               pnl: round.pnl,
+              houseFee: round.houseFee,
               multiplier: round.multiplier,
               networkId: stakedTarget?.networkId || (activeNetworkId === 'all' ? 'base-mainnet' : activeNetworkId),
-              outcome: round.pnl > 0 ? 'win' : 'loss',
+              outcome: isWin ? 'win' : 'loss',
               lostAssets,
               timestamp: round.timestamp,
               volumeIdr: toIdr(round.betAmount),
@@ -692,6 +732,7 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
           })
           .then(res => {
             if (res?.userOverride) setUserOverride(res.userOverride);
+            if (res?.kenoConfig) setKenoConfig(res.kenoConfig);
           });
       }
 
@@ -1157,10 +1198,10 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
             {betMode === 'manual' ? (
               <button
                 type="button"
-                disabled={isDrawing || picks.length === 0}
+                disabled={isDrawing || picks.length === 0 || kenoConfig.enabled === false}
                 onClick={handleManualBet}
                 className={`w-full h-12 rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.98] cursor-pointer shadow-lg ${
-                  picks.length === 0
+                  kenoConfig.enabled === false || picks.length === 0
                     ? 'bg-[#1b467a]/70 text-slate-400 cursor-not-allowed'
                     : isDrawing
                     ? 'bg-[#1475e1]/80 text-white cursor-wait'
@@ -1169,7 +1210,11 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
               >
                 <Play className="w-4 h-4 fill-current" />
                 <span>
-                  {isDrawing
+                  {kenoConfig.enabled === false
+                    ? isId
+                      ? 'Dijeda Admin'
+                      : 'Paused'
+                    : isDrawing
                     ? isId
                       ? 'Mengundi...'
                       : 'Drawing...'
@@ -1181,12 +1226,12 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
             ) : (
               <button
                 type="button"
-                disabled={!isAutoRunning && (isDrawing || picks.length === 0)}
+                disabled={!isAutoRunning && (isDrawing || picks.length === 0 || kenoConfig.enabled === false)}
                 onClick={() => void handleToggleAutoBet()}
                 className={`w-full h-12 rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.98] cursor-pointer shadow-lg ${
                   isAutoRunning
                     ? 'bg-[#ef234d] hover:bg-[#ff335c] text-white shadow-[#ef234d]/25'
-                    : picks.length === 0
+                    : kenoConfig.enabled === false || picks.length === 0
                     ? 'bg-[#1b467a]/70 text-slate-400 cursor-not-allowed'
                     : 'bg-[#1475e1] hover:bg-[#1e84f5] text-white shadow-[#1475e1]/25'
                 }`}
@@ -1202,7 +1247,15 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
                 ) : (
                   <>
                     <Play className="w-4 h-4 fill-current" />
-                    <span>{isId ? 'Mulai Otomatis' : 'Start Autobet'}</span>
+                    <span>
+                      {kenoConfig.enabled === false
+                        ? isId
+                          ? 'Dijeda Admin'
+                          : 'Paused'
+                        : isId
+                        ? 'Mulai Otomatis'
+                        : 'Start Autobet'}
+                    </span>
                   </>
                 )}
               </button>

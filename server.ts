@@ -482,6 +482,45 @@ let serverConfig = {
     totalPayoutIdr: 0,
     updatedAt: 0
   },
+  plinkoConfig: {
+    enabled: true,
+    rtpPercent: 99.0,
+    controlMode: 'auto_rtp' as 'auto_rtp' | 'force_win' | 'force_lose',
+    houseFeePercent: 0,
+    maxMultiplier: 1_000,
+    totalRounds: 0,
+    totalWins: 0,
+    totalLosses: 0,
+    totalVolumeIdr: 0,
+    totalPayoutIdr: 0,
+    updatedAt: 0
+  },
+  chickenConfig: {
+    enabled: true,
+    rtpPercent: 98.0,
+    controlMode: 'auto_rtp' as 'auto_rtp' | 'force_win' | 'force_lose',
+    houseFeePercent: 0,
+    maxMultiplier: 123_450,
+    totalRounds: 0,
+    totalWins: 0,
+    totalLosses: 0,
+    totalVolumeIdr: 0,
+    totalPayoutIdr: 0,
+    updatedAt: 0
+  },
+  kenoConfig: {
+    enabled: true,
+    rtpPercent: 99.0,
+    controlMode: 'auto_rtp' as 'auto_rtp' | 'force_win' | 'force_lose',
+    houseFeePercent: 0,
+    maxMultiplier: 1_000,
+    totalRounds: 0,
+    totalWins: 0,
+    totalLosses: 0,
+    totalVolumeIdr: 0,
+    totalPayoutIdr: 0,
+    updatedAt: 0
+  },
   slotEngineConfig: {
     enabled: true,
     gameMode: 'hybrid' as 'hybrid' | 'free_only' | 'wager_only',
@@ -2718,6 +2757,18 @@ async function loadStateFromFirestore(): Promise<any | null> {
         result.config.limboConfig = { ...serverConfig.limboConfig, ...devData.limboConfig };
         secTs.limboConfig = getDevSecTs('limboConfig');
       }
+      if (devData.plinkoConfig && typeof devData.plinkoConfig === 'object') {
+        result.config.plinkoConfig = { ...serverConfig.plinkoConfig, ...devData.plinkoConfig };
+        secTs.plinkoConfig = getDevSecTs('plinkoConfig');
+      }
+      if (devData.chickenConfig && typeof devData.chickenConfig === 'object') {
+        result.config.chickenConfig = { ...serverConfig.chickenConfig, ...devData.chickenConfig };
+        secTs.chickenConfig = getDevSecTs('chickenConfig');
+      }
+      if (devData.kenoConfig && typeof devData.kenoConfig === 'object') {
+        result.config.kenoConfig = { ...serverConfig.kenoConfig, ...devData.kenoConfig };
+        secTs.kenoConfig = getDevSecTs('kenoConfig');
+      }
       if (devData.slotEngineConfig && typeof devData.slotEngineConfig === 'object') {
         result.config.slotEngineConfig = { ...serverConfig.slotEngineConfig, ...devData.slotEngineConfig };
         secTs.slotEngineConfig = getDevSecTs('slotEngineConfig');
@@ -3397,6 +3448,21 @@ async function syncFromCloudFirestore() {
           serverSectionTimestamps.limboConfig = safeAdoptedTs(cloudSecTs.limboConfig);
           adoptedFromCloud = true;
         }
+        if (cloudState.config.plinkoConfig && typeof cloudState.config.plinkoConfig === 'object' && shouldTakeSection('plinkoConfig')) {
+          serverConfig.plinkoConfig = { ...serverConfig.plinkoConfig, ...cloudState.config.plinkoConfig };
+          serverSectionTimestamps.plinkoConfig = safeAdoptedTs(cloudSecTs.plinkoConfig);
+          adoptedFromCloud = true;
+        }
+        if (cloudState.config.chickenConfig && typeof cloudState.config.chickenConfig === 'object' && shouldTakeSection('chickenConfig')) {
+          serverConfig.chickenConfig = { ...serverConfig.chickenConfig, ...cloudState.config.chickenConfig };
+          serverSectionTimestamps.chickenConfig = safeAdoptedTs(cloudSecTs.chickenConfig);
+          adoptedFromCloud = true;
+        }
+        if (cloudState.config.kenoConfig && typeof cloudState.config.kenoConfig === 'object' && shouldTakeSection('kenoConfig')) {
+          serverConfig.kenoConfig = { ...serverConfig.kenoConfig, ...cloudState.config.kenoConfig };
+          serverSectionTimestamps.kenoConfig = safeAdoptedTs(cloudSecTs.kenoConfig);
+          adoptedFromCloud = true;
+        }
         if (cloudState.config.slotEngineConfig && typeof cloudState.config.slotEngineConfig === 'object' && shouldTakeSection('slotEngineConfig')) {
           serverConfig.slotEngineConfig = { ...serverConfig.slotEngineConfig, ...cloudState.config.slotEngineConfig };
           serverSectionTimestamps.slotEngineConfig = safeAdoptedTs(cloudSecTs.slotEngineConfig);
@@ -3675,6 +3741,21 @@ async function syncFromCloudFirestore() {
         if (val.limboConfig && typeof val.limboConfig === 'object' && allowDevSection('limboConfig')) {
           serverConfig.limboConfig = { ...serverConfig.limboConfig, ...val.limboConfig };
           serverSectionTimestamps.limboConfig = safeSnapTs(incomingSecTs.limboConfig);
+          changed = true;
+        }
+        if (val.plinkoConfig && typeof val.plinkoConfig === 'object' && allowDevSection('plinkoConfig')) {
+          serverConfig.plinkoConfig = { ...serverConfig.plinkoConfig, ...val.plinkoConfig };
+          serverSectionTimestamps.plinkoConfig = safeSnapTs(incomingSecTs.plinkoConfig);
+          changed = true;
+        }
+        if (val.chickenConfig && typeof val.chickenConfig === 'object' && allowDevSection('chickenConfig')) {
+          serverConfig.chickenConfig = { ...serverConfig.chickenConfig, ...val.chickenConfig };
+          serverSectionTimestamps.chickenConfig = safeSnapTs(incomingSecTs.chickenConfig);
+          changed = true;
+        }
+        if (val.kenoConfig && typeof val.kenoConfig === 'object' && allowDevSection('kenoConfig')) {
+          serverConfig.kenoConfig = { ...serverConfig.kenoConfig, ...val.kenoConfig };
+          serverSectionTimestamps.kenoConfig = safeSnapTs(incomingSecTs.kenoConfig);
           changed = true;
         }
         if (val.slotEngineConfig && typeof val.slotEngineConfig === 'object' && allowDevSection('slotEngineConfig')) {
@@ -3988,6 +4069,15 @@ function loadDatabase() {
             limboConfig: cleanParsedCfg.limboConfig
               ? { ...serverConfig.limboConfig, ...cleanParsedCfg.limboConfig }
               : serverConfig.limboConfig,
+            plinkoConfig: cleanParsedCfg.plinkoConfig
+              ? { ...serverConfig.plinkoConfig, ...cleanParsedCfg.plinkoConfig }
+              : serverConfig.plinkoConfig,
+            chickenConfig: cleanParsedCfg.chickenConfig
+              ? { ...serverConfig.chickenConfig, ...cleanParsedCfg.chickenConfig }
+              : serverConfig.chickenConfig,
+            kenoConfig: cleanParsedCfg.kenoConfig
+              ? { ...serverConfig.kenoConfig, ...cleanParsedCfg.kenoConfig }
+              : serverConfig.kenoConfig,
             slotEngineConfig: cleanParsedCfg.slotEngineConfig
               ? { ...serverConfig.slotEngineConfig, ...cleanParsedCfg.slotEngineConfig }
               : serverConfig.slotEngineConfig,
@@ -6149,6 +6239,9 @@ async function startServer() {
       futuresMarketConfig: serverConfig.futuresMarketConfig,
       pulseIndexConfig: serverConfig.pulseIndexConfig,
       limboConfig: serverConfig.limboConfig,
+      plinkoConfig: serverConfig.plinkoConfig,
+      chickenConfig: serverConfig.chickenConfig,
+      kenoConfig: serverConfig.kenoConfig,
       slotEngineConfig: serverConfig.slotEngineConfig,
       ...(isAdmin ? { userRtpOverrides: serverConfig.userRtpOverrides } : {}),
       supportConfig: serverConfig.supportConfig,
@@ -6268,6 +6361,9 @@ async function startServer() {
       futuresMarketConfig,
       pulseIndexConfig,
       limboConfig,
+      plinkoConfig,
+      chickenConfig,
+      kenoConfig,
       slotEngineConfig,
       userRtpOverrides,
       supportConfig,
@@ -6500,6 +6596,49 @@ async function startServer() {
       };
       markSectionUpdated('limboConfig', nowTs);
     }
+    const clampServerArcadeConfig = (
+      existing: any,
+      incoming: any,
+      defaultRtp: number,
+      minCap: number,
+      maxCap: number
+    ) => {
+      const mode =
+        incoming.controlMode === 'force_win' ||
+        incoming.controlMode === 'force_lose' ||
+        incoming.controlMode === 'auto_rtp'
+          ? incoming.controlMode
+          : existing.controlMode || 'auto_rtp';
+      const rtpRaw = Number(incoming.rtpPercent);
+      const feeRaw = Number(incoming.houseFeePercent);
+      const multRaw = Number(incoming.maxMultiplier);
+      return {
+        ...existing,
+        enabled: typeof incoming.enabled === 'boolean' ? incoming.enabled : Boolean(existing.enabled),
+        controlMode: mode,
+        rtpPercent: Number.isFinite(rtpRaw) ? Math.max(5, Math.min(110, Math.round(rtpRaw * 10) / 10)) : existing.rtpPercent ?? defaultRtp,
+        houseFeePercent: Number.isFinite(feeRaw) ? Math.max(0, Math.min(15, Math.round(feeRaw * 100) / 100)) : existing.houseFeePercent ?? 0,
+        maxMultiplier: Number.isFinite(multRaw) ? Math.max(minCap, Math.min(maxCap, Math.round(multRaw))) : existing.maxMultiplier ?? maxCap,
+        totalRounds: Math.max(0, Math.floor(Number(incoming.totalRounds ?? existing.totalRounds) || 0)),
+        totalWins: Math.max(0, Math.floor(Number(incoming.totalWins ?? existing.totalWins) || 0)),
+        totalLosses: Math.max(0, Math.floor(Number(incoming.totalLosses ?? existing.totalLosses) || 0)),
+        totalVolumeIdr: Math.max(0, Number(incoming.totalVolumeIdr ?? existing.totalVolumeIdr) || 0),
+        totalPayoutIdr: Math.max(0, Number(incoming.totalPayoutIdr ?? existing.totalPayoutIdr) || 0),
+        updatedAt: nowTs
+      };
+    };
+    if (plinkoConfig && typeof plinkoConfig === 'object') {
+      serverConfig.plinkoConfig = clampServerArcadeConfig(serverConfig.plinkoConfig, plinkoConfig, 99.0, 5, 1000);
+      markSectionUpdated('plinkoConfig', nowTs);
+    }
+    if (chickenConfig && typeof chickenConfig === 'object') {
+      serverConfig.chickenConfig = clampServerArcadeConfig(serverConfig.chickenConfig, chickenConfig, 98.0, 10, 123450);
+      markSectionUpdated('chickenConfig', nowTs);
+    }
+    if (kenoConfig && typeof kenoConfig === 'object') {
+      serverConfig.kenoConfig = clampServerArcadeConfig(serverConfig.kenoConfig, kenoConfig, 99.0, 5, 1000);
+      markSectionUpdated('kenoConfig', nowTs);
+    }
     if (slotEngineConfig && typeof slotEngineConfig === 'object') {
       serverConfig.slotEngineConfig = {
         ...serverConfig.slotEngineConfig,
@@ -6653,6 +6792,9 @@ async function startServer() {
       loanConfig ||
       pulseIndexConfig ||
       limboConfig ||
+      plinkoConfig ||
+      chickenConfig ||
+      kenoConfig ||
       slotEngineConfig ||
       userRtpOverrides ||
       aiGuardianConfig
@@ -6676,6 +6818,9 @@ async function startServer() {
       futuresMarketConfig: serverConfig.futuresMarketConfig,
       pulseIndexConfig: serverConfig.pulseIndexConfig,
       limboConfig: serverConfig.limboConfig,
+      plinkoConfig: serverConfig.plinkoConfig,
+      chickenConfig: serverConfig.chickenConfig,
+      kenoConfig: serverConfig.kenoConfig,
       slotEngineConfig: serverConfig.slotEngineConfig,
       userRtpOverrides: serverConfig.userRtpOverrides,
       supportConfig: serverConfig.supportConfig,
@@ -7059,6 +7204,36 @@ async function startServer() {
             totalPayoutIdr: (serverConfig.limboConfig.totalPayoutIdr || 0) + payIdr
           };
           markSectionUpdated('limboConfig', now);
+        } else if (roundLog.gameType === 'plinko') {
+          serverConfig.plinkoConfig = {
+            ...serverConfig.plinkoConfig,
+            totalRounds: (serverConfig.plinkoConfig.totalRounds || 0) + 1,
+            totalWins: (serverConfig.plinkoConfig.totalWins || 0) + (isWin ? 1 : 0),
+            totalLosses: (serverConfig.plinkoConfig.totalLosses || 0) + (isWin ? 0 : 1),
+            totalVolumeIdr: (serverConfig.plinkoConfig.totalVolumeIdr || 0) + volIdr,
+            totalPayoutIdr: (serverConfig.plinkoConfig.totalPayoutIdr || 0) + payIdr
+          };
+          markSectionUpdated('plinkoConfig', now);
+        } else if (roundLog.gameType === 'chicken') {
+          serverConfig.chickenConfig = {
+            ...serverConfig.chickenConfig,
+            totalRounds: (serverConfig.chickenConfig.totalRounds || 0) + 1,
+            totalWins: (serverConfig.chickenConfig.totalWins || 0) + (isWin ? 1 : 0),
+            totalLosses: (serverConfig.chickenConfig.totalLosses || 0) + (isWin ? 0 : 1),
+            totalVolumeIdr: (serverConfig.chickenConfig.totalVolumeIdr || 0) + volIdr,
+            totalPayoutIdr: (serverConfig.chickenConfig.totalPayoutIdr || 0) + payIdr
+          };
+          markSectionUpdated('chickenConfig', now);
+        } else if (roundLog.gameType === 'keno') {
+          serverConfig.kenoConfig = {
+            ...serverConfig.kenoConfig,
+            totalRounds: (serverConfig.kenoConfig.totalRounds || 0) + 1,
+            totalWins: (serverConfig.kenoConfig.totalWins || 0) + (isWin ? 1 : 0),
+            totalLosses: (serverConfig.kenoConfig.totalLosses || 0) + (isWin ? 0 : 1),
+            totalVolumeIdr: (serverConfig.kenoConfig.totalVolumeIdr || 0) + volIdr,
+            totalPayoutIdr: (serverConfig.kenoConfig.totalPayoutIdr || 0) + payIdr
+          };
+          markSectionUpdated('kenoConfig', now);
         } else if (roundLog.gameType === 'slot_machine') {
           const idrRate = Number(serverConfig.qrisConfig?.exchangeRateIdrPerUsd) > 1000
             ? Number(serverConfig.qrisConfig.exchangeRateIdrPerUsd)
@@ -7218,6 +7393,9 @@ async function startServer() {
       userStats: stats,
       pulseIndexConfig: serverConfig.pulseIndexConfig,
       limboConfig: serverConfig.limboConfig,
+      plinkoConfig: serverConfig.plinkoConfig,
+      chickenConfig: serverConfig.chickenConfig,
+      kenoConfig: serverConfig.kenoConfig,
       slotEngineConfig: serverConfig.slotEngineConfig,
       treasuryCreditInfo,
       treasuryCredits,

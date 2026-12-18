@@ -1,4 +1,4 @@
-import { UserGameRtpOverride } from '../types';
+import { ArcadeRtpControlMode, ChickenConfig, UserGameRtpOverride } from '../types';
 import { sha256Hex } from './kenoService';
 import { GameBetCurrency, roundGameCurrencyAmount } from './gameWalletBridge';
 
@@ -22,6 +22,23 @@ export const CHICKEN_DIFFICULTY_OPTIONS: ChickenDifficultyMeta[] = [
 ];
 
 export const CHICKEN_RTP_PERCENT = 98;
+export const CHICKEN_CONFIG_STORAGE_KEY = 'baserocky_chicken_config_v1';
+export const CHICKEN_CONFIG_UPDATED_EVENT = 'chicken-config-updated';
+export const CHICKEN_MAX_MULTIPLIER_CAP = 123450;
+
+export const DEFAULT_CHICKEN_CONFIG: ChickenConfig = {
+  enabled: true,
+  rtpPercent: 98.0,
+  controlMode: 'auto_rtp',
+  houseFeePercent: 0,
+  maxMultiplier: CHICKEN_MAX_MULTIPLIER_CAP,
+  totalRounds: 0,
+  totalWins: 0,
+  totalLosses: 0,
+  totalVolumeIdr: 0,
+  totalPayoutIdr: 0,
+  updatedAt: 0
+};
 
 export interface ChickenFairSeeds {
   clientSeed: string;
@@ -41,6 +58,7 @@ export interface ChickenRoundRecord {
   isWin: boolean;
   betAmount: number;
   payout: number;
+  houseFee?: number;
   pnl: number;
   currency: ChickenCurrencyMode;
   clientSeed: string;
@@ -53,6 +71,33 @@ const CHICKEN_HISTORY_KEY = 'baserocky_chicken_history_v1';
 const CHICKEN_SEEDS_KEY = 'baserocky_chicken_seeds_v1';
 
 const clamp = (val: number, min: number, max: number) => Math.max(min, Math.min(max, val));
+
+export function normalizeChickenConfig(raw?: Partial<ChickenConfig> | null): ChickenConfig {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const mode: ArcadeRtpControlMode =
+    src.controlMode === 'force_win' || src.controlMode === 'force_lose' || src.controlMode === 'auto_rtp'
+      ? src.controlMode
+      : 'auto_rtp';
+  const rtpRaw = Number(src.rtpPercent);
+  const feeRaw = Number(src.houseFeePercent);
+  const maxMultRaw = Number(src.maxMultiplier);
+
+  return {
+    enabled: typeof src.enabled === 'boolean' ? src.enabled : true,
+    rtpPercent: Number.isFinite(rtpRaw) ? clamp(Math.round(rtpRaw * 10) / 10, 5, 110) : 98.0,
+    controlMode: mode,
+    houseFeePercent: Number.isFinite(feeRaw) ? clamp(Math.round(feeRaw * 100) / 100, 0, 15) : 0,
+    maxMultiplier: Number.isFinite(maxMultRaw)
+      ? clamp(Math.round(maxMultRaw), 10, CHICKEN_MAX_MULTIPLIER_CAP)
+      : CHICKEN_MAX_MULTIPLIER_CAP,
+    totalRounds: Math.max(0, Math.floor(Number(src.totalRounds) || 0)),
+    totalWins: Math.max(0, Math.floor(Number(src.totalWins) || 0)),
+    totalLosses: Math.max(0, Math.floor(Number(src.totalLosses) || 0)),
+    totalVolumeIdr: Math.max(0, Number(src.totalVolumeIdr) || 0),
+    totalPayoutIdr: Math.max(0, Number(src.totalPayoutIdr) || 0),
+    updatedAt: Number(src.updatedAt) || 0
+  };
+}
 
 function randomHex(bytes: number = 16): string {
   const arr = new Uint8Array(bytes);
@@ -88,10 +133,14 @@ export function getChickenDifficultyMeta(difficulty: ChickenDifficulty): Chicken
  * with 98% RTP:
  *  - Medium (20 slots, 3 hazards => 17 lanes): 1.15x, 1.37x, 1.64x, 2.00x ...
  */
-export function getChickenMultipliers(difficulty: ChickenDifficulty): number[] {
+export function getChickenMultipliers(
+  difficulty: ChickenDifficulty,
+  maxMultiplierCap: number = CHICKEN_MAX_MULTIPLIER_CAP
+): number[] {
   const meta = getChickenDifficultyMeta(difficulty);
   const { totalSlots, hazardsCount, maxSteps } = meta;
   const rtpFactor = CHICKEN_RTP_PERCENT / 100;
+  const cleanCap = clamp(Number(maxMultiplierCap) || CHICKEN_MAX_MULTIPLIER_CAP, 10, CHICKEN_MAX_MULTIPLIER_CAP);
   let invSurvivalProd = 1;
   const mults: number[] = [];
 
@@ -108,7 +157,7 @@ export function getChickenMultipliers(difficulty: ChickenDifficulty): number[] {
         : raw >= 100
         ? Math.round(raw * 10) / 10
         : Math.round(raw * 100) / 100;
-    mults.push(Math.max(1.01, rounded));
+    mults.push(Math.min(cleanCap, Math.max(1.01, rounded)));
   }
   return mults;
 }
@@ -130,6 +179,7 @@ export function formatChickenMultiplier(mult: number): string {
 export async function generateChickenRoundPlan(params: {
   difficulty: ChickenDifficulty;
   targetAutoSteps?: number;
+  config?: ChickenConfig | null;
   userOverride?: UserGameRtpOverride | null;
 }): Promise<{
   crashStep: number;
@@ -138,21 +188,21 @@ export async function generateChickenRoundPlan(params: {
   seeds: ChickenFairSeeds;
   resultHash: string;
 }> {
+  const cfg = normalizeChickenConfig(params.config || chickenService.getConfig());
   const meta = getChickenDifficultyMeta(params.difficulty);
-  const multipliers = getChickenMultipliers(params.difficulty);
+  const multipliers = getChickenMultipliers(params.difficulty, cfg.maxMultiplier);
   const seeds = await chickenService.ensureHashedSeeds();
   const nextNonce = seeds.nonce + 1;
 
   const ov = params.userOverride;
-  let forceMode: 'auto' | 'force_win' | 'force_lose' = 'auto';
-  let effectiveRtp = CHICKEN_RTP_PERCENT;
+  let forceMode: ArcadeRtpControlMode = cfg.controlMode;
+  let effectiveRtp = cfg.rtpPercent;
 
   if (ov && ov.controlMode && ov.controlMode !== 'follow_global') {
-    if (ov.controlMode === 'force_win') forceMode = 'force_win';
-    else if (ov.controlMode === 'force_lose') forceMode = 'force_lose';
-    effectiveRtp = clamp(Number(ov.rtpPercent) || CHICKEN_RTP_PERCENT, 5, 110);
+    forceMode = ov.controlMode;
+    effectiveRtp = clamp(Number(ov.rtpPercent) || cfg.rtpPercent, 5, 110);
   } else if (ov && ov.rtpPercent && ov.controlMode === 'auto_rtp') {
-    effectiveRtp = clamp(Number(ov.rtpPercent) || CHICKEN_RTP_PERCENT, 5, 110);
+    effectiveRtp = clamp(Number(ov.rtpPercent) || cfg.rtpPercent, 5, 110);
   }
 
   let crashStep = meta.maxSteps + 1;
@@ -208,10 +258,18 @@ export function buildChickenRoundRecord(params: {
   currency: ChickenCurrencyMode;
   seeds: ChickenFairSeeds;
   resultHash: string;
+  houseFeePercent?: number;
 }): ChickenRoundRecord {
+  const cleanFeePct = clamp(Number(params.houseFeePercent ?? chickenService.getConfig().houseFeePercent) || 0, 0, 15);
+  const grossPayout = params.isWin ? params.betAmount * params.multiplier : 0;
+  const profitPart = params.isWin ? Math.max(0, grossPayout - params.betAmount) : 0;
+  const houseFeeRaw = profitPart > 0 && cleanFeePct > 0 ? profitPart * (cleanFeePct / 100) : 0;
+  const netPayoutRaw = Math.max(0, grossPayout - houseFeeRaw);
+
   const payout = params.isWin
-    ? roundGameCurrencyAmount(params.betAmount * params.multiplier, params.currency, params.betAmount)
+    ? roundGameCurrencyAmount(netPayoutRaw, params.currency, params.betAmount)
     : 0;
+  const houseFee = roundGameCurrencyAmount(houseFeeRaw, params.currency, params.betAmount);
   const pnl = roundGameCurrencyAmount(payout - params.betAmount, params.currency, params.betAmount);
 
   return {
@@ -225,6 +283,7 @@ export function buildChickenRoundRecord(params: {
     isWin: params.isWin,
     betAmount: params.betAmount,
     payout,
+    houseFee,
     pnl,
     currency: params.currency,
     clientSeed: params.seeds.clientSeed,
@@ -235,6 +294,40 @@ export function buildChickenRoundRecord(params: {
 }
 
 export const chickenService = {
+  getConfig(): ChickenConfig {
+    try {
+      const raw = localStorage.getItem(CHICKEN_CONFIG_STORAGE_KEY);
+      if (raw) {
+        return normalizeChickenConfig(JSON.parse(raw));
+      }
+    } catch {
+      // ignore
+    }
+    return { ...DEFAULT_CHICKEN_CONFIG };
+  },
+
+  saveConfig(cfg: Partial<ChickenConfig>): ChickenConfig {
+    const current = this.getConfig();
+    const merged = normalizeChickenConfig({
+      ...current,
+      ...cfg,
+      updatedAt: cfg.updatedAt ?? Date.now()
+    });
+    try {
+      localStorage.setItem(CHICKEN_CONFIG_STORAGE_KEY, JSON.stringify(merged));
+      window.dispatchEvent(new CustomEvent(CHICKEN_CONFIG_UPDATED_EVENT, { detail: merged }));
+    } catch {
+      // ignore
+    }
+    return merged;
+  },
+
+  getActualRtpPercent(config?: ChickenConfig): number {
+    const cfg = config || this.getConfig();
+    if (!cfg.totalVolumeIdr || cfg.totalVolumeIdr <= 0) return cfg.rtpPercent;
+    return Math.round((cfg.totalPayoutIdr / cfg.totalVolumeIdr) * 1000) / 10;
+  },
+
   loadSeeds(): ChickenFairSeeds {
     try {
       const raw = localStorage.getItem(CHICKEN_SEEDS_KEY);

@@ -37,7 +37,7 @@ import {
 } from 'lucide-react';
 
 interface AdminUserRtpPanelProps {
-  gameFocus?: 'pulse_index' | 'slot_machine' | 'limbo';
+  gameFocus?: 'pulse_index' | 'slot_machine' | 'limbo' | 'plinko' | 'chicken' | 'keno';
 }
 
 type FilterTab = 'all' | 'playing' | 'overridden' | 'history';
@@ -101,7 +101,9 @@ const buildDraftFromOverride = (
   };
 };
 
-export const AdminUserRtpPanel: React.FC<AdminUserRtpPanelProps> = ({ gameFocus = 'pulse_index' }) => {
+export const AdminUserRtpPanel: React.FC<AdminUserRtpPanelProps> = ({
+  gameFocus = 'pulse_index' as NonNullable<AdminUserRtpPanelProps['gameFocus']>
+}) => {
   const { accounts, activeAccount, showToast } = useWallet();
 
   const [playersData, setPlayersData] = useState<AdminPlayersResponse | null>(null);
@@ -188,7 +190,7 @@ export const AdminUserRtpPanel: React.FC<AdminUserRtpPanelProps> = ({ gameFocus 
         walletAddress: acc.address,
         status: 'offline',
         isOnline: false,
-        lastGame: gameFocus === 'slot_machine' ? 'slot_machine' : gameFocus === 'limbo' ? 'limbo' : 'pulse_index',
+        lastGame: gameFocus,
         lastSeenAt: 0,
         activeBet: null,
         stats: {
@@ -503,7 +505,19 @@ export const AdminUserRtpPanel: React.FC<AdminUserRtpPanelProps> = ({ gameFocus 
               </span>
             </div>
             <p className="text-[11px] text-slate-400">
-              Pantau taruhan aktif secara real-time & atur kemenangan/kekalahan spesifik tiap wallet ({gameFocus === 'slot_machine' ? 'Fokus: Slot & Pulse' : 'Fokus: Pulse Index & Slot'}).
+              Pantau taruhan aktif secara real-time & atur kemenangan/kekalahan spesifik tiap wallet (
+              {gameFocus === 'slot_machine'
+                ? 'Fokus: Slot & Arcade'
+                : gameFocus === 'limbo'
+                ? 'Fokus: Limbo & Arcade'
+                : gameFocus === 'plinko'
+                ? 'Fokus: Plinko & Arcade'
+                : gameFocus === 'chicken'
+                ? 'Fokus: Chicken & Arcade'
+                : gameFocus === 'keno'
+                ? 'Fokus: Keno & Arcade'
+                : 'Fokus: Pulse Index & Arcade'}
+              ).
             </p>
           </div>
         </div>
@@ -707,7 +721,7 @@ export const AdminUserRtpPanel: React.FC<AdminUserRtpPanelProps> = ({ gameFocus 
           <Gamepad2 className="w-6 h-6 text-slate-500 mx-auto" />
           <p className="font-semibold text-slate-300">Belum ada player yang cocok dengan filter.</p>
           <p className="text-[11px] text-slate-500">
-            Saat user membuka Pulse Index atau Slot, aktivitasnya akan muncul otomatis di sini. Anda juga bisa menambahkan target wallet secara manual di atas.
+            Saat user membuka game di Zona Game (Pulse Index, Slot, Limbo, Plinko, Chicken, atau Keno), aktivitasnya akan muncul otomatis di sini. Anda juga bisa menambahkan target wallet secara manual di atas.
           </p>
         </div>
       ) : (

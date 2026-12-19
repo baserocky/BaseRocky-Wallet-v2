@@ -74,6 +74,22 @@ jobs:
         grep -E "applicationId|namespace|versionCode|versionName" android/app/build.gradle
         npx --yes @capacitor/cli sync android
 
+        # Prevent Gradle wrapper download timeout (default 10000ms is too short for CI downloads)
+        WRAPPER_PROPS="android/gradle/wrapper/gradle-wrapper.properties"
+        if [ -f "$WRAPPER_PROPS" ]; then
+          if grep -q '^networkTimeout=' "$WRAPPER_PROPS"; then
+            sed -i -E 's/^networkTimeout=.*/networkTimeout=120000/' "$WRAPPER_PROPS"
+          else
+            printf '\nnetworkTimeout=120000\n' >> "$WRAPPER_PROPS"
+          fi
+          # Use smaller -bin distribution in CI only when no distributionSha256Sum pin is present
+          if ! grep -q '^distributionSha256Sum=' "$WRAPPER_PROPS"; then
+            sed -i -E 's|(gradle-[0-9.]+)-all\.zip|\1-bin.zip|g' "$WRAPPER_PROPS"
+          fi
+          echo "⚙️ Gradle wrapper properties:"
+          cat "$WRAPPER_PROPS"
+        fi
+
     - name: Inject Official BaseRocky Logo & Splash
       run: |
         chmod +x ./scripts/prepare-android-assets.sh 2>/dev/null || true
@@ -87,13 +103,23 @@ jobs:
         restore-keys: |
           baserocky-android-keystore-
 
+    - name: Cache Gradle Wrapper & Dependencies
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: gradle-${{ runner.os }}-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/**/*.gradle*') }}
+        restore-keys: |
+          gradle-${{ runner.os }}-
+
     - name: Accept Android SDK Licenses & Build Signed Release APK (Gradle v1+v2 + Strict Verify)
       run: |
         set -euo pipefail
         echo "Using Java JDK:"
         java -version
         echo "JAVA_HOME=$JAVA_HOME"
-        yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses 2>/dev/null || true
+        { yes 2>/dev/null || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
 
         BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)
         ZIPALIGN="$BUILD_TOOLS_DIR/zipalign"
@@ -151,10 +177,29 @@ jobs:
           }
         '
 
-        BR_STORE_PASS="$KEYSTORE_PASS" \
-        BR_KEY_ALIAS="$KEY_ALIAS" \
-        BR_KEY_PASS="$KEY_PASS" \
-        ./gradlew assembleRelease --no-daemon --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
+        BUILD_SUCCESS=0
+        for ATTEMPT in 1 2 3; do
+          echo "🏗️ Running Gradle assembleRelease (attempt ${ATTEMPT}/3)..."
+          if BR_STORE_PASS="$KEYSTORE_PASS" \
+             BR_KEY_ALIAS="$KEY_ALIAS" \
+             BR_KEY_PASS="$KEY_PASS" \
+             ./gradlew assembleRelease --no-daemon --stacktrace \
+               -Dorg.gradle.java.home="$JAVA_HOME" \
+               -Dorg.gradle.internal.http.connectionTimeout=120000 \
+               -Dorg.gradle.internal.http.socketTimeout=120000; then
+            BUILD_SUCCESS=1
+            break
+          fi
+          if [ "$ATTEMPT" -lt 3 ]; then
+            echo "⚠️ Gradle attempt ${ATTEMPT} failed; cleaning partial wrapper downloads and retrying..."
+            find "$HOME/.gradle/wrapper/dists" -type f \( -name '*.part' -o -name '*.lck' \) -delete 2>/dev/null || true
+            sleep $((ATTEMPT * 10))
+          fi
+        done
+        if [ "$BUILD_SUCCESS" -ne 1 ]; then
+          echo "❌ Gradle assembleRelease failed after 3 attempts."
+          exit 1
+        fi
 
         if [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
           cp app/build/outputs/apk/release/app-release.apk ../built-baserocky.apk

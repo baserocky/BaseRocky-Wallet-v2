@@ -39,6 +39,7 @@ import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
 import { PriceAlertModal } from './PriceAlertModal';
 import { getActiveAlertsCount, PRICE_ALERTS_UPDATED_EVENT } from '../services/priceAlertService';
+import { formatCompactCurrencyValue } from '../services/currency';
 
 interface StockDetailModalProps {
   stock: StockAsset;
@@ -173,31 +174,46 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
   if (!isOpen) return null;
 
   const isIdxStock = currentStock.region === 'indonesia' || currentStock.exchange === 'IDX';
-  const rateIdr = getStockMarketUsdIdrRate() || qrisConfig?.exchangeRateIdrPerUsd || 18250;
+  const selectedCurrency = (settings?.currency || 'USD').toUpperCase().trim();
+  const rateIdr = qrisConfig?.exchangeRateIdrPerUsd || getStockMarketUsdIdrRate() || 16250;
   const computedIdr = currentStock.priceIdr || (currentStock.priceUsd * rateIdr);
+  const effectivePriceUsd = isIdxStock && currentStock.priceIdr ? currentStock.priceIdr / rateIdr : currentStock.priceUsd;
   const idrPrice = computedIdr.toLocaleString('id-ID', { maximumFractionDigits: computedIdr >= 100 ? 0 : 2 });
   const isPositive = currentStock.change24h >= 0;
   const rawChangeUsd = Math.abs(currentStock.changeUsd) > 0
     ? currentStock.changeUsd
-    : currentStock.priceUsd * (currentStock.change24h / 100);
-  const absChangeUsdStr = Math.abs(rawChangeUsd).toFixed(currentStock.priceUsd < 1 ? 4 : 2);
-  const absChangeIdrStr = Math.round(Math.abs(rawChangeUsd) * rateIdr).toLocaleString('id-ID');
+    : effectivePriceUsd * (currentStock.change24h / 100);
+  const absChangeFormatted = formatCurrency(Math.abs(rawChangeUsd), { rateIdr });
 
   const formatDualPrimary = (usdVal: number) => {
-    if (isIdxStock) {
-      const idrVal = Math.max(1, Math.round(usdVal * rateIdr));
-      return `Rp${idrVal.toLocaleString('id-ID')}`;
+    if (selectedCurrency === 'IDR') {
+      const idrVal = isIdxStock && usdVal === currentStock.priceUsd && currentStock.priceIdr
+        ? currentStock.priceIdr
+        : usdVal * rateIdr;
+      const formatted = idrVal >= 100
+        ? Math.round(idrVal).toLocaleString('id-ID')
+        : idrVal.toLocaleString('id-ID', { maximumFractionDigits: 2 });
+      return `Rp${formatted}`;
     }
-    return `$${formatStockUsd(usdVal)}`;
+    return formatCurrency(usdVal, { rateIdr });
   };
 
   const formatDualSecondary = (usdVal: number) => {
-    if (isIdxStock) {
+    if (selectedCurrency === 'IDR') {
       return `$${formatStockUsd(usdVal)}`;
     }
-    const idrVal = Math.max(1, Math.round(usdVal * rateIdr));
-    return `Rp${idrVal.toLocaleString('id-ID')}`;
+    const idrVal = isIdxStock && usdVal === currentStock.priceUsd && currentStock.priceIdr
+      ? currentStock.priceIdr
+      : Math.max(1, Math.round(usdVal * rateIdr));
+    return `Rp${Math.round(idrVal).toLocaleString('id-ID')}`;
   };
+
+  const displayTurnover = Number.isFinite(currentStock.volumeRawUsd) && currentStock.volumeRawUsd > 0
+    ? formatCompactCurrencyValue(currentStock.volumeRawUsd, selectedCurrency, { rateIdr })
+    : currentStock.volume24h;
+  const displayTurnoverSecondary = selectedCurrency === 'IDR'
+    ? `≈ ${formatCompactCurrencyValue(currentStock.volumeRawUsd || 0, 'USD', { rateIdr })}`
+    : `≈ Rp${Math.round(((currentStock.volumeRawUsd || 0) * rateIdr) / 1_000_000_000).toLocaleString('id-ID')} M`;
 
   const range24hPct = currentStock.high24h > currentStock.low24h
     ? Math.max(2, Math.min(98, ((currentStock.priceUsd - currentStock.low24h) / (currentStock.high24h - currentStock.low24h)) * 100))
@@ -431,19 +447,17 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
                 }`}
               >
                 <span>
-                  {isIdxStock ? `Rp${idrPrice}` : `$${formatStockUsd(currentStock.priceUsd)}`}
+                  {formatDualPrimary(effectivePriceUsd)}
                 </span>
               </div>
               <div className="text-xs font-mono text-slate-400 mt-0.5 flex items-center gap-2">
                 <span>
                   {isIdxStock
-                    ? `$${formatStockUsd(currentStock.priceUsd)} · IDX`
-                    : `Rp${idrPrice}`}
+                    ? `${formatDualSecondary(effectivePriceUsd)} · IDX`
+                    : formatDualSecondary(effectivePriceUsd)}
                 </span>
                 <span className={`font-bold ${isPositive ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
-                  {isIdxStock
-                    ? `${rawChangeUsd >= 0 ? '+' : '-'}Rp${absChangeIdrStr} (${isPositive ? '+' : ''}${currentStock.change24h.toFixed(2)}%)`
-                    : `${rawChangeUsd >= 0 ? '+' : '-'}$${absChangeUsdStr} (${isPositive ? '+' : ''}${currentStock.change24h.toFixed(2)}%)`}
+                  {`${rawChangeUsd >= 0 ? '+' : '-'}${absChangeFormatted} (${isPositive ? '+' : ''}${currentStock.change24h.toFixed(2)}%)`}
                 </span>
               </div>
             </div>
@@ -473,7 +487,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
             </div>
             <div>
               <div className="text-[10px] text-slate-400">{isId ? 'Perputaran' : 'Turnover'}</div>
-              <div className="font-bold text-slate-200">{currentStock.volume24h}</div>
+              <div className="font-bold text-slate-200">{displayTurnover}</div>
             </div>
           </div>
         </div>
@@ -679,9 +693,9 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
 
               <div className="p-3 bg-[#111a28] border border-[#1c2a3f] rounded-2xl">
                 <div className="text-[10px] text-slate-400 font-sans">{isId ? 'Perputaran 24j' : '24h Turnover'}</div>
-                <div className="text-sm font-extrabold text-white mt-0.5">{currentStock.volume24h}</div>
+                <div className="text-sm font-extrabold text-white mt-0.5">{displayTurnover}</div>
                 <div className="text-[10px] text-slate-500 mt-0.5">
-                  ≈ Rp{Math.round(((currentStock.volumeRawUsd || 0) * rateIdr) / 1_000_000_000).toLocaleString('id-ID')} M
+                  {displayTurnoverSecondary}
                 </div>
               </div>
 

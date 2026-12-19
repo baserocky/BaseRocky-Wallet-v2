@@ -53,6 +53,7 @@ import {
 } from '../services/chartData';
 import { ChartTimeframeModal } from './ChartTimeframeModal';
 import { PriceChart } from './PriceChart';
+import { formatCompactCurrencyValue } from '../services/currency';
 import { CryptoIcon } from './CryptoIcon';
 import { getAllFuturesPairs, syncFuturesPairsWithServer } from '../services/tradingBotService';
 import { AddFuturesPairModal } from './AddFuturesPairModal';
@@ -287,12 +288,19 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     closeFuturesPosition,
     updatePositionTpSl,
     formatCurrency,
+    qrisConfig,
     showToast,
     settings,
     claimDemoFuturesFunds,
     demoFuturesBalance,
     resetDemoFuturesBalance
   } = useWallet();
+
+  const selectedCurrency = (settings?.currency || 'USD').toUpperCase().trim();
+  const effectiveRateIdr = qrisConfig?.exchangeRateIdrPerUsd || 16250;
+  const formatDisplayPrice = (usdVal: number) => formatCurrency(usdVal, { rateIdr: effectiveRateIdr });
+  const formatDisplayCompact = (usdVal: number) =>
+    formatCompactCurrencyValue(usdVal, selectedCurrency, { rateIdr: effectiveRateIdr });
 
   const isAdminListingAllowed =
     isAdminSessionActiveSync() ||
@@ -1483,7 +1491,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       </div>
                       <div className={`text-[11px] font-mono font-semibold leading-none ${basePriceData.change24h >= 0 ? 'text-[#00d182]' : 'text-[#fa3481]'}`}>
                         <LivePriceFlash price={currentPrice} resetKey={currentPairMeta.baseSymbol}>
-                          ${formatCryptoPrice(currentPrice)}
+                          {formatDisplayPrice(currentPrice)}
                         </LivePriceFlash>{' '}
                         {basePriceData.change24h >= 0 ? '+' : ''}{basePriceData.change24h}%
                       </div>
@@ -1694,8 +1702,8 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     <div className="flex items-center justify-between text-[9px] font-mono text-neutral-500">
                       <span>
                         {marketSnapshot && marketSnapshot.liquidityUsd > 0
-                          ? `Liq ${formatVolumeUsd(marketSnapshot.liquidityUsd)}`
-                          : `Mark $${formatOrderBookPrice(currentPrice, currentPairMeta.pricePrecision ?? (currentPrice >= 1 ? 2 : 4))}`}
+                          ? `Liq ${formatDisplayCompact(marketSnapshot.liquidityUsd)}`
+                          : `Mark ${formatDisplayPrice(currentPrice)}`}
                       </span>
                       <span className="text-[#00e5ff]">{buyRatio}% B</span>
                     </div>
@@ -2684,7 +2692,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 <div className="flex items-baseline gap-2">
                   <h1 className="text-3xl sm:text-4xl font-extrabold text-white font-mono tracking-tight tabular-nums">
                     <LivePriceFlash price={currentPrice} resetKey={currentPairMeta.baseSymbol}>
-                      {formatCryptoPrice(currentPrice)}
+                      {formatDisplayPrice(currentPrice)}
                     </LivePriceFlash>
                   </h1>
                 </div>
@@ -2692,7 +2700,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 <div className="flex items-center gap-2 pt-0.5">
                   <span className="text-xs font-mono text-neutral-400 tabular-nums">
                     <LivePriceFlash price={currentPrice} resetKey={currentPairMeta.baseSymbol}>
-                      ≈${formatCryptoPrice(currentPrice)}
+                      ≈{formatDisplayPrice(currentPrice)}
                     </LivePriceFlash>
                   </span>
                   <span className={`text-xs font-mono font-bold tabular-nums ${isPositive ? 'text-[#00e5ff]' : 'text-[#fa3481]'}`}>
@@ -2700,25 +2708,25 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                   </span>
                 </div>
 
-                {/* 4-Column Metrics: Mark | MCap | 24h vol (USDT) | 24h vol (Base Token) */}
+                {/* 4-Column Metrics: Mark | MCap | 24h vol | 24h vol (Base Token) */}
                 <div className="grid grid-cols-4 gap-1.5 pt-3 pb-1 border-b border-neutral-900 text-[10px] sm:text-[11px] font-mono">
                   <div>
                     <span className="text-neutral-500 block text-[9.5px]">Mark</span>
                     <span className="text-neutral-200 font-semibold tabular-nums">
                       <LivePriceFlash price={currentPrice} resetKey={currentPairMeta.baseSymbol}>
-                        ${formatCryptoPrice(currentPrice)}
+                        {formatDisplayPrice(currentPrice)}
                       </LivePriceFlash>
                     </span>
                   </div>
                   <div>
                     <span className="text-neutral-500 block text-[9.5px]">{isId ? 'Kap. Pasar' : 'Market Cap'}</span>
                     <span className="text-[#00e5ff] font-semibold tabular-nums">
-                      {formatVolumeUsd(liveMarketCapUsd)}
+                      {formatDisplayCompact(liveMarketCapUsd)}
                     </span>
                   </div>
                   <div>
-                    <span className="text-neutral-500 block text-[9.5px]">24h vol (USDT)</span>
-                    <span className="text-neutral-200 font-semibold tabular-nums">{formatVolumeUsd(liveVolumeUsd)}</span>
+                    <span className="text-neutral-500 block text-[9.5px]">24h vol ({selectedCurrency})</span>
+                    <span className="text-neutral-200 font-semibold tabular-nums">{formatDisplayCompact(liveVolumeUsd)}</span>
                   </div>
                   <div className="flex items-center justify-between">
                     <div className="min-w-0">
@@ -2742,13 +2750,13 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     <div>
                       <span className="text-neutral-500 block">24h High</span>
                       <span className="text-emerald-400 font-semibold">
-                        ${formatCryptoPrice(liveHigh24h)}
+                        {formatDisplayPrice(liveHigh24h)}
                       </span>
                     </div>
                     <div>
                       <span className="text-neutral-500 block">24h Low</span>
                       <span className="text-rose-400 font-semibold">
-                        ${formatCryptoPrice(liveLow24h)}
+                        {formatDisplayPrice(liveLow24h)}
                       </span>
                     </div>
                     <div>
@@ -2756,7 +2764,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                         {liveLiquidityUsd > 0 ? (isId ? 'Total Likuiditas' : 'Total Liquidity') : (isId ? 'Kap. Pasar' : 'Market Cap')}
                       </span>
                       <span className="text-[#00e5ff] font-semibold">
-                        {liveLiquidityUsd > 0 ? formatVolumeUsd(liveLiquidityUsd) : formatVolumeUsd(liveMarketCapUsd)}
+                        {liveLiquidityUsd > 0 ? formatDisplayCompact(liveLiquidityUsd) : formatDisplayCompact(liveMarketCapUsd)}
                       </span>
                     </div>
                     <div>
@@ -2921,8 +2929,8 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     </div>
                     <h4 className="text-xs font-bold text-white leading-snug">
                       {isId
-                        ? `${currentPairMeta.baseSymbol} bergerak ${isPositive ? 'naik' : 'koreksi'} ${isPositive ? '+' : ''}${basePriceData.change24h}% · Kap. Pasar ${formatVolumeUsd(liveMarketCapUsd)} · Vol ${formatVolumeUsd(liveVolumeUsd)}`
-                        : `${currentPairMeta.baseSymbol} ${isPositive ? 'up' : 'down'} ${isPositive ? '+' : ''}${basePriceData.change24h}% · Market Cap ${formatVolumeUsd(liveMarketCapUsd)} · 24h Vol ${formatVolumeUsd(liveVolumeUsd)}`}
+                        ? `${currentPairMeta.baseSymbol} bergerak ${isPositive ? 'naik' : 'koreksi'} ${isPositive ? '+' : ''}${basePriceData.change24h}% · Kap. Pasar ${formatDisplayCompact(liveMarketCapUsd)} · Vol ${formatDisplayCompact(liveVolumeUsd)}`
+                        : `${currentPairMeta.baseSymbol} ${isPositive ? 'up' : 'down'} ${isPositive ? '+' : ''}${basePriceData.change24h}% · Market Cap ${formatDisplayCompact(liveMarketCapUsd)} · 24h Vol ${formatDisplayCompact(liveVolumeUsd)}`}
                     </h4>
                   </div>
 
@@ -2960,7 +2968,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                           {isId ? 'Kedalaman 20 level teratas' : 'Top 20 order depth'}
                         </span>
                         {marketSnapshot && marketSnapshot.liquidityUsd > 0 && (
-                          <span className="text-neutral-500">Liq {formatVolumeUsd(marketSnapshot.liquidityUsd)}</span>
+                          <span className="text-neutral-500">Liq {formatDisplayCompact(marketSnapshot.liquidityUsd)}</span>
                         )}
                       </div>
                       <div className="flex items-center justify-between text-xs font-mono font-bold pb-1">
@@ -3011,13 +3019,13 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       </div>
                       <div className="flex justify-between">
                         <span className="text-neutral-500">{isId ? 'Kapitalisasi Pasar (Live)' : 'Market Cap (Live)'}</span>
-                        <span className="text-[#00e5ff] font-bold">{formatVolumeUsd(liveMarketCapUsd)}</span>
+                        <span className="text-[#00e5ff] font-bold">{formatDisplayCompact(liveMarketCapUsd)}</span>
                       </div>
                       <div className="flex justify-between">
                         <span className="text-neutral-500">{isId ? 'Tertinggi / Terendah 24j' : '24h High / Low'}</span>
                         <span className="text-neutral-200">
-                          <span className="text-emerald-400">${formatCryptoPrice(liveHigh24h)}</span> /{' '}
-                          <span className="text-rose-400">${formatCryptoPrice(liveLow24h)}</span>
+                          <span className="text-emerald-400">{formatDisplayPrice(liveHigh24h)}</span> /{' '}
+                          <span className="text-rose-400">{formatDisplayPrice(liveLow24h)}</span>
                         </span>
                       </div>
                       <div className="flex justify-between">
@@ -3244,7 +3252,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     </span>
                     {marketSnapshot && marketSnapshot.liquidityUsd > 0 && (
                       <span className="text-[10px] font-mono text-neutral-400">
-                        Pool Liq: <strong className="text-neutral-200">{formatVolumeUsd(marketSnapshot.liquidityUsd)}</strong>
+                        Pool Liq: <strong className="text-neutral-200">{formatDisplayCompact(marketSnapshot.liquidityUsd)}</strong>
                       </span>
                     )}
                   </div>

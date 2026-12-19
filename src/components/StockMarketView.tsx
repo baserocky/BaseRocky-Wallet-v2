@@ -27,6 +27,7 @@ import { useWallet } from '../context/WalletContext';
 import { PriceAlertModal } from './PriceAlertModal';
 import { getActiveAlertsCount, PRICE_ALERTS_UPDATED_EVENT } from '../services/priceAlertService';
 import { LivePriceFlash } from './LivePriceFlash';
+import { formatCompactCurrencyValue } from '../services/currency';
 
 interface StockMarketViewProps {
   onBack?: () => void;
@@ -41,9 +42,11 @@ const formatStockUsd = (price: number): string => {
 };
 
 export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
-  const { settings } = useWallet();
+  const { settings, formatCurrency, qrisConfig } = useWallet();
   const isId = settings?.language === 'id';
+  const selectedCurrency = (settings?.currency || 'USD').toUpperCase().trim();
   const [rateIdr, setRateIdr] = useState<number>(() => getStockMarketUsdIdrRate());
+  const effectiveRateIdr = qrisConfig?.exchangeRateIdrPerUsd || rateIdr || 16250;
 
   // State
   const [stocksList, setStocksList] = useState<StockAsset[]>(() => {
@@ -410,7 +413,20 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
         const renderStockRow = (stock: StockAsset, regionMode: 'global' | 'indonesia') => {
           const isPositive = stock.change24h >= 0;
           const isIndo = regionMode === 'indonesia' || stock.region === 'indonesia';
-          const computedIdr = stock.priceIdr || Math.round(stock.priceUsd * rateIdr);
+          const computedIdr = stock.priceIdr || Math.round(stock.priceUsd * effectiveRateIdr);
+          const effectiveUsd = isIndo && stock.priceIdr ? stock.priceIdr / effectiveRateIdr : stock.priceUsd;
+          const displayPrice =
+            selectedCurrency === 'IDR'
+              ? isIndo
+                ? `Rp${Math.round(computedIdr).toLocaleString('id-ID')}`
+                : formatCurrency(effectiveUsd, { rateIdr: effectiveRateIdr })
+              : selectedCurrency === 'USD' && !isIndo
+              ? `$${formatStockUsd(effectiveUsd)}`
+              : formatCurrency(effectiveUsd, { rateIdr: effectiveRateIdr });
+          const displayVolume =
+            Number.isFinite(stock.volumeRawUsd) && stock.volumeRawUsd > 0
+              ? formatCompactCurrencyValue(stock.volumeRawUsd, selectedCurrency, { rateIdr: effectiveRateIdr })
+              : stock.volume24h;
 
           return (
             <div
@@ -449,7 +465,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
                   <div className="text-[11px] text-slate-400 font-sans flex items-center gap-1 mt-0.5">
                     <span className="truncate max-w-[130px]">{stock.name}</span>
                     <span className="text-slate-600">|</span>
-                    <span className="font-mono text-slate-400 tabular-nums">{stock.volume24h}</span>
+                    <span className="font-mono text-slate-400 tabular-nums">{displayVolume}</span>
                   </div>
                 </div>
               </div>
@@ -457,10 +473,8 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
               {/* Right: Last Price + 24h Change */}
               <div className="text-right shrink-0 min-w-[92px] tabular-nums">
                 <div className="text-sm font-bold font-mono text-white tabular-nums">
-                  <LivePriceFlash price={isIndo ? computedIdr : stock.priceUsd} resetKey={stock.symbol}>
-                    {isIndo
-                      ? `Rp${computedIdr.toLocaleString('id-ID')}`
-                      : `$${formatStockUsd(stock.priceUsd)}`}
+                  <LivePriceFlash price={effectiveUsd} resetKey={stock.symbol}>
+                    {displayPrice}
                   </LivePriceFlash>
                 </div>
                 <div
@@ -468,7 +482,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
                     isPositive ? 'text-[#00d182]' : 'text-[#ff3b69]'
                   }`}
                 >
-                  <LivePriceFlash price={isIndo ? computedIdr : stock.priceUsd} resetKey={stock.symbol}>
+                  <LivePriceFlash price={effectiveUsd} resetKey={stock.symbol}>
                     {isPositive ? '+' : ''}{Number(stock.change24h || 0).toFixed(2)}%
                   </LivePriceFlash>
                 </div>
@@ -499,7 +513,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
               {favGlobal.length > 0 && (
                 <div>
                   <div className="flex items-center justify-between px-2 py-1.5 text-[11px] font-bold text-slate-400 uppercase tracking-wider border-b border-[#141d29]">
-                    <span>{isId ? 'Saham Global (USD)' : 'Global Stocks (USD)'}</span>
+                    <span>{isId ? `Saham Global (${selectedCurrency})` : `Global Stocks (${selectedCurrency})`}</span>
                     <span className="font-mono text-slate-500">{favGlobal.length}</span>
                   </div>
                   <div className="divide-y divide-[#121924]">
@@ -511,7 +525,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
               {favIndo.length > 0 && (
                 <div>
                   <div className="flex items-center justify-between px-2 py-1.5 text-[11px] font-bold text-slate-400 uppercase tracking-wider border-b border-[#141d29]">
-                    <span>{isId ? 'Saham Indonesia (IDX / IDR)' : 'Indonesia Stocks (IDX / IDR)'}</span>
+                    <span>{isId ? `Saham Indonesia (IDX / ${selectedCurrency})` : `Indonesia Stocks (IDX / ${selectedCurrency})`}</span>
                     <span className="font-mono text-slate-500">{favIndo.length}</span>
                   </div>
                   <div className="divide-y divide-[#121924]">

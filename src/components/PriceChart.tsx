@@ -22,6 +22,8 @@ import { ChartTimeframeModal } from './ChartTimeframeModal';
 import { NativeBridge } from '../services/nativeBridge';
 import { isTokenPriceLocked } from '../services/liveMarket';
 import { useAppLanguage } from '../hooks/useAppLanguage';
+import { useWallet } from '../context/WalletContext';
+import { formatCompactCurrencyValue } from '../services/currency';
 
 export interface BuySellBubble {
   id: string;
@@ -148,6 +150,9 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
   quoteSource
 }) => {
   const { isId } = useAppLanguage();
+  const { formatCurrency, settings, qrisConfig } = useWallet();
+  const activeCurrency = (settings?.currency || 'USD').toUpperCase().trim();
+  const rateIdr = qrisConfig?.exchangeRateIdrPerUsd || 16250;
   const [internalTimeframe, setInternalTimeframe] = useState<ChartTimeframe>('5m');
   const activeTimeframe = externalTimeframe || internalTimeframe;
 
@@ -807,31 +812,24 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     return safeCandles[safeCandles.length - 1] || null;
   }, [hoverIndex, candles]);
 
-  // Format price helper (dynamic significant decimals for micro-cap tokens like $0.00000204)
+  // Format price helper in user's selected currency (dynamic decimals for micro-cap tokens & compact MCap)
   const formatPrice = (val: number) => {
-    if (!val || val <= 0 || !Number.isFinite(val)) return '$0.00';
-    if (priceMode === 'mcap') {
-      if (val >= 1_000_000_000) return '$' + (val / 1_000_000_000).toFixed(2) + 'B';
-      if (val >= 1_000_000) return '$' + (val / 1_000_000).toFixed(2) + 'M';
-      if (val >= 1_000) return '$' + (val / 1_000).toFixed(1) + 'K';
-      return '$' + val.toLocaleString('en-US', { maximumFractionDigits: 0 });
+    if (!val || val <= 0 || !Number.isFinite(val)) {
+      return formatCurrency(0, { rateIdr });
     }
-    if (val >= 1000) return '$' + val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    if (val >= 1) return '$' + val.toFixed(2);
-    if (val >= 0.01) return '$' + val.toFixed(4);
-    if (val >= 0.0001) return '$' + val.toFixed(6);
-    const leadingZeros = Math.max(0, Math.floor(-Math.log10(val)));
-    const decimals = Math.min(12, Math.max(8, leadingZeros + 4));
-    return '$' + val.toFixed(decimals);
+    if (priceMode === 'mcap') {
+      return formatCompactCurrencyValue(val, activeCurrency, { rateIdr });
+    }
+    return formatCurrency(val, { rateIdr });
   };
 
   // True 1:1 CSS Pixel Dimensions (eliminates preserveAspectRatio="none" distortion & overflow clipping)
   const canvasWidth = Math.max(260, measuredWidth);
   const samplePriceLabel = formatPrice(toDisplayValue(currentTokenPrice || maxPrice || 1));
-  const needsWideAxis = samplePriceLabel.length >= 11;
+  const minAxisW = Math.min(116, Math.max(76, Math.ceil(samplePriceLabel.length * 6.1 + 14)));
   const rightAxisWidth = canvasWidth < 440
-    ? (needsWideAxis ? 86 : 76)
-    : (needsWideAxis ? 96 : 86);
+    ? Math.max(minAxisW, 76)
+    : Math.max(minAxisW, 86);
   const chartAreaWidth = Math.max(150, canvasWidth - rightAxisWidth);
   const chartActualHeight = isFullscreen ? Math.max(height * 1.6, 420) : height;
   const canvasHeight = chartActualHeight;
@@ -1034,7 +1032,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     ctx.fillText(wmLabel, chartAreaWidth / 2, canvasHeight * 0.48);
     ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
     ctx.fillStyle = 'rgba(34, 211, 238, 0.05)';
-    ctx.fillText(`${wmLabel} / USD`, chartAreaWidth / 2, canvasHeight * 0.48 + wmFontSize * 0.62);
+    ctx.fillText(`${wmLabel} / ${activeCurrency}`, chartAreaWidth / 2, canvasHeight * 0.48 + wmFontSize * 0.62);
     ctx.restore();
 
     // 4. Right axis background & crisp vertical separator
@@ -1468,7 +1466,10 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     botStopLossPrice,
     hoverIndex,
     priceMode,
-    mcapMultiplier
+    mcapMultiplier,
+    activeCurrency,
+    rateIdr,
+    formatCurrency
   ]);
 
   // Handle touch and mouse scrubbing in exact CSS pixel coordinates

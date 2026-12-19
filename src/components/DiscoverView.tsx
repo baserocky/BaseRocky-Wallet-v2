@@ -34,6 +34,7 @@ import {
   resolveAssetVerificationBadge
 } from '../services/futuresMarketControlService';
 import { LivePriceFlash } from './LivePriceFlash';
+import { formatCompactCurrencyValue, parseUsdCompactString } from '../services/currency';
 
 interface DiscoverViewProps {
   onOpenFutures?: (pairSymbol?: string) => void;
@@ -67,20 +68,30 @@ interface MarketPairRowProps {
   onToggleFavorite: (symbol: string) => void;
   onSelect: (symbol: string) => void;
   volLabel: string;
+  currency: string;
+  rateIdr: number;
 }
 
 const formatDiscoverPrice = (price: number, formatCurrencyFn: (v: number) => string): string => {
-  if (!Number.isFinite(price) || price <= 0) return '$0.00';
-  if (price >= 1) return formatCurrencyFn(price);
-  if (price >= 0.01) return `$${price.toFixed(5)}`;
-  if (price >= 0.0001) return `$${price.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')}`;
-  return `$${price.toFixed(10).replace(/0+$/, '').replace(/\.$/, '')}`;
+  if (!Number.isFinite(price) || price <= 0) return formatCurrencyFn(0);
+  return formatCurrencyFn(price);
 };
 
-const formatCompactVolume = (rawVol: string, suffix: string): string => {
+const formatCompactVolume = (
+  rawVol: string,
+  suffix: string,
+  currency: string,
+  rateIdr: number
+): string => {
   const clean = (rawVol || '').trim();
-  if (!clean) return `$0 ${suffix}`;
-  if (clean.toLowerCase().includes('vol')) return clean;
+  if (!clean) return `${formatCompactCurrencyValue(0, currency, { rateIdr })} ${suffix}`;
+  const lower = clean.toLowerCase();
+  const parsed = parseUsdCompactString(clean);
+  if (parsed > 0 && (clean.includes('$') || /^\d/.test(clean))) {
+    const formatted = formatCompactCurrencyValue(parsed, currency, { rateIdr });
+    return lower.includes('vol') ? `${formatted} ${suffix}` : `${formatted} ${suffix}`;
+  }
+  if (lower.includes('vol')) return clean;
   return `${clean} ${suffix}`;
 };
 
@@ -94,7 +105,9 @@ const MarketPairRow = React.memo<MarketPairRowProps>(
     isFavorite,
     onToggleFavorite,
     onSelect,
-    volLabel
+    volLabel,
+    currency,
+    rateIdr
   }) => {
     const isPos = change24h >= 0;
 
@@ -125,7 +138,7 @@ const MarketPairRow = React.memo<MarketPairRowProps>(
               )}
             </div>
             <div className="text-[12px] text-slate-500 font-medium tabular-nums truncate mt-0.5">
-              {formatCompactVolume(item.volume24hUsd, volLabel)}
+              {formatCompactVolume(item.volume24hUsd, volLabel, currency, rateIdr)}
             </div>
           </div>
         </div>
@@ -243,11 +256,14 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   const {
     livePrices,
     formatCurrency,
+    qrisConfig,
     settings,
     language
   } = useWallet();
 
   const isId = language === 'id' || settings?.language === 'id';
+  const activeCurrency = (settings?.currency || 'USD').toUpperCase().trim();
+  const rateIdr = qrisConfig?.exchangeRateIdrPerUsd || 16250;
 
   const [activeCategory, setActiveCategory] = useState<MarketCategoryTab>('crypto');
   const [subFilter, setSubFilter] = useState<CryptoSubFilter>('popular');
@@ -932,6 +948,8 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     onToggleFavorite={toggleFavorite}
                     onSelect={handleSelectFutures}
                     volLabel={isId ? 'Vol.' : 'Vol.'}
+                    currency={activeCurrency}
+                    rateIdr={rateIdr}
                   />
                 );
               })

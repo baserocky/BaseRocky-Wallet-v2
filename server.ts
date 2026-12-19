@@ -5397,7 +5397,9 @@ async function startServer() {
       if (!serverAccountBalances[addr][net]) serverAccountBalances[addr][net] = {};
       const current = parseFloat(serverAccountBalances[addr][net][sym] || '0');
       const addAmt = parseFloat(target.cryptoAmount) || 0;
-      serverAccountBalances[addr][net][sym] = (current + addAmt).toFixed(4);
+      serverAccountBalances[addr][net][sym] = sym === 'IDR'
+        ? String(Math.round(current + addAmt))
+        : (current + addAmt).toFixed(4);
       markSectionUpdated('accountBalances');
     }
 
@@ -5405,9 +5407,10 @@ async function startServer() {
     saveDatabase(true, true);
 
     // Broadcast Push ke perangkat pengguna di latar belakang / status bar HP
+    const approvedSym = (target.targetCrypto || 'USDT').toUpperCase();
     const depTitle = action === 'approve' ? 'Deposit QRIS Selesai!' : 'Deposit QRIS Ditolak';
     const depBody = action === 'approve'
-      ? `Deposit sebesar IDR ${Number(target.fiatAmount || 0).toLocaleString('id-ID')} telah berhasil diverifikasi. Saldo kripto telah masuk ke dompet.`
+      ? `Deposit sebesar IDR ${Number(target.fiatAmount || 0).toLocaleString('id-ID')} telah berhasil diverifikasi. Saldo ${approvedSym === 'IDR' ? 'Rupiah (IDR)' : approvedSym} telah masuk ke dompet.`
       : `Deposit IDR ${Number(target.fiatAmount || 0).toLocaleString('id-ID')} ditolak: ${target.adminNote || 'Ditolak oleh admin'}.`;
 
     broadcastPushNotification({

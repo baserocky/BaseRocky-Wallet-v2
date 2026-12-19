@@ -52,10 +52,23 @@ export const BuyModal: React.FC<BuyModalProps> = ({
     executeWithdrawal,
     activeAccount,
     activeNetworkId,
-    getAccountBalances
+    getAccountBalances,
+    livePrices
   } = useWallet();
   const isId = (language || settings?.language || 'id') === 'id';
   const [createdOrderId, setCreatedOrderId] = useState<string>('');
+
+  const DEPOSIT_ASSETS: Array<{
+    symbol: 'USDT' | 'USDC' | 'SOL' | 'TRX' | 'IDR';
+    label: string;
+    networkLabel: string;
+  }> = [
+    { symbol: 'USDT', label: 'USDT', networkLabel: 'ERC/Base' },
+    { symbol: 'USDC', label: 'USDC', networkLabel: 'Base' },
+    { symbol: 'SOL', label: 'SOL', networkLabel: 'Solana' },
+    { symbol: 'TRX', label: 'TRX', networkLabel: 'TRON' },
+    { symbol: 'IDR', label: 'IDR', networkLabel: 'Rupiah' }
+  ];
 
   // Step state: 'input' -> 'pay_qris' | 'pay_bank' | 'success'
   const [step, setStep] = useState<'input' | 'pay_qris' | 'pay_bank' | 'success'>('input');
@@ -206,7 +219,65 @@ export const BuyModal: React.FC<BuyModalProps> = ({
 
   // Synchronized amounts
   const numFiat = parseFloat(fiatAmount) || 0;
-  const cryptoEstimated = (numFiat / rateIdrPerUsdt).toFixed(2);
+
+  const selectedDepositPriceUsd = useMemo(() => {
+    const sym = selectedCrypto.toUpperCase();
+    if (sym === 'USDT' || sym === 'USDC') return 1.0;
+    if (sym === 'IDR') return rateIdrPerUsdt > 0 ? 1 / rateIdrPerUsdt : 1 / 16350;
+    const liveEntry = livePrices?.[sym];
+    if (liveEntry?.priceUsd && liveEntry.priceUsd > 0) return liveEntry.priceUsd;
+    const tokMatch = tokens.find(t => t.symbol.toUpperCase() === sym && Number(t.priceUsd) > 0);
+    if (tokMatch?.priceUsd && tokMatch.priceUsd > 0) return tokMatch.priceUsd;
+    if (sym === 'SOL') return 175;
+    if (sym === 'TRX') return 0.25;
+    return 1.0;
+  }, [selectedCrypto, livePrices, tokens, rateIdrPerUsdt]);
+
+  const selectedDepositRateIdr = useMemo(() => {
+    const sym = selectedCrypto.toUpperCase();
+    if (sym === 'IDR') return 1;
+    if (sym === 'USDT' || sym === 'USDC') return rateIdrPerUsdt;
+    return Math.max(1, selectedDepositPriceUsd * rateIdrPerUsdt);
+  }, [selectedCrypto, selectedDepositPriceUsd, rateIdrPerUsdt]);
+
+  const selectedDepositNetworkId: NetworkId = useMemo(() => {
+    const sym = selectedCrypto.toUpperCase();
+    if (sym === 'SOL') return 'solana';
+    if (sym === 'TRX') return 'tron';
+    if (sym === 'IDR') return 'base-mainnet';
+    if (sym === 'USDC') return 'base-mainnet';
+    return (activeNetworkId && activeNetworkId !== 'all') ? activeNetworkId : 'base-mainnet';
+  }, [selectedCrypto, activeNetworkId]);
+
+  const cryptoEstimated = useMemo(() => {
+    const sym = selectedCrypto.toUpperCase();
+    if (sym === 'IDR') return String(Math.round(numFiat));
+    if (selectedDepositRateIdr <= 0) return '0';
+    const raw = numFiat / selectedDepositRateIdr;
+    if (sym === 'SOL') return raw.toFixed(4);
+    return raw.toFixed(2);
+  }, [selectedCrypto, numFiat, selectedDepositRateIdr]);
+
+  const formattedDepositEstimate = useMemo(() => {
+    if (selectedCrypto.toUpperCase() === 'IDR') {
+      return `Rp ${Math.round(numFiat).toLocaleString('id-ID')}`;
+    }
+    return `~${cryptoEstimated} ${selectedCrypto}`;
+  }, [selectedCrypto, numFiat, cryptoEstimated]);
+
+  const renderDepositAssetIcon = (symbol: string, size = 18) => {
+    if (symbol.toUpperCase() === 'IDR') {
+      return (
+        <span
+          className="rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-300 font-black flex items-center justify-center shrink-0"
+          style={{ width: size, height: size, fontSize: Math.max(8, Math.round(size * 0.45)) }}
+        >
+          Rp
+        </span>
+      );
+    }
+    return <CryptoIcon symbol={symbol} size={size} />;
+  };
 
   const sellCryptoAmountNum = useMemo(() => {
     if (sellInputMode === 'crypto') {
@@ -327,9 +398,9 @@ export const BuyModal: React.FC<BuyModalProps> = ({
             fiatAmount: numFiat,
             fiatCurrency: 'IDR',
             targetCrypto: selectedCrypto,
-            targetNetworkId: activeNetworkId || 'base-mainnet',
+            targetNetworkId: selectedDepositNetworkId,
             cryptoAmount: cryptoEstimated,
-            rateUsed: rateIdrPerUsdt,
+            rateUsed: selectedDepositRateIdr,
             paymentMethod: method === 'qris' ? 'qris' : 'bank',
             proofNote: method === 'qris'
               ? `Pembayaran QRIS (${merchantName}) Rp ${numFiat.toLocaleString('id-ID')}`
@@ -544,18 +615,56 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                   ))}
                 </div>
 
-                {/* Estimate crypto */}
-                <div className="p-2.5 rounded-xl bg-[#080d15] border border-[#182333] flex items-center justify-between">
-                  <div>
+                {/* Deposit Asset Selector */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-slate-400">
+                    <span>{isId ? 'Pilih Aset Diterima:' : 'Receive Asset:'}</span>
+                    <span className="font-mono text-[10px] text-cyan-400">
+                      {DEPOSIT_ASSETS.find(a => a.symbol === selectedCrypto)?.networkLabel || 'Base'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {DEPOSIT_ASSETS.map(asset => {
+                      const isActive = selectedCrypto.toUpperCase() === asset.symbol;
+                      return (
+                        <button
+                          key={asset.symbol}
+                          type="button"
+                          onClick={() => {
+                            NativeBridge.hapticFeedback('selection');
+                            setSelectedCrypto(asset.symbol);
+                          }}
+                          className={`py-2 px-1 rounded-xl border flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+                            isActive
+                              ? 'bg-[#00f0ff]/15 border-[#00f0ff] text-white shadow-md shadow-[#00f0ff]/10'
+                              : 'bg-[#141b27] border-[#222e40] text-slate-400 hover:text-white hover:border-[#2e3e56]'
+                          }`}
+                        >
+                          {renderDepositAssetIcon(asset.symbol, 18)}
+                          <span className="text-[10px] font-extrabold leading-none">{asset.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Estimate crypto / IDR */}
+                <div className="p-2.5 rounded-xl bg-[#080d15] border border-[#182333] flex items-center justify-between gap-2">
+                  <div className="min-w-0">
                     <span className="text-[10px] text-slate-400 block">
                       {isId ? 'Estimasi Diterima:' : 'Estimated Receive:'}
                     </span>
-                    <span className="text-sm font-black text-emerald-400 font-mono">
-                      ~{cryptoEstimated} {selectedCrypto}
+                    <span className="text-sm font-black text-emerald-400 font-mono truncate block">
+                      {formattedDepositEstimate}
+                    </span>
+                    <span className="text-[9.5px] text-slate-500 font-mono block">
+                      {selectedCrypto.toUpperCase() === 'IDR'
+                        ? (isId ? 'Kurs 1:1 (Saldo Rupiah)' : 'Rate 1:1 (IDR Balance)')
+                        : `1 ${selectedCrypto} ≈ Rp ${Math.round(selectedDepositRateIdr).toLocaleString('id-ID')}`}
                     </span>
                   </div>
-                  <div className="flex items-center gap-1.5 bg-[#141c28] px-2.5 py-1 rounded-xl border border-[#202c3e]">
-                    <CryptoIcon symbol={selectedCrypto} size={18} />
+                  <div className="flex items-center gap-1.5 bg-[#141c28] px-2.5 py-1.5 rounded-xl border border-[#202c3e] shrink-0">
+                    {renderDepositAssetIcon(selectedCrypto, 18)}
                     <span className="text-xs font-bold text-white">{selectedCrypto}</span>
                   </div>
                 </div>
@@ -1097,8 +1206,8 @@ export const BuyModal: React.FC<BuyModalProps> = ({
               </span>
               <p>
                 {isId
-                  ? 'Pastikan mentransfer sesuai nominal tepat Rp ' + numFiat.toLocaleString('id-ID') + '. Begitu dana terkirim, klik tombol konfirmasi di bawah untuk menerima USDT secara instan.'
-                  : 'Please transfer the exact amount of IDR ' + numFiat.toLocaleString('id-ID') + '. Once transferred, click the button below to receive USDT instantly.'}
+                  ? `Pastikan mentransfer sesuai nominal tepat Rp ${numFiat.toLocaleString('id-ID')}. Begitu dana terkirim, klik tombol konfirmasi di bawah untuk menerima ${selectedCrypto} secara instan.`
+                  : `Please transfer the exact amount of IDR ${numFiat.toLocaleString('id-ID')}. Once transferred, click the button below to receive ${selectedCrypto} instantly.`}
               </p>
             </div>
 
@@ -1153,7 +1262,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                 {isId ? (
                   tradeType === 'buy' ? (
                     <>
-                      Pembayaran deposit sebesar <strong>Rp {numFiat.toLocaleString('id-ID')}</strong> (~{cryptoEstimated} {selectedCrypto}) telah masuk ke antrean verifikasi Developer Control. Saldo akan otomatis masuk ke dompet Anda begitu disetujui oleh Developer.
+                      Pembayaran deposit sebesar <strong>Rp {numFiat.toLocaleString('id-ID')}</strong> ({formattedDepositEstimate}) telah masuk ke antrean verifikasi Developer Control. Saldo {selectedCrypto} akan otomatis masuk ke dompet Anda begitu disetujui oleh Developer.
                     </>
                   ) : (
                     <>
@@ -1162,7 +1271,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                   )
                 ) : (
                   tradeType === 'buy'
-                    ? `Your deposit request of IDR ${numFiat.toLocaleString('id-ID')} (~${cryptoEstimated} ${selectedCrypto}) is pending confirmation from Developer Control.`
+                    ? `Your deposit request of IDR ${numFiat.toLocaleString('id-ID')} (${formattedDepositEstimate}) is pending confirmation from Developer Control.`
                     : `Your withdrawal request of ${sellCryptoAmountNum} ${sellTokenSymbol} (~IDR ${effectiveFiatAmount.toLocaleString('id-ID')}) on ${SUPPORTED_NETWORKS[sellNetworkId]?.name || sellNetworkId} to ${userWithdrawBank} (${userAccountNumber}) is pending transfer from Developer Control.`
                 )}
               </p>

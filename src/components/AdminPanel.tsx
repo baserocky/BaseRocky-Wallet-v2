@@ -17308,13 +17308,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     <label className="text-[10px] font-bold text-slate-400">Max Initial LTV (%)</label>
                     <input
                       type="number"
-                      min={20}
-                      max={85}
+                      min={1}
+                      max={1000}
                       value={loanConfigForm.initialMaxLtvPercent}
                       onChange={(e) =>
                         setLoanConfigForm((prev) => ({
                           ...prev,
-                          initialMaxLtvPercent: Number(e.target.value)
+                          initialMaxLtvPercent: e.target.value === '' ? 0 : Number(e.target.value)
                         }))
                       }
                       className="w-full bg-[#0b1017] border border-[#243044] rounded-xl px-3 py-2 text-xs font-mono font-bold text-[#00f0ff] outline-none"
@@ -17324,13 +17324,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     <label className="text-[10px] font-bold text-slate-400">Margin Call LTV (%)</label>
                     <input
                       type="number"
-                      min={30}
-                      max={92}
+                      min={1}
+                      max={1000}
                       value={loanConfigForm.marginCallLtvPercent}
                       onChange={(e) =>
                         setLoanConfigForm((prev) => ({
                           ...prev,
-                          marginCallLtvPercent: Number(e.target.value)
+                          marginCallLtvPercent: e.target.value === '' ? 0 : Number(e.target.value)
                         }))
                       }
                       className="w-full bg-[#0b1017] border border-[#243044] rounded-xl px-3 py-2 text-xs font-mono font-bold text-amber-300 outline-none"
@@ -17340,13 +17340,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     <label className="text-[10px] font-bold text-slate-400">Liquidation LTV (%)</label>
                     <input
                       type="number"
-                      min={40}
-                      max={98}
+                      min={1}
+                      max={1000}
                       value={loanConfigForm.liquidationLtvPercent}
                       onChange={(e) =>
                         setLoanConfigForm((prev) => ({
                           ...prev,
-                          liquidationLtvPercent: Number(e.target.value)
+                          liquidationLtvPercent: e.target.value === '' ? 0 : Number(e.target.value)
                         }))
                       }
                       className="w-full bg-[#0b1017] border border-[#243044] rounded-xl px-3 py-2 text-xs font-mono font-bold text-rose-400 outline-none"
@@ -17357,12 +17357,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     <input
                       type="number"
                       min={0}
-                      max={30}
+                      max={100}
                       value={loanConfigForm.liquidationPenaltyPercent}
                       onChange={(e) =>
                         setLoanConfigForm((prev) => ({
                           ...prev,
-                          liquidationPenaltyPercent: Number(e.target.value)
+                          liquidationPenaltyPercent: e.target.value === '' ? 0 : Number(e.target.value)
                         }))
                       }
                       className="w-full bg-[#0b1017] border border-[#243044] rounded-xl px-3 py-2 text-xs font-mono font-bold text-white outline-none"
@@ -17489,15 +17489,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                             <span className="text-[10px] text-slate-400">Max LTV (%)</span>
                             <input
                               type="number"
-                              min={10}
-                              max={90}
+                              min={1}
+                              max={1000}
                               value={c.maxLtvPercent}
                               onChange={(e) =>
                                 setLoanConfigForm((prev) => ({
                                   ...prev,
                                   collateralAssets: {
                                     ...prev.collateralAssets,
-                                    [sym]: { ...prev.collateralAssets[sym], maxLtvPercent: Number(e.target.value) }
+                                    [sym]: { ...prev.collateralAssets[sym], maxLtvPercent: e.target.value === '' ? 0 : Number(e.target.value) }
                                   }
                                 }))
                               }
@@ -17530,6 +17530,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                       setIsSavingLoanConfig(true);
                       try {
                         const normalized = normalizeLoanConfig({ ...loanConfigForm, updatedAt: Date.now() });
+                        setLoanConfigForm(normalized);
                         await updateLoanConfig(normalized);
                         if (atomicController?.updateLoanConfigAtomic) {
                           await atomicController.updateLoanConfigAtomic(normalized).catch(() => {});

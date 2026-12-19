@@ -536,15 +536,19 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                   <input
                     type="range"
                     min={15}
-                    max={maxAllowedLtv}
+                    max={Math.max(15, maxAllowedLtv)}
                     step={1}
-                    value={ltvPercent}
+                    value={Math.min(Math.max(15, maxAllowedLtv), Math.max(15, ltvPercent))}
                     onChange={(e) => setLtvPercent(Number(e.target.value))}
                     className="w-full accent-[#00f0ff] cursor-pointer"
                   />
                   <div className="flex justify-between text-[10px] font-mono text-slate-500">
                     <span>{isId ? '15% (Sangat Aman)' : '15% (Very Safe)'}</span>
-                    <span>{isId ? '50% (Standar)' : '50% (Standard)'}</span>
+                    <span>
+                      {maxAllowedLtv > 100
+                        ? `${Math.round((15 + maxAllowedLtv) / 2)}%`
+                        : (isId ? '50% (Standar)' : '50% (Standard)')}
+                    </span>
                     <span>{isId ? `${maxAllowedLtv}% (Maksimal)` : `${maxAllowedLtv}% (Max)`}</span>
                   </div>
                 </div>

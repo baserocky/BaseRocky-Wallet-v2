@@ -201,21 +201,21 @@ export const normalizeLoanConfig = (raw?: Partial<LoanGlobalConfig> | null): Loa
         ...inc,
         symbol: sym,
         enabled: inc.enabled !== false,
-        maxLtvPercent: Number.isFinite(maxLtv) && maxLtv >= 10 && maxLtv <= 90 ? maxLtv : def.maxLtvPercent,
+        maxLtvPercent: Number.isFinite(maxLtv) && maxLtv >= 1 && maxLtv <= 1000 ? maxLtv : def.maxLtvPercent,
         minCollateral: Number.isFinite(minCol) && minCol > 0 ? minCol : def.minCollateral
       };
     }
   });
 
-  const normalizedInitialLtv = Number.isFinite(initialMaxLtv) && initialMaxLtv >= 20 && initialMaxLtv <= 85
+  const normalizedInitialLtv = Number.isFinite(initialMaxLtv) && initialMaxLtv >= 1 && initialMaxLtv <= 1000
     ? initialMaxLtv
     : base.initialMaxLtvPercent;
-  const normalizedMarginCall = Number.isFinite(marginCallLtv) && marginCallLtv > normalizedInitialLtv && marginCallLtv <= 92
+  const normalizedMarginCall = Number.isFinite(marginCallLtv) && marginCallLtv >= normalizedInitialLtv && marginCallLtv <= 1000
     ? marginCallLtv
-    : Math.max(normalizedInitialLtv + 5, base.marginCallLtvPercent);
-  const normalizedLiq = Number.isFinite(liqLtv) && liqLtv > normalizedMarginCall && liqLtv <= 98
+    : Math.max(normalizedInitialLtv, base.marginCallLtvPercent);
+  const normalizedLiq = Number.isFinite(liqLtv) && liqLtv >= normalizedMarginCall && liqLtv <= 1000
     ? liqLtv
-    : Math.max(normalizedMarginCall + 5, base.liquidationLtvPercent);
+    : Math.max(normalizedMarginCall, base.liquidationLtvPercent);
 
   return {
     enabled: raw.enabled !== false,
@@ -227,7 +227,7 @@ export const normalizeLoanConfig = (raw?: Partial<LoanGlobalConfig> | null): Loa
     initialMaxLtvPercent: normalizedInitialLtv,
     marginCallLtvPercent: normalizedMarginCall,
     liquidationLtvPercent: normalizedLiq,
-    liquidationPenaltyPercent: Number.isFinite(penaltyPct) && penaltyPct >= 0 && penaltyPct <= 30 ? penaltyPct : base.liquidationPenaltyPercent,
+    liquidationPenaltyPercent: Number.isFinite(penaltyPct) && penaltyPct >= 0 && penaltyPct <= 100 ? penaltyPct : base.liquidationPenaltyPercent,
     borrowAssets,
     collateralAssets,
     updatedAt: Number(raw.updatedAt || Date.now())

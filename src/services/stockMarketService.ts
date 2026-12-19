@@ -1076,8 +1076,12 @@ function persistCachedStockLogos() {
 }
 
 export function buildTradingViewLogoUrl(tvSlug: string): string {
-  const clean = String(tvSlug || '').trim().replace(/[^a-zA-Z0-9._-]/g, '');
-  if (!clean) return '';
+  const clean = String(tvSlug || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9._/-]/g, '')
+    .replace(/\/+/g, '/')
+    .replace(/^\/+|\/+$/g, '');
+  if (!clean || clean.includes('..')) return '';
   return `https://s3-symbol-logo.tradingview.com/${clean}--big.svg`;
 }
 
@@ -2291,7 +2295,7 @@ export async function fetchStockLookupDetail(
       });
       const res = await fetch(`/api/stocks/lookup?${qs.toString()}`, {
         cache: 'no-store',
-        signal: AbortSignal.timeout(8000)
+        signal: AbortSignal.timeout(15000)
       });
       const ct = (res.headers.get('content-type') || '').toLowerCase();
       if (res.ok && ct.includes('application/json')) {

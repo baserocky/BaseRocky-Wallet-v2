@@ -1532,8 +1532,21 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
                       );
                     })()
                   ) : (
-                    <div className="h-12 flex items-center justify-center text-[10px] text-slate-500">
-                      Pilih saham di atas untuk menampilkan grafik pasar langsung.
+                    <div className="h-12 flex items-center justify-center gap-2 text-[10px] text-slate-400">
+                      <span>{customForm.symbol ? 'Grafik belum tersedia.' : 'Pilih saham di atas untuk menampilkan grafik pasar langsung.'}</span>
+                      {customForm.symbol && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const ySym = customForm.yahooSymbol.trim() || (customForm.region === 'indonesia' && !customForm.symbol.includes('.') && !customForm.symbol.startsWith('^') ? `${customForm.symbol}.JK` : customForm.symbol);
+                            void loadPreviewChart(customForm.symbol, ySym, customForm.region, previewTimeframe);
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#101824] hover:bg-[#1a293b] text-[#00f0ff] border border-[#00f0ff]/30 font-semibold"
+                        >
+                          <RefreshCw className="w-2.5 h-2.5" />
+                          Muat Ulang
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>

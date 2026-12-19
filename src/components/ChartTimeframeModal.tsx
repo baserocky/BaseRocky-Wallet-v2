@@ -52,17 +52,14 @@ export const ChartTimeframeModal: React.FC<ChartTimeframeModalProps> = ({
     if (k === '6j' || k === '6h' || k === '6H') return '6H';
     if (k === '8j' || k === '8h' || k === '8H') return '8H';
     if (k === '12j' || k === '12h' || k === '12H') return '12H';
-    if (k === '1H' || k === '1D' || k === '1d') return '1D';
+    if (k === '1D') return '1D';
     if (k === '3H' || k === '3D' || k === '3d') return '3D';
     if (k === '1M' || k === '1W' || k === '1w') return '1W';
     return k;
   };
 
   const isActive = (tfConfig: TimeframeConfig): boolean => {
-    const activeNorm = normalizeKey(String(activeTimeframe));
-    const configNorm = normalizeKey(String(tfConfig.key));
-    const labelNorm = normalizeKey(String(tfConfig.labelId));
-    return activeNorm === configNorm || activeNorm === labelNorm || activeTimeframe === tfConfig.key || activeTimeframe === tfConfig.labelId;
+    return normalizeKey(String(activeTimeframe)) === normalizeKey(String(tfConfig.key));
   };
 
   const handleSelect = (tf: ChartTimeframe) => {

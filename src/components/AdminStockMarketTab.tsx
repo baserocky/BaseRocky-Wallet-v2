@@ -130,10 +130,11 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
   const [isLookingUp, setIsLookingUp] = useState<boolean>(false);
   const [isLoadingDetail, setIsLoadingDetail] = useState<boolean>(false);
   const [lookupError, setLookupError] = useState<string>('');
+  const [otherRegionHint, setOtherRegionHint] = useState<'global' | 'indonesia' | null>(null);
   const [lookupCandidates, setLookupCandidates] = useState<StockLookupCandidate[]>([]);
   const [autoMeta, setAutoMeta] = useState<Partial<StockLookupDetail> | null>(null);
   const [previewCandles, setPreviewCandles] = useState<StockChartPreviewCandle[]>([]);
-  const [previewTimeframe, setPreviewTimeframe] = useState<'15m' | '1H' | '1D' | '1W'>('1D');
+  const [previewTimeframe, setPreviewTimeframe] = useState<'15m' | '1H' | '4H' | '1D' | '1W'>('1D');
   const [isLoadingPreviewChart, setIsLoadingPreviewChart] = useState<boolean>(false);
 
   useEffect(() => {
@@ -375,15 +376,13 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
     sym: string,
     yahooSym: string,
     region: 'global' | 'indonesia',
-    tf: '15m' | '1H' | '1D' | '1W'
+    tf: '15m' | '1H' | '4H' | '1D' | '1W'
   ) => {
     if (!sym || !yahooSym) return;
     setIsLoadingPreviewChart(true);
     try {
       const candles = await fetchStockChartPreview(sym, yahooSym, region, tf);
-      if (candles.length > 0) {
-        setPreviewCandles(candles);
-      }
+      setPreviewCandles(candles);
     } finally {
       setIsLoadingPreviewChart(false);
     }
@@ -452,18 +451,27 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
     const targetRegion = overrideRegion ?? customForm.region;
     if (!q) {
       setLookupError('Ketik nama perusahaan atau kode saham terlebih dahulu.');
+      setOtherRegionHint(null);
       return;
     }
     NativeBridge.hapticFeedback('light');
     setLookupError('');
+    setOtherRegionHint(null);
     setIsLookingUp(true);
     try {
-      const { candidates, usdIdrRate } = await lookupStocksFromMarket(q, targetRegion);
+      const { candidates, usdIdrRate, otherRegionHint: hint } = await lookupStocksFromMarket(q, targetRegion);
       if (usdIdrRate > 1000) setLiveFxRate(usdIdrRate);
       setLookupCandidates(candidates);
       if (candidates.length === 0) {
+        if (hint) {
+          setOtherRegionHint(hint);
+        }
         setLookupError(
-          targetRegion === 'indonesia'
+          hint === 'global'
+            ? `"${q}" ditemukan di bursa Global (US/NYSE/NASDAQ), bukan IDX.`
+            : hint === 'indonesia'
+            ? `"${q}" ditemukan di bursa Indonesia (IDX), bukan Global.`
+            : targetRegion === 'indonesia'
             ? `Saham "${q}" tidak ditemukan di bursa Indonesia (IDX). Coba cek nama/ticker atau pindah ke Global.`
             : `Saham "${q}" tidak ditemukan di bursa Global (US/NYSE/NASDAQ). Coba cek nama/ticker atau pindah ke IDX.`
         );
@@ -484,6 +492,7 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
   const openAddCustomStockModal = (existing?: StockAsset) => {
     setAutoQuery('');
     setLookupError('');
+    setOtherRegionHint(null);
     setLookupCandidates([]);
     setAutoMeta(null);
     setPreviewCandles([]);
@@ -1367,8 +1376,28 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
               </div>
 
               {lookupError && (
-                <div className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-2.5 py-1.5">
-                  {lookupError}
+                <div className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-2.5 py-2 space-y-1.5">
+                  <div>{lookupError}</div>
+                  {otherRegionHint && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomForm((prev) => ({
+                          ...prev,
+                          region: otherRegionHint,
+                          exchange: otherRegionHint === 'indonesia' ? 'IDX' : 'NASDAQ'
+                        }));
+                        setOtherRegionHint(null);
+                        setLookupError('');
+                        void handleRunAutoLookup(autoQuery, otherRegionHint);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-[#00f0ff]/15 border border-[#00f0ff]/40 text-[#00f0ff] font-bold text-[10px] hover:bg-[#00f0ff]/25 transition-colors"
+                    >
+                      {otherRegionHint === 'global'
+                        ? 'Pindah & Baca di Global (US / NASDAQ / NYSE)'
+                        : 'Pindah & Baca di Indonesia (IDX / BEI)'}
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -1435,31 +1464,37 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
-                      {(['15m', '1H', '1D', '1W'] as const).map((tf) => (
+                      {([
+                        { key: '15m' as const, label: '15m' },
+                        { key: '1H' as const, label: '1j' },
+                        { key: '4H' as const, label: '4j' },
+                        { key: '1D' as const, label: '1H' },
+                        { key: '1W' as const, label: '1M' }
+                      ]).map((item) => (
                         <button
-                          key={tf}
+                          key={item.key}
                           type="button"
                           onClick={() => {
-                            setPreviewTimeframe(tf);
-                            const ySym = customForm.yahooSymbol.trim() || (customForm.region === 'indonesia' && !customForm.symbol.includes('.') ? `${customForm.symbol}.JK` : customForm.symbol);
-                            void loadPreviewChart(customForm.symbol, ySym, customForm.region, tf);
+                            setPreviewTimeframe(item.key);
+                            const ySym = customForm.yahooSymbol.trim() || (customForm.region === 'indonesia' && !customForm.symbol.includes('.') && !customForm.symbol.startsWith('^') ? `${customForm.symbol}.JK` : customForm.symbol);
+                            void loadPreviewChart(customForm.symbol, ySym, customForm.region, item.key);
                           }}
                           className={`px-1.5 py-0.5 rounded text-[9px] font-bold font-mono ${
-                            previewTimeframe === tf
+                            previewTimeframe === item.key
                               ? 'bg-[#00f0ff] text-black'
                               : 'bg-[#101824] text-slate-400 hover:text-white'
                           }`}
                         >
-                          {tf}
+                          {item.label}
                         </button>
                       ))}
                     </div>
                   </div>
 
-                  {isLoadingPreviewChart && previewCandles.length === 0 ? (
+                  {isLoadingPreviewChart ? (
                     <div className="h-20 flex items-center justify-center text-[10px] text-slate-400 gap-1.5">
                       <RefreshCw className="w-3 h-3 animate-spin" />
-                      <span>Memuat grafik pasar live...</span>
+                      <span>Memuat grafik {previewTimeframe === '1H' ? '1j' : previewTimeframe === '4H' ? '4j' : previewTimeframe === '1D' ? '1H' : previewTimeframe === '1W' ? '1M' : previewTimeframe}...</span>
                     </div>
                   ) : previewCandles.length >= 2 ? (
                     (() => {

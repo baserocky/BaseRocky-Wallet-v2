@@ -57,7 +57,7 @@ export const DEFAULT_CUSTOM_TIMEFRAMES: ChartTimeframe[] = ['5m', '15m', '1H'];
 
 export function getTimeframeDurationMs(tf: ChartTimeframe | string): number {
   const clean = String(tf || '1H').trim();
-  const match = ALL_CHART_TIMEFRAMES.find(t => t.key === clean || t.labelId === clean || t.labelEn.toLowerCase() === clean.toLowerCase());
+  const match = ALL_CHART_TIMEFRAMES.find(t => t.key === clean || t.labelId === clean || t.labelEn === clean);
   if (match) return match.durationMs;
   if (clean === '1s' || clean === '1d') return 1000;
   if (clean === '5s' || clean === '5d') return 5000;
@@ -72,7 +72,7 @@ export function getTimeframeDurationMs(tf: ChartTimeframe | string): number {
   if (clean === '6H' || clean === '6h' || clean === '6j') return 21600000;
   if (clean === '8H' || clean === '8h' || clean === '8j') return 28800000;
   if (clean === '12H' || clean === '12h' || clean === '12j') return 43200000;
-  if (clean === '1D' || clean === '1d') return 86400000;
+  if (clean === '1D') return 86400000;
   if (clean === '3D' || clean === '3d' || clean === '3H') return 259200000;
   if (clean === '1W' || clean === '1w' || clean === '1M') return 604800000;
   return 3600000;
@@ -990,7 +990,11 @@ export async function fetchTokenKlineDataWithMeta(
     }
   } else if (useStockBackend && isServerRpcProxyAvailable()) {
     try {
-      const res = await fetch(`/api/stocks/chart/${encodeURIComponent(sym)}?timeframe=${encodeURIComponent(timeframe)}`, {
+      const stockMeta = getStockBySymbol(sym);
+      const qs = new URLSearchParams({ timeframe });
+      if (stockMeta?.yahooSymbol) qs.set('yahooSymbol', stockMeta.yahooSymbol);
+      if (stockMeta?.region) qs.set('region', stockMeta.region);
+      const res = await fetch(`/api/stocks/chart/${encodeURIComponent(sym)}?${qs.toString()}`, {
         cache: 'no-store',
         signal: abortSignal
       });

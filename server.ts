@@ -11209,8 +11209,8 @@ async function startServer() {
   }
 
   const sanitizeYahooSymbolParam = (raw: any): string => {
-    const clean = String(raw || '').toUpperCase().replace(/[^A-Z0-9._=-]/g, '').trim().slice(0, 20);
-    return /^[A-Z0-9][A-Z0-9._=-]{0,19}$/.test(clean) ? clean : '';
+    const clean = String(raw || '').toUpperCase().replace(/[^A-Z0-9.^_=-]/g, '').trim().slice(0, 20);
+    return /^[A-Z0-9^][A-Z0-9.^_=-]{0,19}$/.test(clean) ? clean : '';
   };
 
   const sanitizeTvSlugParam = (raw: any): string => {
@@ -11218,17 +11218,159 @@ async function startServer() {
     return /^[a-z0-9][a-z0-9-]{0,79}$/.test(clean) ? clean : '';
   };
 
-  const formatCompactMarketCap = (capNative: number, isIdr: boolean): string => {
-    if (!Number.isFinite(capNative) || capNative <= 0) return '';
-    if (isIdr) {
-      if (capNative >= 1_000_000_000_000) return `Rp${(capNative / 1_000_000_000_000).toFixed(2)}T`;
-      if (capNative >= 1_000_000_000) return `Rp${(capNative / 1_000_000_000).toFixed(1)}B`;
-      return `Rp${Math.round(capNative).toLocaleString('id-ID')}`;
+  const STOCK_INDEX_ALIASES: Array<{
+    aliases: string[];
+    symbol: string;
+    yahooSymbol: string;
+    exchange: string;
+    region: 'global' | 'indonesia';
+    name: string;
+    fullName: string;
+    category: 'stock' | 'etf' | 'commodity';
+    tvSlug: string;
+    tvTicker: string;
+  }> = [
+    {
+      aliases: ['IHSG', 'JKSE', '^JKSE', 'COMPOSITE', 'IDX COMPOSITE', 'JCI'],
+      symbol: 'IHSG',
+      yahooSymbol: '^JKSE',
+      exchange: 'IDX',
+      region: 'indonesia',
+      name: 'IHSG',
+      fullName: 'Indeks Harga Saham Gabungan (IDX Composite)',
+      category: 'stock',
+      tvSlug: 'indices/jakarta-composite-index',
+      tvTicker: 'IDX:COMPOSITE'
+    },
+    {
+      aliases: ['LQ45', 'IDXLQ45', '^JKLQ45'],
+      symbol: 'LQ45',
+      yahooSymbol: '^JKLQ45',
+      exchange: 'IDX',
+      region: 'indonesia',
+      name: 'IDX LQ45',
+      fullName: 'Indeks Saham LQ45 (IDX)',
+      category: 'stock',
+      tvSlug: 'source/IDX',
+      tvTicker: 'IDX:LQ45'
+    },
+    {
+      aliases: ['IDX30'],
+      symbol: 'IDX30',
+      yahooSymbol: 'IDX30.JK',
+      exchange: 'IDX',
+      region: 'indonesia',
+      name: 'IDX30',
+      fullName: 'Indeks IDX30 (Bursa Efek Indonesia)',
+      category: 'stock',
+      tvSlug: 'source/IDX',
+      tvTicker: 'IDX:IDX30'
+    },
+    {
+      aliases: ['SPX', 'SP500', 'S&P500', 'S&P 500', '^GSPC', 'GSPC'],
+      symbol: 'SPX',
+      yahooSymbol: '^GSPC',
+      exchange: 'SP',
+      region: 'global',
+      name: 'S&P 500',
+      fullName: 'S&P 500 Index',
+      category: 'etf',
+      tvSlug: 'indices/s-and-p-500',
+      tvTicker: 'SP:SPX'
+    },
+    {
+      aliases: ['IXIC', 'NASDAQ', 'NDX', '^IXIC', '^NDX', 'NASDAQ 100', 'NASDAQ100'],
+      symbol: 'IXIC',
+      yahooSymbol: '^IXIC',
+      exchange: 'NASDAQ',
+      region: 'global',
+      name: 'NASDAQ Composite',
+      fullName: 'NASDAQ Composite Index',
+      category: 'etf',
+      tvSlug: 'indices/nasdaq-composite',
+      tvTicker: 'NASDAQ:IXIC'
+    },
+    {
+      aliases: ['DJI', 'DOW', 'DOWJONES', 'DOW JONES', '^DJI'],
+      symbol: 'DJI',
+      yahooSymbol: '^DJI',
+      exchange: 'NYSE',
+      region: 'global',
+      name: 'Dow Jones',
+      fullName: 'Dow Jones Industrial Average',
+      category: 'etf',
+      tvSlug: 'indices/dow-30',
+      tvTicker: 'DJ:DJI'
+    },
+    {
+      aliases: ['GOLD', 'XAU', 'EMAS', 'XAUUSD', 'GC=F'],
+      symbol: 'GLD',
+      yahooSymbol: 'GLD',
+      exchange: 'ARCA',
+      region: 'global',
+      name: 'Gold Trust',
+      fullName: 'SPDR Gold Shares ETF',
+      category: 'commodity',
+      tvSlug: 'spdr-gold-trust',
+      tvTicker: 'AMEX:GLD'
+    },
+    {
+      aliases: ['SILVER', 'XAG', 'PERAK', 'XAGUSD', 'SI=F'],
+      symbol: 'SLV',
+      yahooSymbol: 'SLV',
+      exchange: 'ARCA',
+      region: 'global',
+      name: 'Silver Trust',
+      fullName: 'iShares Silver Trust ETF',
+      category: 'commodity',
+      tvSlug: 'ishares',
+      tvTicker: 'AMEX:SLV'
+    },
+    {
+      aliases: ['OIL', 'WTI', 'CRUDE', 'MINYAK', 'CL=F'],
+      symbol: 'USO',
+      yahooSymbol: 'USO',
+      exchange: 'ARCA',
+      region: 'global',
+      name: 'US Oil Fund',
+      fullName: 'United States Oil Fund LP',
+      category: 'commodity',
+      tvSlug: 'uscf-fund',
+      tvTicker: 'AMEX:USO'
     }
-    if (capNative >= 1_000_000_000_000) return `$${(capNative / 1_000_000_000_000).toFixed(2)}T`;
-    if (capNative >= 1_000_000_000) return `$${(capNative / 1_000_000_000).toFixed(2)}B`;
-    if (capNative >= 1_000_000) return `$${(capNative / 1_000_000).toFixed(1)}M`;
-    return `$${Math.round(capNative).toLocaleString('en-US')}`;
+  ];
+
+  const isLikelyIdxWarrant = (sym: string, typeStr: string): boolean => {
+    const t = String(typeStr || '').toLowerCase();
+    if (t.includes('warrant') || t.includes('right') || t.includes('structured') || t.includes('option')) return true;
+    const s = String(sym || '').toUpperCase();
+    return /^[A-Z]{4}[A-Z0-9]{4,}$/.test(s);
+  };
+
+  const cleanStockDisplayName = (desc: string, fallback: string): string => {
+    const cleaned = String(desc || '')
+      .replace(/<[^>]+>/g, '')
+      .replace(/\b(Tbk\.?|PT\.?|Inc\.?|Corp\.?|Corporation|Ltd\.?|Limited|PLC|N\.V\.?|S\.A\.?|Class\s+[A-Z])\b/gi, '')
+      .replace(/[\s,.\-–—]+$/g, '')
+      .replace(/^[\s,.\-–—]+/g, '')
+      .replace(/\s+,/g, ',')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+    return cleaned || fallback;
+  };
+
+  const formatCompactMarketCap = (capUsd: number, isIdr: boolean, usdIdrRate: number = 18250): string => {
+    if (!Number.isFinite(capUsd) || capUsd <= 0) return '';
+    const val = isIdr ? capUsd * usdIdrRate : capUsd;
+    if (isIdr) {
+      if (val >= 1_000_000_000_000) return `Rp${(val / 1_000_000_000_000).toFixed(1)}T`;
+      if (val >= 1_000_000_000) return `Rp${(val / 1_000_000_000).toFixed(1)}M`;
+      return `Rp${Math.round(val).toLocaleString('id-ID')}`;
+    }
+    if (val >= 1_000_000_000_000) return `$${(val / 1_000_000_000_000).toFixed(2)}T`;
+    if (val >= 1_000_000_000) return `$${(val / 1_000_000_000).toFixed(2)}B`;
+    if (val >= 1_000_000) return `$${(val / 1_000_000).toFixed(1)}M`;
+    return `$${Math.round(val).toLocaleString('en-US')}`;
   };
 
   const formatCompactShares = (shares: number): string => {
@@ -11354,6 +11496,7 @@ async function startServer() {
 
   // Auto-lookup stock metadata, live price, official logo, fundamentals & preview chart candles (Global & IDX)
   app.get('/api/stocks/lookup', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const rawQuery = String(req.query.q || '').trim().replace(/[\r\n\t]/g, ' ').slice(0, 48);
     const regionParam = String(req.query.region || 'all').toLowerCase().trim();
     const regionFilter: 'all' | 'global' | 'indonesia' =
@@ -11371,11 +11514,16 @@ async function startServer() {
 
       // Mode A: Fetch full live quote + fundamentals + preview chart for one specific selected candidate
       if (wantDetail && (detailYahooHint || detailSymHint)) {
-        const isIndoHint = regionFilter === 'indonesia' || detailYahooHint.endsWith('.JK');
-        const sym = detailSymHint || detailYahooHint.replace(/\.JK$/i, '');
-        const yahooSymbol = detailYahooHint || (isIndoHint && !sym.includes('.') ? `${sym}.JK` : sym);
-        const exchangeHint = String(req.query.exchange || (isIndoHint ? 'IDX' : 'NASDAQ')).toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 16);
-        const tvTickerCandidates = isIndoHint
+        const aliasHit = STOCK_INDEX_ALIASES.find(
+          (a) => a.symbol === detailSymHint || a.yahooSymbol === detailYahooHint
+        );
+        const isIndoHint = regionFilter === 'indonesia' || detailYahooHint.endsWith('.JK') || detailYahooHint === '^JKSE' || aliasHit?.region === 'indonesia';
+        const sym = detailSymHint || aliasHit?.symbol || detailYahooHint.replace(/\.JK$/i, '').replace(/^\^/, '');
+        const yahooSymbol = detailYahooHint || aliasHit?.yahooSymbol || (isIndoHint && !sym.includes('.') && !sym.startsWith('^') ? `${sym}.JK` : sym);
+        const exchangeHint = String(req.query.exchange || aliasHit?.exchange || (isIndoHint ? 'IDX' : 'NASDAQ')).toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 16);
+        const tvTickerCandidates = aliasHit
+          ? [aliasHit.tvTicker]
+          : isIndoHint
           ? [`IDX:${sym}`]
           : exchangeHint && ['NASDAQ', 'NYSE', 'AMEX', 'ARCA', 'CBOE'].includes(exchangeHint)
           ? [`${exchangeHint}:${sym}`, `NASDAQ:${sym}`, `NYSE:${sym}`, `AMEX:${sym}`]
@@ -11409,7 +11557,8 @@ async function startServer() {
         const d: any[] = Array.isArray(tvRow?.d) ? tvRow.d : [];
         const tvFullSym = String(tvRow?.s || '');
         const tvExchange = tvFullSym.includes(':') ? tvFullSym.split(':')[0] : String(d[19] || exchangeHint);
-        const tvLogoid = sanitizeTvSlugParam(req.query.tvSlug || d[8] || STOCK_MARKET_REGISTRY[sym]?.tvSlug || '');
+        const rawSlugHint = String(req.query.tvSlug || aliasHit?.tvSlug || d[8] || STOCK_MARKET_REGISTRY[sym]?.tvSlug || '').replace(/[^a-zA-Z0-9/_-]/g, '');
+        const tvLogoid = rawSlugHint.includes('/') ? rawSlugHint : sanitizeTvSlugParam(rawSlugHint);
 
         const meta = chartRes?.meta || {};
         const quoteBlock = chartRes?.indicators?.quote?.[0] || {};
@@ -11434,7 +11583,9 @@ async function startServer() {
         const priceUsdRaw = nativePrice > 0 ? nativePrice / divisor : 0;
         const priceUsd = priceUsdRaw >= 1 ? Number(priceUsdRaw.toFixed(2)) : Number(priceUsdRaw.toFixed(4));
         const priceIdr = isIdr ? Math.round(nativePrice) : Math.round(priceUsdRaw * usdIdrRate);
-        const change24h = Number.isFinite(Number(d[3]))
+        const change24h = Number.isFinite(Number(meta.regularMarketChangePercent))
+          ? Number(Number(meta.regularMarketChangePercent).toFixed(2))
+          : Number.isFinite(Number(d[3]))
           ? Number(Number(d[3]).toFixed(2))
           : prevCloseNative > 0
           ? Number((((nativePrice - prevCloseNative) / prevCloseNative) * 100).toFixed(2))
@@ -11448,7 +11599,8 @@ async function startServer() {
         const volShares = Number(meta.regularMarketVolume || d[7] || 0);
         const volumeRawUsd = volShares > 0 && priceUsdRaw > 0 ? Math.round(volShares * priceUsdRaw) : 0;
 
-        const marketCapNative = Number(d[10] || 0);
+        // TradingView global scanner returns market_cap_basic denominated in USD
+        const marketCapUsd = Number(d[10] || 0);
         const peVal = Number(d[11]);
         const epsVal = Number(d[12]);
         const divYieldVal = Number(d[13]);
@@ -11479,19 +11631,15 @@ async function startServer() {
           }
         }
 
-        const fullName = String(meta.longName || d[1] || meta.shortName || sym).trim();
-        const shortName = String(meta.shortName || d[1] || sym)
-          .replace(/\b(Tbk\.?|PT\.?|Inc\.?|Corp\.?|Corporation|Ltd\.?|Limited|PLC|N\.V\.?|S\.A\.?)\b/gi, '')
-          .replace(/,\s*$/g, '')
-          .replace(/\s{2,}/g, ' ')
-          .trim() || fullName;
+        const fullName = String(aliasHit?.fullName || meta.longName || d[1] || meta.shortName || sym).trim();
+        const shortName = aliasHit?.name || cleanStockDisplayName(String(meta.shortName || d[1] || sym), fullName);
 
         const logoUrl = tvLogoid
           ? `https://s3-symbol-logo.tradingview.com/${tvLogoid}--big.svg`
           : `/api/stock-logo/${encodeURIComponent(sym)}?yahooSymbol=${encodeURIComponent(yahooSymbol)}&region=${isIdr ? 'indonesia' : 'global'}`;
 
         const resolvedRegion: 'indonesia' | 'global' = isIdr ? 'indonesia' : 'global';
-        const resolvedCategory = detectStockCategory(String(d[18] || meta.instrumentType || ''), fullName);
+        const resolvedCategory = aliasHit?.category || detectStockCategory(String(d[18] || meta.instrumentType || ''), fullName);
 
         return res.json({
           success: true,
@@ -11515,7 +11663,7 @@ async function startServer() {
             week52Low: Number((w52LowNative / divisor).toFixed(priceUsd < 1 ? 4 : 2)),
             volumeRawUsd,
             volume24h: volumeRawUsd > 0 ? formatCompactVolumeUsd(volumeRawUsd) : (isIdr ? 'Rp0' : '$0'),
-            marketCap: formatCompactMarketCap(marketCapNative, isIdr) || (isIdr ? 'Rp0' : '$0'),
+            marketCap: formatCompactMarketCap(marketCapUsd, isIdr, usdIdrRate) || (isIdr ? 'Rp0' : '$0'),
             sharesOutstanding: formatCompactShares(sharesVal) || undefined,
             peRatio: Number.isFinite(peVal) && peVal > 0 ? Number(peVal.toFixed(2)) : undefined,
             eps: Number.isFinite(epsVal) ? Number((epsVal / divisor).toFixed(priceUsd < 1 ? 4 : 2)) : undefined,
@@ -11528,14 +11676,18 @@ async function startServer() {
         });
       }
 
-      // Mode B: Search candidates by ticker or company name via TradingView Symbol Search + Yahoo Finance Search
-      const tvSearchType = regionFilter === 'indonesia' ? '&country=ID' : '';
+      // Mode B: Search candidates by ticker, index alias, or company name
+      const qUpper = rawQuery.toUpperCase().replace(/\s+/g, ' ').trim();
+      const qCompact = qUpper.replace(/\s+/g, '');
+      const cleanQueryForTv = qUpper.replace(/\.JK$/i, '').trim();
+      const tvCountryParam = regionFilter === 'indonesia' ? '&country=ID' : '';
+
       const [tvSearchRes, yahooSearchRes] = await Promise.all([
-        fetch(`https://symbol-search.tradingview.com/symbol_search/v3/?text=${encodeURIComponent(rawQuery)}&hl=0&lang=en&domain=production${tvSearchType}`, {
+        fetch(`https://symbol-search.tradingview.com/symbol_search/v3/?text=${encodeURIComponent(cleanQueryForTv)}&hl=0&lang=en&domain=production${tvCountryParam}`, {
           headers: { 'User-Agent': 'Mozilla/5.0', Origin: 'https://www.tradingview.com' },
           signal: AbortSignal.timeout(4500)
         }).catch(() => null),
-        fetch(`https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(rawQuery)}&quotesCount=12&newsCount=0`, {
+        fetch(`https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(cleanQueryForTv)}&quotesCount=14&newsCount=0`, {
           headers: { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36' },
           signal: AbortSignal.timeout(4500)
         }).catch(() => null)
@@ -11554,93 +11706,126 @@ async function startServer() {
       };
 
       const candidateMap = new Map<string, RawCandidate>();
-      const AllowedGlobalExchanges = new Set(['NASDAQ', 'NYSE', 'AMEX', 'ARCA', 'BATS', 'CBOE', 'NMS', 'NYQ', 'NGM', 'PCX', 'ASE', 'BTS']);
+      const oppositeMap = new Map<string, RawCandidate>();
+      const AllowedGlobalExchanges = new Set([
+        'NASDAQ', 'NYSE', 'AMEX', 'ARCA', 'BATS', 'CBOE',
+        'NMS', 'NYQ', 'NGM', 'NCM', 'PCX', 'ASE', 'BTS',
+        'NYSEARCA', 'NYSEMKT', 'OTC', 'PNK', 'LSE', 'HKEX', 'HKG', 'SGX', 'TYO', 'JPX', 'ASX', 'SP', 'DJ'
+      ]);
 
-      const normalizeCleanName = (desc: string, fallback: string) => {
-        const cleaned = String(desc || '')
-          .replace(/<[^>]+>/g, '')
-          .replace(/\b(Tbk\.?|PT\.?|Inc\.?|Corp\.?|Corporation|Ltd\.?|Limited|PLC|N\.V\.?|S\.A\.?|Class [A-Z])\b/gi, '')
-          .replace(/,\s*$/g, '')
-          .replace(/\s{2,}/g, ' ')
-          .trim();
-        return cleaned || fallback;
+      const pushCandidate = (cand: RawCandidate) => {
+        const key = `${cand.region === 'indonesia' ? 'ID' : 'GL'}:${cand.symbol}`;
+        if (regionFilter === 'all' || cand.region === regionFilter) {
+          if (!candidateMap.has(key) && candidateMap.size < 14) {
+            candidateMap.set(key, cand);
+          }
+        } else if (!oppositeMap.has(key) && oppositeMap.size < 6) {
+          oppositeMap.set(key, cand);
+        }
       };
 
+      // 1. Check built-in Indonesian & Global index/commodity aliases first (e.g. IHSG -> ^JKSE, SPX -> ^GSPC)
+      for (const alias of STOCK_INDEX_ALIASES) {
+        const matches = alias.aliases.some(
+          (a) => a === qUpper || a.replace(/\s+/g, '') === qCompact || (qCompact.length >= 3 && a.includes(qCompact))
+        );
+        if (matches) {
+          pushCandidate({
+            symbol: alias.symbol,
+            yahooSymbol: alias.yahooSymbol,
+            exchange: alias.exchange,
+            region: alias.region,
+            name: alias.name,
+            fullName: alias.fullName,
+            category: alias.category,
+            tvSlug: alias.tvSlug,
+            tvTicker: alias.tvTicker
+          });
+        }
+      }
+
+      // 2. TradingView Symbol Search v3
       if (tvSearchRes && tvSearchRes.ok) {
         const tvJson = await tvSearchRes.json().catch(() => null);
         const symbols = Array.isArray(tvJson?.symbols) ? tvJson.symbols : [];
         for (const item of symbols) {
           const typeStr = String(item?.type || '').toLowerCase();
-          if (['crypto', 'forex', 'bond', 'index', 'cfd'].includes(typeStr)) continue;
+          if (['crypto', 'forex', 'bond', 'cfd'].includes(typeStr)) continue;
           const sym = String(item?.symbol || '').replace(/<[^>]+>/g, '').toUpperCase().replace(/[^A-Z0-9._-]/g, '').trim();
           const ex = String(item?.exchange || '').toUpperCase().trim();
           const country = String(item?.country || '').toUpperCase().trim();
           if (!sym || sym.length > 12) continue;
           const isIndo = ex === 'IDX' || country === 'ID';
-          if (regionFilter === 'indonesia' && !isIndo) continue;
-          if (regionFilter === 'global' && (isIndo || !AllowedGlobalExchanges.has(ex))) continue;
+          if (isIndo && isLikelyIdxWarrant(sym, typeStr)) continue;
           if (!isIndo && !AllowedGlobalExchanges.has(ex)) continue;
 
-          const key = `${isIndo ? 'ID' : 'GL'}:${sym}`;
-          if (candidateMap.has(key)) continue;
           const fullName = String(item?.description || sym).replace(/<[^>]+>/g, '').trim();
-          const tvSlug = sanitizeTvSlugParam(item?.logoid || '');
-          const ySym = isIndo ? `${sym}.JK` : sym;
-          candidateMap.set(key, {
-            symbol: sym,
-            yahooSymbol: ySym,
+          const rawSlug = String(item?.logoid || '').replace(/[^a-zA-Z0-9/_-]/g, '');
+          const tvSlug = rawSlug.includes('/') ? rawSlug : sanitizeTvSlugParam(rawSlug);
+          const isIdxComposite = isIndo && (sym === 'COMPOSITE' || sym === 'IHSG');
+          pushCandidate({
+            symbol: isIdxComposite ? 'IHSG' : sym,
+            yahooSymbol: isIdxComposite ? '^JKSE' : (isIndo ? `${sym}.JK` : sym),
             exchange: isIndo ? 'IDX' : ex,
             region: isIndo ? 'indonesia' : 'global',
-            name: normalizeCleanName(fullName, sym),
+            name: isIdxComposite ? 'IHSG' : cleanStockDisplayName(fullName, sym),
             fullName,
             category: detectStockCategory(typeStr, fullName),
             tvSlug,
-            tvTicker: `${isIndo ? 'IDX' : ex}:${sym}`
+            tvTicker: isIdxComposite ? 'IDX:COMPOSITE' : `${isIndo ? 'IDX' : ex}:${sym}`
           });
-          if (candidateMap.size >= 14) break;
         }
       }
 
+      // 3. Yahoo Finance Search
       if (yahooSearchRes && yahooSearchRes.ok) {
         const yJson = await yahooSearchRes.json().catch(() => null);
         const quotes = Array.isArray(yJson?.quotes) ? yJson.quotes : [];
         for (const q of quotes) {
           const qType = String(q?.quoteType || '').toUpperCase();
-          if (qType !== 'EQUITY' && qType !== 'ETF' && qType !== 'MUTUALFUND') continue;
+          if (qType !== 'EQUITY' && qType !== 'ETF' && qType !== 'MUTUALFUND' && qType !== 'INDEX') continue;
           const ySym = sanitizeYahooSymbolParam(q?.symbol || '');
           if (!ySym) continue;
           const ex = String(q?.exchange || '').toUpperCase();
-          const isIndo = ySym.endsWith('.JK') || ex === 'JKT' || ex === 'IDX';
-          if (regionFilter === 'indonesia' && !isIndo) continue;
-          if (regionFilter === 'global' && (isIndo || !AllowedGlobalExchanges.has(ex))) continue;
-          if (!isIndo && !AllowedGlobalExchanges.has(ex)) continue;
+          const isIndo = ySym.endsWith('.JK') || ySym === '^JKSE' || ySym === '^JKLQ45' || ex === 'JKT' || ex === 'IDX';
+          if (!isIndo && !AllowedGlobalExchanges.has(ex) && qType !== 'INDEX') continue;
 
-          const sym = ySym.replace(/\.JK$/i, '').toUpperCase();
-          const key = `${isIndo ? 'ID' : 'GL'}:${sym}`;
-          if (candidateMap.has(key)) continue;
+          const rawSym = ySym.replace(/\.JK$/i, '').replace(/^\^/, '').toUpperCase();
+          if (isIndo && isLikelyIdxWarrant(rawSym, qType)) continue;
+          const sym = ySym === '^JKSE' ? 'IHSG' : rawSym;
           const fullName = String(q?.longname || q?.shortname || sym).trim();
-          const tvEx = isIndo ? 'IDX' : (ex === 'NMS' || ex === 'NGM' ? 'NASDAQ' : ex === 'NYQ' ? 'NYSE' : ex === 'PCX' ? 'ARCA' : ex === 'ASE' ? 'AMEX' : ex);
-          candidateMap.set(key, {
+          const tvEx = isIndo ? 'IDX' : (ex === 'NMS' || ex === 'NGM' || ex === 'NCM' ? 'NASDAQ' : ex === 'NYQ' ? 'NYSE' : ex === 'PCX' ? 'ARCA' : ex === 'ASE' ? 'AMEX' : ex);
+          pushCandidate({
             symbol: sym,
             yahooSymbol: ySym,
             exchange: tvEx,
             region: isIndo ? 'indonesia' : 'global',
-            name: normalizeCleanName(fullName, sym),
+            name: sym === 'IHSG' ? 'IHSG' : cleanStockDisplayName(fullName, sym),
             fullName,
             category: detectStockCategory(qType, fullName),
             tvSlug: sanitizeTvSlugParam(STOCK_MARKET_REGISTRY[sym]?.tvSlug || ''),
-            tvTicker: `${tvEx}:${sym}`
+            tvTicker: ySym === '^JKSE' ? 'IDX:COMPOSITE' : `${tvEx}:${sym}`
           });
-          if (candidateMap.size >= 16) break;
         }
       }
 
       const rawList = Array.from(candidateMap.values()).slice(0, 12);
       if (rawList.length === 0) {
-        return res.json({ success: true, usdIdrRate, candidates: [] });
+        const oppositeList = Array.from(oppositeMap.values());
+        return res.json({
+          success: true,
+          usdIdrRate,
+          candidates: [],
+          ...(oppositeList.length > 0 && regionFilter !== 'all'
+            ? {
+                otherRegionHint: regionFilter === 'indonesia' ? 'global' : 'indonesia',
+                otherRegionCount: oppositeList.length
+              }
+            : {})
+        });
       }
 
-      // Enrich candidates with live prices, logos, market cap & volume in one TradingView scanner batch
+      // 4. Enrich candidates with live prices, logos, market cap & volume in one TradingView scanner batch
       const quoteByTicker = new Map<string, any>();
       try {
         const tickers = Array.from(new Set(rawList.map((c) => c.tvTicker)));
@@ -11675,8 +11860,9 @@ async function startServer() {
         const change24h = Number.isFinite(Number(d[2])) ? Number(Number(d[2]).toFixed(2)) : 0;
         const volShares = Number(d[3] || 0);
         const volumeRawUsd = volShares > 0 && priceUsdRaw > 0 ? Math.round(volShares * priceUsdRaw) : 0;
-        const tvSlug = c.tvSlug || sanitizeTvSlugParam(d[4] || '');
-        const marketCapNative = Number(d[6] || 0);
+        const rawSlug = c.tvSlug || String(d[4] || '').replace(/[^a-zA-Z0-9/_-]/g, '');
+        const tvSlug = rawSlug.includes('/') ? rawSlug : sanitizeTvSlugParam(rawSlug);
+        const marketCapUsd = Number(d[6] || 0);
         const logoUrl = tvSlug
           ? `https://s3-symbol-logo.tradingview.com/${tvSlug}--big.svg`
           : `/api/stock-logo/${encodeURIComponent(c.symbol)}?yahooSymbol=${encodeURIComponent(c.yahooSymbol)}&region=${c.region}`;
@@ -11695,17 +11881,44 @@ async function startServer() {
           change24h,
           volumeRawUsd,
           volume24h: volumeRawUsd > 0 ? formatCompactVolumeUsd(volumeRawUsd) : undefined,
-          marketCap: formatCompactMarketCap(marketCapNative, isIdr) || undefined,
+          marketCap: formatCompactMarketCap(marketCapUsd, isIdr, usdIdrRate) || undefined,
           tvSlug: tvSlug || undefined,
           logoUrl
         };
       });
 
+      // 5. Yahoo Finance direct fallback for top 4 candidates missing price from TradingView scanner (e.g. indices like ^JKSE)
+      const missingPriceTargets = candidates.filter((c) => c.priceUsd <= 0).slice(0, 4);
+      if (missingPriceTargets.length > 0) {
+        await Promise.all(
+          missingPriceTargets.map(async (c) => {
+            try {
+              const yRes = await fetchYahooChartRaw(c.yahooSymbol, '5d', '1d');
+              const meta = yRes?.meta || {};
+              const nativeP = Number(meta.regularMarketPrice || 0);
+              if (nativeP > 0) {
+                const isIdr = c.region === 'indonesia' || String(meta.currency || '').toUpperCase() === 'IDR';
+                const pUsdRaw = isIdr ? nativeP / usdIdrRate : nativeP;
+                c.priceUsd = pUsdRaw >= 1 ? Number(pUsdRaw.toFixed(2)) : Number(pUsdRaw.toFixed(4));
+                c.priceIdr = isIdr ? Math.round(nativeP) : Math.round(pUsdRaw * usdIdrRate);
+                if (Number.isFinite(Number(meta.regularMarketChangePercent))) {
+                  c.change24h = Number(Number(meta.regularMarketChangePercent).toFixed(2));
+                }
+                const volSh = Number(meta.regularMarketVolume || 0);
+                if (volSh > 0 && pUsdRaw > 0) {
+                  c.volumeRawUsd = Math.round(volSh * pUsdRaw);
+                  c.volume24h = formatCompactVolumeUsd(c.volumeRawUsd);
+                }
+              }
+            } catch {}
+          })
+        );
+      }
+
       // Rank exact symbol match first, then candidates with live prices
-      const qUpper = rawQuery.toUpperCase();
       candidates.sort((a, b) => {
-        const aExact = a.symbol === qUpper ? 1 : 0;
-        const bExact = b.symbol === qUpper ? 1 : 0;
+        const aExact = a.symbol === qUpper || a.symbol === qCompact ? 1 : 0;
+        const bExact = b.symbol === qUpper || b.symbol === qCompact ? 1 : 0;
         if (aExact !== bExact) return bExact - aExact;
         const aHasP = a.priceUsd > 0 ? 1 : 0;
         const bHasP = b.priceUsd > 0 ? 1 : 0;
@@ -13701,10 +13914,12 @@ async function startServer() {
 
   // Live Stock OHLCV Candlestick Chart Data (Yahoo Finance v8)
   app.get('/api/stocks/chart/:symbol', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const sym = String(req.params.symbol || '').toUpperCase().replace('/USDT', '').replace(/[^A-Z0-9._-]/g, '').trim();
     const timeframe = String(req.query.timeframe || '15m').trim();
     if (!sym) return res.status(400).json({ success: false, error: 'Missing symbol' });
 
+    const aliasHit = STOCK_INDEX_ALIASES.find((a) => a.symbol === sym);
     const hintYahoo = sanitizeYahooSymbolParam(req.query.yahooSymbol);
     const hintRegion = String(req.query.region || '').toLowerCase() === 'indonesia' ? 'indonesia' : undefined;
     const customMatch = Array.isArray(serverConfig.stockMarketConfig?.customStocks)
@@ -13714,43 +13929,82 @@ async function startServer() {
       yahooSymbol: customMatch.yahooSymbol || (customMatch.region === 'indonesia' && !sym.includes('.') ? `${sym}.JK` : sym),
       tvSlug: sym.toLowerCase(),
       region: (customMatch.region === 'indonesia' ? 'indonesia' : 'global') as 'global' | 'indonesia'
+    } : aliasHit ? {
+      yahooSymbol: aliasHit.yahooSymbol,
+      tvSlug: aliasHit.tvSlug,
+      region: aliasHit.region
     } : undefined);
-    const yahooSymbol = hintYahoo || entry?.yahooSymbol || (hintRegion === 'indonesia' && !sym.includes('.') ? `${sym}.JK` : sym);
-    const isRegionIndo = hintRegion === 'indonesia' || yahooSymbol.endsWith('.JK') || entry?.region === 'indonesia';
+    const yahooSymbol = hintYahoo || entry?.yahooSymbol || (hintRegion === 'indonesia' && !sym.includes('.') && !sym.startsWith('^') ? `${sym}.JK` : sym);
+    const isRegionIndo = hintRegion === 'indonesia' || yahooSymbol.endsWith('.JK') || yahooSymbol === '^JKSE' || yahooSymbol === '^JKLQ45' || entry?.region === 'indonesia';
     const tfKey = timeframe.toLowerCase();
 
     let yahooRange = '5d';
     let yahooInterval = '15m';
-    let aggregate4H = false;
+    let aggregateMs = 0;
+    let sliceLimit = 55;
 
     if (timeframe === '1s' || timeframe === '1d' || timeframe === '5s' || timeframe === '5d' || timeframe === '15s' || timeframe === '15d' || tfKey === '1m') {
       yahooRange = '1d';
       yahooInterval = '1m';
+      sliceLimit = 55;
     } else if (tfKey === '5m') {
       yahooRange = '5d';
       yahooInterval = '5m';
+      sliceLimit = 55;
     } else if (tfKey === '15m') {
       yahooRange = '5d';
       yahooInterval = '15m';
+      sliceLimit = 55;
     } else if (tfKey === '30m') {
-      yahooRange = '1mo';
+      yahooRange = '5d';
       yahooInterval = '30m';
-    } else if (tfKey === '1h' || tfKey === '1j' || tfKey === '2h' || tfKey === '2j') {
+      sliceLimit = 55;
+    } else if (timeframe === '1H' || tfKey === '1h' || tfKey === '1j') {
       yahooRange = '1mo';
       yahooInterval = '1h';
-    } else if (tfKey === '4h' || tfKey === '4j' || tfKey === '6h' || tfKey === '6j' || tfKey === '8h' || tfKey === '8j' || tfKey === '12h' || tfKey === '12j') {
+      sliceLimit = 48;
+    } else if (timeframe === '2H' || tfKey === '2h' || tfKey === '2j') {
+      yahooRange = '1mo';
+      yahooInterval = '1h';
+      aggregateMs = 2 * 3600_000;
+      sliceLimit = 48;
+    } else if (timeframe === '4H' || tfKey === '4h' || tfKey === '4j') {
       yahooRange = '3mo';
       yahooInterval = '1h';
-      aggregate4H = true;
-    } else if (timeframe === '1D' || timeframe === '3D' || tfKey === '3d' || tfKey === '3h') {
+      aggregateMs = 4 * 3600_000;
+      sliceLimit = 52;
+    } else if (timeframe === '6H' || tfKey === '6h' || tfKey === '6j') {
+      yahooRange = '3mo';
+      yahooInterval = '1h';
+      aggregateMs = 6 * 3600_000;
+      sliceLimit = 52;
+    } else if (timeframe === '8H' || tfKey === '8h' || tfKey === '8j') {
+      yahooRange = '3mo';
+      yahooInterval = '1h';
+      aggregateMs = 8 * 3600_000;
+      sliceLimit = 52;
+    } else if (timeframe === '12H' || tfKey === '12h' || tfKey === '12j') {
+      yahooRange = '6mo';
+      yahooInterval = '1h';
+      aggregateMs = 12 * 3600_000;
+      sliceLimit = 52;
+    } else if (timeframe === '1D') {
       yahooRange = '3mo';
       yahooInterval = '1d';
+      sliceLimit = 60;
+    } else if (timeframe === '3D' || tfKey === '3d' || tfKey === '3h') {
+      yahooRange = '1y';
+      yahooInterval = '1d';
+      aggregateMs = 3 * 86_400_000;
+      sliceLimit = 60;
     } else if (tfKey === '1w' || timeframe === '1M' || timeframe === '1Y' || tfKey === 'all') {
       yahooRange = timeframe === '1Y' || tfKey === 'all' ? '2y' : '1y';
       yahooInterval = '1wk';
+      sliceLimit = 52;
     }
 
-    const cacheKey = `${sym}:${yahooSymbol}:${yahooRange}:${yahooInterval}:${aggregate4H ? '4h' : 'raw'}`;
+    const bucketLabel = aggregateMs > 0 ? `agg${aggregateMs}` : 'raw';
+    const cacheKey = `${sym}:${yahooSymbol}:${yahooRange}:${yahooInterval}:${bucketLabel}:${sliceLimit}`;
     const cached = stockChartCache.get(cacheKey);
     if (cached && Date.now() - cached.cachedAt < 15_000) {
       return res.json({ success: true, cached: true, ...cached.payload });
@@ -13798,26 +14052,32 @@ async function startServer() {
         }
       }
 
-      if (aggregate4H && candles.length > 4) {
-        const bucketed: typeof candles = [];
-        for (let i = 0; i < candles.length; i += 4) {
-          const slice = candles.slice(i, i + 4);
-          if (!slice.length) continue;
-          bucketed.push({
-            time: slice[0].time,
-            open: slice[0].open,
-            high: Math.max(...slice.map(x => x.high)),
-            low: Math.min(...slice.map(x => x.low)),
-            close: slice[slice.length - 1].close,
-            volume: slice.reduce((sum, x) => sum + x.volume, 0)
-          });
+      if (aggregateMs > 0 && candles.length > 0) {
+        const buckets = new Map<number, { time: number; open: number; high: number; low: number; close: number; volume: number }>();
+        for (const bar of candles) {
+          const bTime = Math.floor(bar.time / aggregateMs) * aggregateMs;
+          const prev = buckets.get(bTime);
+          if (prev) {
+            prev.high = Math.max(prev.high, bar.high);
+            prev.low = Math.min(prev.low, bar.low);
+            prev.close = bar.close;
+            prev.volume += bar.volume;
+          } else {
+            buckets.set(bTime, {
+              time: bTime,
+              open: bar.open,
+              high: bar.high,
+              low: bar.low,
+              close: bar.close,
+              volume: bar.volume
+            });
+          }
         }
-        candles = bucketed;
+        candles = Array.from(buckets.values()).sort((a, b) => a.time - b.time);
       }
 
-      // Limit to latest 65 candles for crisp PriceChart readability
-      if (candles.length > 65) {
-        candles = candles.slice(-65);
+      if (candles.length > sliceLimit) {
+        candles = candles.slice(-sliceLimit);
       }
 
       // Ensure final candle close precisely matches real-time regularMarketPrice
@@ -13837,6 +14097,8 @@ async function startServer() {
         symbol: sym,
         yahooSymbol,
         timeframe,
+        interval: yahooInterval,
+        range: yahooRange,
         currency: 'USD',
         usdIdrRate,
         currentPriceUsd: liveUsdPrice,

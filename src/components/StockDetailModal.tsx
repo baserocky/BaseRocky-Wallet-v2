@@ -481,18 +481,27 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
         {/* 3. TIMEFRAME SELECTOR RIBBON */}
         <div className="flex items-center justify-between px-4 py-1.5 border-b border-[#141d2a] text-xs font-mono">
           <div className="flex items-center gap-1.5">
-            {(['1j', '4j', '1H', '1D'] as const).map(tf => (
+            {([
+              { key: '15m' as ChartTimeframe, id: '15m', en: '15m' },
+              { key: '1H' as ChartTimeframe, id: '1j', en: '1h' },
+              { key: '4H' as ChartTimeframe, id: '4j', en: '4h' },
+              { key: '1D' as ChartTimeframe, id: '1H', en: '1D' },
+              { key: '1W' as ChartTimeframe, id: '1M', en: '1W' }
+            ]).map(item => (
               <button
-                key={tf}
+                key={item.key}
                 type="button"
-                onClick={() => setChartTimeframe(tf)}
-                className={`px-3 py-1 rounded-xl font-bold transition-all ${
-                  chartTimeframe === tf
+                onClick={() => {
+                  NativeBridge.hapticFeedback('light');
+                  setChartTimeframe(item.key);
+                }}
+                className={`px-2.5 py-1 rounded-xl font-bold transition-all ${
+                  chartTimeframe === item.key
                     ? 'bg-[#182333] text-[#00f0ff] border border-[#23354d] shadow-sm'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                {tf}
+                {isId ? item.id : item.en}
               </button>
             ))}
             <button

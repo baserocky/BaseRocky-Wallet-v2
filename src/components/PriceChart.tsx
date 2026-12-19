@@ -1723,11 +1723,20 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
               style={{ right: `${rightAxisWidth + 6}px` }}
             >
               <Clock className="w-3 h-3 text-[#00e5ff]" />
-              <span className="text-neutral-400 font-medium">{activeTimeframe}:</span>
+              <span className="text-neutral-400 font-medium">
+                {(() => {
+                  const cfg = ALL_CHART_TIMEFRAMES.find(t => t.key === activeTimeframe);
+                  return cfg ? (isId ? cfg.labelId : cfg.labelEn) : activeTimeframe;
+                })()}:
+              </span>
               <span className="text-[#00e5ff] font-bold tabular-nums">
                 {countdownSeconds < 60
                   ? `${countdownSeconds}s`
-                  : `${Math.floor(countdownSeconds / 60)}m ${countdownSeconds % 60}s`}
+                  : countdownSeconds < 3600
+                  ? `${Math.floor(countdownSeconds / 60)}m ${countdownSeconds % 60}s`
+                  : countdownSeconds < 86400
+                  ? `${Math.floor(countdownSeconds / 3600)}j ${Math.floor((countdownSeconds % 3600) / 60)}m`
+                  : `${Math.floor(countdownSeconds / 86400)}H ${Math.floor((countdownSeconds % 86400) / 3600)}j`}
               </span>
             </div>
           )}

@@ -21,7 +21,7 @@ import {
   X,
   Globe
 } from 'lucide-react';
-import { formatAddress, deriveSolanaAddress } from '../services/crypto';
+import { formatAddress, deriveSolanaAddress, deriveTronAddress } from '../services/crypto';
 import { SUPPORTED_NETWORKS, getAllNetworks, normalizeNetworkId } from '../services/networks';
 import { NativeBridge } from '../services/nativeBridge';
 import { QRCodeSVG } from 'qrcode.react';
@@ -70,14 +70,23 @@ export const ActivityView: React.FC = () => {
     SUPPORTED_NETWORKS['ethereum'];
   const userAddress = activeAccount?.address || '0x0000000000000000000000000000000000000000';
   const isSolana = normActiveNetId === 'solana';
-  const effectiveAddress = isSolana ? deriveSolanaAddress(userAddress) : userAddress;
+  const isTron = !isSolana && normActiveNetId === 'tron';
+  const effectiveAddress = isSolana
+    ? deriveSolanaAddress(userAddress)
+    : isTron
+    ? deriveTronAddress(userAddress)
+    : userAddress;
 
   // Fetch live on-chain transaction history from blockchain explorers across ALL networks
   const loadLiveOnChainHistory = useCallback(async () => {
     if (!userAddress || userAddress === '0x0000000000000000000000000000000000000000') return;
     setIsLoadingOnChain(true);
     try {
-      const addrToFetch = isSolana ? deriveSolanaAddress(userAddress) : userAddress;
+      const addrToFetch = isSolana
+        ? deriveSolanaAddress(userAddress)
+        : isTron
+        ? deriveTronAddress(userAddress)
+        : userAddress;
       const onChain = await fetchLiveOnChainHistory(addrToFetch, normActiveNetId);
       if (Array.isArray(onChain)) {
         setLiveOnChainTxs(onChain);
@@ -87,7 +96,7 @@ export const ActivityView: React.FC = () => {
     } finally {
       setIsLoadingOnChain(false);
     }
-  }, [userAddress, normActiveNetId, isSolana]);
+  }, [userAddress, normActiveNetId, isSolana, isTron]);
 
   useEffect(() => {
     loadLiveOnChainHistory();
@@ -118,6 +127,7 @@ export const ActivityView: React.FC = () => {
   const currentAccAddr = (activeAccount?.address || '').toLowerCase();
   const currentAccId = activeAccount?.id || '';
   const currentSolAddr = (deriveSolanaAddress(activeAccount?.address || '') || '').toLowerCase();
+  const currentTronAddr = (deriveTronAddress(activeAccount?.address || '') || '').toLowerCase();
 
   const accountTxs = (transactions || []).filter(tx => {
     if (!currentAccAddr) return true;
@@ -130,16 +140,18 @@ export const ActivityView: React.FC = () => {
     if (txAccountAddr) {
       return (
         txAccountAddr === currentAccAddr ||
-        (currentSolAddr && txAccountAddr === currentSolAddr)
+        (currentSolAddr && txAccountAddr === currentSolAddr) ||
+        (currentTronAddr && txAccountAddr === currentTronAddr)
       );
     }
     if (txAccountId) return txAccountId === currentAccId;
 
-    // Match if current address (EVM or Solana) is sender or recipient
+    // Match if current address (EVM, Solana, or TRON) is sender or recipient
     return (
       txFrom === currentAccAddr ||
       txTo === currentAccAddr ||
-      (currentSolAddr && (txFrom === currentSolAddr || txTo === currentSolAddr))
+      (currentSolAddr && (txFrom === currentSolAddr || txTo === currentSolAddr)) ||
+      (currentTronAddr && (txFrom === currentTronAddr || txTo === currentTronAddr))
     );
   });
 
@@ -315,7 +327,7 @@ export const ActivityView: React.FC = () => {
           <div className="flex items-center gap-2">
             <div className="text-right">
               <div className="text-[10px] text-slate-400 font-medium">
-                {isSolana ? 'Solana Address' : t('universalEVMAddress')}
+                {isSolana ? 'Solana Address' : isTron ? 'TRON Address' : t('universalEVMAddress')}
               </div>
               <div className="text-xs font-mono text-slate-200">
                 {formatAddress(effectiveAddress, 6, 4)}
@@ -370,6 +382,8 @@ export const ActivityView: React.FC = () => {
                 ? (settings.language === 'id' ? 'On-Chain Scanner (Semua Jaringan)' : 'On-Chain Scanner (All Networks)')
                 : isSolana
                 ? 'Solana Explorer (Solscan)'
+                : isTron
+                ? 'TRON Explorer (TronScan)'
                 : `On-Chain Explorer (${currentNetwork.name})`}
             </span>
             {isLoadingOnChain && (
@@ -444,7 +458,7 @@ export const ActivityView: React.FC = () => {
               {settings.language === 'id'
                 ? isAllNetworks
                   ? `Alamat EVM (${formatAddress(userAddress, 5, 4)}) & Solana belum memiliki riwayat transaksi terdeteksi.`
-                  : `Alamat ${isSolana ? 'Solana' : 'EVM'} Anda (${formatAddress(effectiveAddress, 6, 4)}) belum memiliki riwayat transaksi di jaringan ${currentNetwork.name}.`
+                  : `Alamat ${isSolana ? 'Solana' : isTron ? 'TRON' : 'EVM'} Anda (${formatAddress(effectiveAddress, 6, 4)}) belum memiliki riwayat transaksi di jaringan ${currentNetwork.name}.`
                 : t('allTxRecordedDesc')}
             </p>
           </div>
@@ -652,11 +666,24 @@ export const ActivityView: React.FC = () => {
               {/* Supported Chains Chips */}
               <div className="space-y-1.5">
                 <div className="text-[11px] text-slate-400 font-medium">
-                  {isSolana ? t('supportSolanaSpl') : t('universalEVMDesc')}
+                  {isSolana
+                    ? t('supportSolanaSpl')
+                    : isTron
+                    ? (settings.language === 'id' ? 'Mendukung TRX & token TRC-20 di jaringan TRON' : 'Supports TRX & TRC-20 tokens on TRON network')
+                    : t('universalEVMDesc')}
                 </div>
                 <div className="flex items-center justify-center gap-1.5 flex-wrap">
                   {isSolana ? (
                     ['SOL', 'USDC (SPL)', 'USDT (SPL)', 'BONK', 'JUP', 'RAY'].map(badge => (
+                      <span
+                        key={badge}
+                        className="px-2 py-0.5 rounded-full bg-[#1c2430] border border-[#2b3749] text-[10px] font-mono font-bold text-slate-300"
+                      >
+                        {badge}
+                      </span>
+                    ))
+                  ) : isTron ? (
+                    ['TRX', 'USDT (TRC-20)', 'USDC (TRC-20)', 'USDD', 'JST', 'SUN'].map(badge => (
                       <span
                         key={badge}
                         className="px-2 py-0.5 rounded-full bg-[#1c2430] border border-[#2b3749] text-[10px] font-mono font-bold text-slate-300"
@@ -680,7 +707,13 @@ export const ActivityView: React.FC = () => {
               {/* Address Box with Copy */}
               <div className="p-3 bg-[#0e1218] border border-[#212835] rounded-2xl text-left space-y-1">
                 <div className="text-[10px] text-slate-400 font-medium flex items-center justify-between">
-                  <span>{isSolana ? t('recipientWalletSolana') : t('recipientWalletEvm')}</span>
+                  <span>
+                    {isSolana
+                      ? t('recipientWalletSolana')
+                      : isTron
+                      ? (settings.language === 'id' ? 'Dompet Penerima TRON' : 'TRON Receiving Wallet')
+                      : t('recipientWalletEvm')}
+                  </span>
                   <span className="text-[#00f0ff] font-mono">{activeAccount?.name || 'Account 1'}</span>
                 </div>
                 <div className="text-xs font-mono text-white break-all select-all">
@@ -847,6 +880,8 @@ export const ActivityView: React.FC = () => {
                 href={getExplorerAccountUrl(
                   normalizeNetworkId(selectedTx.networkId || '') === 'solana'
                     ? deriveSolanaAddress(userAddress)
+                    : normalizeNetworkId(selectedTx.networkId || '') === 'tron'
+                    ? deriveTronAddress(userAddress)
                     : effectiveAddress,
                   normalizeNetworkId(selectedTx.networkId || (normActiveNetId === 'all' ? 'ethereum' : normActiveNetId))
                 )}

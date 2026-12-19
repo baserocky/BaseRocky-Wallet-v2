@@ -131,6 +131,22 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     logo: '◎',
     color: '#14f195'
   },
+  'tron': {
+    id: 'tron',
+    name: 'TRON Mainnet',
+    shortName: 'TRON',
+    chainId: 728126428,
+    currencySymbol: 'TRX',
+    currencyName: 'TRON',
+    decimals: 6,
+    rpcUrls: [
+      'https://api.trongrid.io',
+      'https://api.tronstack.io'
+    ],
+    blockExplorerUrl: 'https://tronscan.org',
+    logo: '◈',
+    color: '#ef0027'
+  },
   'avalanche': {
     id: 'avalanche',
     name: 'Avalanche C-Chain',
@@ -282,6 +298,7 @@ export function normalizeNetworkId(net?: string): NetworkId {
   if (n === 'polygon' || n === 'polygon-pos' || n === 'matic' || n === '137') return 'polygon';
   if (n === 'optimism' || n === 'optimism-mainnet' || n === 'op' || n === '10') return 'optimism';
   if (n === 'sol' || n === 'solana' || n === '101') return 'solana';
+  if (n === 'tron' || n === 'trx' || n === 'trc20' || n === 'trc-20' || n === '728126428') return 'tron';
   if (n === 'avax' || n === 'avalanche' || n === '43114') return 'avalanche';
   if (n === 'robinhood' || n === 'robinhood-chain' || n === '4663') return 'robinhood-chain';
   if (n === 'morph' || n === '2818') return 'morph';
@@ -477,11 +494,18 @@ export function getExplorerTokenUrl(networkId: NetworkId, contractAddress: strin
   const norm = normalizeNetworkId(networkId);
   const net = getAllNetworks()[norm] || SUPPORTED_NETWORKS['base-mainnet'];
   const base = (net.blockExplorerUrl || 'https://basescan.org').replace(/\/+$/, '');
+  if (norm === 'tron') {
+    return `https://tronscan.org/#/token20/${contractAddress}`;
+  }
   return `${base}/token/${contractAddress}`;
 }
 
 export function getExplorerTxUrl(networkId: NetworkId, txHash: string): string {
   const norm = normalizeNetworkId(networkId);
+  if (norm === 'tron') {
+    const clean = String(txHash || '').trim().replace(/^0x/i, '');
+    return `https://tronscan.org/#/transaction/${clean}`;
+  }
   const net = getAllNetworks()[norm] || SUPPORTED_NETWORKS['base-mainnet'];
   const base = (net.blockExplorerUrl || 'https://basescan.org').replace(/\/+$/, '');
   return `${base}/tx/${txHash}`;

@@ -424,6 +424,39 @@ export const DEFAULT_TOKENS: Record<string, Token[]> = {
       change24h: 0.0,
       networkId: 'morph'
     }
+  ],
+  'tron': [
+    {
+      address: 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb',
+      symbol: 'TRX',
+      name: 'TRON',
+      decimals: 6,
+      balance: '0.00',
+      priceUsd: 0.24,
+      change24h: 1.5,
+      isNative: true,
+      networkId: 'tron'
+    },
+    {
+      address: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+      symbol: 'USDT',
+      name: 'Tether USD (TRC-20)',
+      decimals: 6,
+      balance: '0.00',
+      priceUsd: 1.00,
+      change24h: 0.0,
+      networkId: 'tron'
+    },
+    {
+      address: 'TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8',
+      symbol: 'USDC',
+      name: 'USD Coin (TRC-20)',
+      decimals: 6,
+      balance: '0.00',
+      priceUsd: 1.00,
+      change24h: 0.0,
+      networkId: 'tron'
+    }
   ]
 };
 

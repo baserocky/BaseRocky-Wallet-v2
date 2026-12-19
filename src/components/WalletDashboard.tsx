@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { SolanaNodeModal } from './SolanaNodeModal';
 import { getActiveSolanaNode, getAllSolanaNodes } from '../services/solana';
+import { deriveTronAddress } from '../services/crypto';
 import { LivePriceFlash } from './LivePriceFlash';
 import { calculateSecurityHealthScore, getAiGuardianUserPolicy } from '../services/aiGuardianService';
 
@@ -73,8 +74,13 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
 
   const [showSolanaNodeModal, setShowSolanaNodeModal] = useState(false);
   const isSolana = settings.activeNetworkId === 'solana';
+  const isTron = settings.activeNetworkId === 'tron';
   const activeAddress = activeAccount?.address
-    ? (isSolana ? deriveSolanaAddress(activeAccount.address) : activeAccount.address)
+    ? (isSolana
+        ? deriveSolanaAddress(activeAccount.address)
+        : isTron
+        ? deriveTronAddress(activeAccount.address)
+        : activeAccount.address)
     : '';
 
   const activeSolanaUrl = getActiveSolanaNode();
@@ -359,6 +365,8 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
             const netKey = token.networkId || settings.activeNetworkId;
             const chainBadge = netKey === 'solana'
               ? 'SOL'
+              : netKey === 'tron'
+              ? 'TRC20'
               : netKey === 'bsc'
               ? 'BSC'
               : netKey === 'polygon'

@@ -131,6 +131,7 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
   const networkItems: NetworkListItem[] = [
     { id: 'all', name: isId ? 'Semua jaringan' : 'All networks', symbol: 'ALL', isAll: true },
     { id: 'solana', name: 'Solana', symbol: 'SOL', networkId: 'solana' },
+    { id: 'tron', name: 'TRON (TRC-20)', symbol: 'TRX', networkId: 'tron' },
     { id: 'ethereum', name: 'Ethereum', symbol: 'ETH', networkId: 'ethereum' },
     { id: 'bsc', name: 'BNB Chain', symbol: 'BNB', networkId: 'bsc' },
     { id: 'base-mainnet', name: 'Base', symbol: 'BASE', networkId: 'base-mainnet' },

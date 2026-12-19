@@ -11,12 +11,17 @@ import {
   getOnChainBalanceSafe,
   getOnChainFeeDataSafe
 } from '../services/networks';
-import { formatAddress, deriveSolanaAddress } from '../services/crypto';
+import { formatAddress, deriveSolanaAddress, deriveTronAddress } from '../services/crypto';
 import {
   isValidSolanaAddress,
   fetchRealOnChainSolanaBalance,
   fetchSolanaSplTokenBalance
 } from '../services/solana';
+import {
+  isValidTronAddress,
+  fetchRealOnChainTronBalance,
+  fetchRealOnChainTrc20Balance
+} from '../services/tron';
 import { ethers } from 'ethers';
 import confetti from 'canvas-confetti';
 import { AiGuardianRiskAnalysis } from '../types';
@@ -88,6 +93,19 @@ const RECENT_ADDRESSES_SOLANA: RecentAddress[] = [
     label: 'EPjF...TDt1v (Solana Settlement Hub)',
     address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
     date: '07-06'
+  }
+];
+
+const RECENT_ADDRESSES_TRON: RecentAddress[] = [
+  {
+    label: 'TR7N...jLj6t (Tether USD TRC-20)',
+    address: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+    date: 'Hari ini'
+  },
+  {
+    label: 'TEkx...rdz8 (USD Coin TRC-20)',
+    address: 'TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8',
+    date: 'Kemarin'
   }
 ];
 
@@ -172,6 +190,8 @@ export const SendModal: React.FC<SendModalProps> = ({
   // Live on-chain balance & network gas states
   const [realOnChainSolBalance, setRealOnChainSolBalance] = useState<number | null>(null);
   const [realOnChainSplBalance, setRealOnChainSplBalance] = useState<number | null>(null);
+  const [realOnChainTrxBalance, setRealOnChainTrxBalance] = useState<number | null>(null);
+  const [realOnChainTrc20Balance, setRealOnChainTrc20Balance] = useState<number | null>(null);
   const [realOnChainEvmNativeBalance, setRealOnChainEvmNativeBalance] = useState<number | null>(null);
   const [estimatedFeeNative, setEstimatedFeeNative] = useState<number>(0);
   const [guardianReview, setGuardianReview] = useState<AiGuardianRiskAnalysis | null>(null);
@@ -220,16 +240,30 @@ export const SendModal: React.FC<SendModalProps> = ({
     SUPPORTED_NETWORKS['base-mainnet'];
 
   const userAddress = activeAccount?.address || '0xd6192B73428905206981248900800bB435';
-  const isSolana =
-    normalizedModalNetId === 'solana' ||
-    (selectedToken.symbol.toUpperCase() === 'SOL' &&
+  const isTron =
+    normalizedModalNetId === 'tron' ||
+    (selectedToken.symbol.toUpperCase() === 'TRX' &&
       (!selectedToken.address || !selectedToken.address.startsWith('0x')));
+  const isNativeTrxToken =
+    isTron &&
+    (selectedToken.isNative ||
+      (selectedToken.symbol.toUpperCase() === 'TRX' &&
+        (!selectedToken.address || !selectedToken.address.startsWith('0x'))));
+  const isSolana =
+    !isTron &&
+    (normalizedModalNetId === 'solana' ||
+      (selectedToken.symbol.toUpperCase() === 'SOL' &&
+        (!selectedToken.address || !selectedToken.address.startsWith('0x'))));
   const isNativeSolToken =
     isSolana &&
     (selectedToken.isNative ||
       (selectedToken.symbol.toUpperCase() === 'SOL' &&
         (!selectedToken.address || !selectedToken.address.startsWith('0x'))));
-  const effectiveSenderAddress = isSolana ? deriveSolanaAddress(userAddress) : userAddress;
+  const effectiveSenderAddress = isSolana
+    ? deriveSolanaAddress(userAddress)
+    : isTron
+    ? deriveTronAddress(userAddress)
+    : userAddress;
 
   useEffect(() => {
     if (step !== 3 || !toAddress.trim()) {
@@ -291,9 +325,37 @@ export const SendModal: React.FC<SendModalProps> = ({
             setRealOnChainSplBalance(null);
           }
         }
+      } else if (isTron) {
+        setRealOnChainSolBalance(null);
+        setRealOnChainSplBalance(null);
+        setRealOnChainEvmNativeBalance(null);
+        setEstimatedFeeNative(isNativeTrxToken ? 1.1 : 14);
+        if (effectiveSenderAddress) {
+          fetchRealOnChainTronBalance(effectiveSenderAddress)
+            .then(bal => {
+              if (isMounted) setRealOnChainTrxBalance(bal);
+            })
+            .catch(() => {
+              if (isMounted) setRealOnChainTrxBalance(null);
+            });
+
+          if (!isNativeTrxToken && selectedToken.address && isValidTronAddress(selectedToken.address)) {
+            fetchRealOnChainTrc20Balance(selectedToken.address, effectiveSenderAddress, selectedToken.decimals || 6)
+              .then(info => {
+                if (isMounted) setRealOnChainTrc20Balance(info?.uiAmount ?? null);
+              })
+              .catch(() => {
+                if (isMounted) setRealOnChainTrc20Balance(null);
+              });
+          } else {
+            setRealOnChainTrc20Balance(null);
+          }
+        }
       } else {
         setRealOnChainSolBalance(null);
         setRealOnChainSplBalance(null);
+        setRealOnChainTrxBalance(null);
+        setRealOnChainTrc20Balance(null);
 
         if (selectedToken.isNative && ethers.isAddress(userAddress)) {
           getOnChainBalanceSafe(userAddress, normalizedModalNetId)
@@ -334,12 +396,15 @@ export const SendModal: React.FC<SendModalProps> = ({
   }, [
     isSolana,
     isNativeSolToken,
+    isTron,
+    isNativeTrxToken,
     effectiveSenderAddress,
     userAddress,
     normalizedModalNetId,
     selectedToken.symbol,
     selectedToken.address,
-    selectedToken.isNative
+    selectedToken.isNative,
+    selectedToken.decimals
   ]);
 
   const directVaultBal = getTokenBalance
@@ -355,6 +420,12 @@ export const SendModal: React.FC<SendModalProps> = ({
     if (isSolana) {
       return realOnChainSplBalance !== null ? Math.max(realOnChainSplBalance, baseMem) : baseMem;
     }
+    if (isNativeTrxToken) {
+      return realOnChainTrxBalance !== null ? Math.max(realOnChainTrxBalance, baseMem) : baseMem;
+    }
+    if (isTron) {
+      return realOnChainTrc20Balance !== null ? Math.max(realOnChainTrc20Balance, baseMem) : baseMem;
+    }
     if (selectedToken.isNative && realOnChainEvmNativeBalance !== null) {
       return Math.max(realOnChainEvmNativeBalance, baseMem);
     }
@@ -365,24 +436,31 @@ export const SendModal: React.FC<SendModalProps> = ({
     directVaultBal,
     isNativeSolToken,
     isSolana,
+    isNativeTrxToken,
+    isTron,
     realOnChainSolBalance,
     realOnChainSplBalance,
+    realOnChainTrxBalance,
+    realOnChainTrc20Balance,
     realOnChainEvmNativeBalance
   ]);
 
-  const tokenMaxDecimals = Math.min(18, selectedToken.decimals || (isSolana ? 9 : 18));
+  const tokenMaxDecimals = Math.min(18, selectedToken.decimals || (isSolana ? 9 : isTron ? 6 : 18));
   const formattedAvailableBalance = useMemo(() => {
     if (availableBalance <= 0) return '0';
     return formatPlainDecimal(availableBalance, Math.min(12, tokenMaxDecimals));
   }, [availableBalance, tokenMaxDecimals]);
 
-  const nativeGasDecimals = isSolana ? 9 : 10;
+  const nativeGasDecimals = isSolana ? 9 : isTron ? 6 : 10;
   const formattedFeeText = useMemo(() => {
+    if (isTron) {
+      return isNativeTrxToken ? '~0–1.1 TRX' : '~13–28 TRX';
+    }
     if (estimatedFeeNative <= 0) {
       return isSolana ? '0.000005 SOL' : `<0.00001 ${currentNetwork.currencySymbol}`;
     }
     return `~${formatPlainDecimal(estimatedFeeNative, nativeGasDecimals)} ${currentNetwork.currencySymbol}`;
-  }, [estimatedFeeNative, isSolana, nativeGasDecimals, currentNetwork.currencySymbol]);
+  }, [estimatedFeeNative, isSolana, isTron, isNativeTrxToken, nativeGasDecimals, currentNetwork.currencySymbol]);
 
   const recentRecipients = useMemo(() => {
     const list: Array<{ label: string; address: string; date: string }> = [];
@@ -396,13 +474,14 @@ export const SendModal: React.FC<SendModalProps> = ({
         seen.add(addr.toLowerCase());
 
         const isSol = isValidSolanaAddress(addr);
-        if (isSolana ? isSol : !isSol) {
+        const isTrx = isValidTronAddress(addr);
+        if (isSolana ? isSol : isTron ? isTrx : (!isSol && !isTrx)) {
           const dt = new Date(tx.timestamp).toLocaleDateString(isId ? 'id-ID' : 'en-US', {
             day: '2-digit',
             month: 'short'
           });
           list.push({
-            label: `${formatAddress(addr, 6, 4)} (${tx.symbol || (isSolana ? 'SOL' : 'ETH')})`,
+            label: `${formatAddress(addr, 6, 4)} (${tx.symbol || (isSolana ? 'SOL' : isTron ? 'TRX' : 'ETH')})`,
             address: addr,
             date: dt
           });
@@ -410,14 +489,14 @@ export const SendModal: React.FC<SendModalProps> = ({
       });
 
     if (list.length > 0) return list;
-    return isSolana ? RECENT_ADDRESSES_SOLANA : RECENT_ADDRESSES_EVM;
-  }, [transactions, isSolana, isId]);
+    return isSolana ? RECENT_ADDRESSES_SOLANA : isTron ? RECENT_ADDRESSES_TRON : RECENT_ADDRESSES_EVM;
+  }, [transactions, isSolana, isTron, isId]);
 
   const isAddressCurrentlyValid = useMemo(() => {
     const clean = toAddress.trim();
     if (!clean) return false;
-    return isSolana ? isValidSolanaAddress(clean) : ethers.isAddress(clean);
-  }, [toAddress, isSolana]);
+    return isSolana ? isValidSolanaAddress(clean) : isTron ? isValidTronAddress(clean) : ethers.isAddress(clean);
+  }, [toAddress, isSolana, isTron]);
 
   const handleSelectAddressItem = (addr: string) => {
     NativeBridge.hapticFeedback('light');
@@ -446,6 +525,8 @@ export const SendModal: React.FC<SendModalProps> = ({
       setToAddress(
         isSolana
           ? '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU'
+          : isTron
+          ? 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t'
           : '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a'
       );
     }
@@ -467,6 +548,12 @@ export const SendModal: React.FC<SendModalProps> = ({
       } else {
         setToAddress(clean);
       }
+    } else if (isTron) {
+      if (!isValidTronAddress(clean)) {
+        setError(isId ? 'Alamat TRON (T... Base58Check) tidak valid.' : 'Invalid TRON (T... Base58Check) address.');
+        return;
+      }
+      setToAddress(clean);
     } else {
       if (!ethers.isAddress(clean)) {
         setError(t('invalidEvmAddress') || (isId ? 'Alamat EVM (0x...) tidak valid.' : 'Invalid EVM address (0x...).'));
@@ -647,6 +734,10 @@ export const SendModal: React.FC<SendModalProps> = ({
         ? isId
           ? 'Alamat penerima Solana belum diisi.'
           : 'Solana recipient address is empty.'
+        : isTron
+        ? isId
+          ? 'Alamat penerima TRON (T...) belum diisi.'
+          : 'TRON recipient address (T...) is empty.'
         : isId
         ? 'Alamat penerima belum diisi.'
         : 'Recipient address is empty.';
@@ -693,6 +784,8 @@ export const SendModal: React.FC<SendModalProps> = ({
 
   const senderExplorerUrl = isSolana
     ? `https://solscan.io/account/${effectiveSenderAddress}`
+    : isTron
+    ? `https://tronscan.org/#/address/${effectiveSenderAddress}`
     : `${(currentNetwork.blockExplorerUrl || 'https://etherscan.io').replace(/\/+$/, '')}/address/${effectiveSenderAddress}`;
 
   // =========================================================================
@@ -903,6 +996,8 @@ export const SendModal: React.FC<SendModalProps> = ({
                           completedRecord?.explorerUrl ||
                           (isSolana
                             ? `https://solscan.io/tx/${txHash}`
+                            : isTron
+                            ? `https://tronscan.org/#/transaction/${String(txHash || '').replace(/^0x/i, '')}`
                             : `${(currentNetwork.blockExplorerUrl || 'https://etherscan.io').replace(/\/+$/, '')}/tx/${txHash}`)
                         }
                         target="_blank"
@@ -971,6 +1066,9 @@ export const SendModal: React.FC<SendModalProps> = ({
                     if (isSolana && effectiveSenderAddress) {
                       const b = await fetchRealOnChainSolanaBalance(effectiveSenderAddress);
                       setRealOnChainSolBalance(b);
+                    } else if (isTron && effectiveSenderAddress) {
+                      const b = await fetchRealOnChainTronBalance(effectiveSenderAddress);
+                      setRealOnChainTrxBalance(b);
                     } else if (selectedToken.isNative && ethers.isAddress(userAddress)) {
                       const w = await getOnChainBalanceSafe(userAddress, normalizedModalNetId);
                       setRealOnChainEvmNativeBalance(Number(ethers.formatEther(w)));
@@ -1067,7 +1165,7 @@ export const SendModal: React.FC<SendModalProps> = ({
             >
               <div className="flex items-center justify-between text-xs">
                 <span className="text-slate-400 font-medium">
-                  {isSolana ? (isId ? 'Alamat Solana Tujuan' : 'Solana Address') : isId ? 'Alamat EVM Tujuan' : 'Recipient Address'}
+                  {isSolana ? (isId ? 'Alamat Solana Tujuan' : 'Solana Address') : isTron ? (isId ? 'Alamat TRON Tujuan (T...)' : 'TRON Address (T...)') : isId ? 'Alamat EVM Tujuan' : 'Recipient Address'}
                 </span>
                 {toAddress.trim() && (
                   <span
@@ -1095,6 +1193,8 @@ export const SendModal: React.FC<SendModalProps> = ({
                 placeholder={
                   isSolana
                     ? t('enterSolanaAddress')
+                    : isTron
+                    ? (isId ? 'Masukkan alamat TRON (T...)' : 'Enter TRON address (T...)')
                     : t('enterDestinationAddress')
                 }
                 rows={3}
@@ -1178,7 +1278,7 @@ export const SendModal: React.FC<SendModalProps> = ({
                 {(addressTab === 'my'
                   ? [
                       {
-                        label: `${activeAccount?.name || (isId ? 'Dompet Utama' : 'Main Wallet')} (${isSolana ? 'Solana' : 'EVM'})`,
+                        label: `${activeAccount?.name || (isId ? 'Dompet Utama' : 'Main Wallet')} (${isSolana ? 'Solana' : isTron ? 'TRON' : 'EVM'})`,
                         address: effectiveSenderAddress,
                         date: isId ? 'Dompet Anda' : 'Your Wallet'
                       }
@@ -1186,7 +1286,11 @@ export const SendModal: React.FC<SendModalProps> = ({
                   : addressTab === 'book'
                   ? contacts.map(c => ({
                       label: c.name,
-                      address: isSolana ? (isValidSolanaAddress(c.address) ? c.address : deriveSolanaAddress(c.address)) : c.address,
+                      address: isSolana
+                        ? (isValidSolanaAddress(c.address) ? c.address : deriveSolanaAddress(c.address))
+                        : isTron
+                        ? (isValidTronAddress(c.address) ? c.address : deriveTronAddress(c.address))
+                        : c.address,
                       date: isId ? 'Buku Kontak' : 'Contact'
                     }))
                   : recentRecipients

@@ -281,6 +281,33 @@ export const ALL_SUPPORTED_MULTI_TOKENS: (Token & { chainName: string; chainBadg
     chainName: 'Solana',
     chainBadge: 'SPL'
   },
+  // TRON Mainnet (TRC-20)
+  {
+    address: 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb',
+    symbol: 'TRX',
+    name: 'TRON',
+    decimals: 6,
+    balance: '0.00',
+    priceUsd: 0.24,
+    change24h: 1.5,
+    isNative: true,
+    networkId: 'tron',
+    chainName: 'TRON Mainnet',
+    chainBadge: 'TRX'
+  },
+  {
+    address: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+    symbol: 'USDT',
+    name: 'Tether USD (TRC-20)',
+    decimals: 6,
+    balance: '0.00',
+    priceUsd: 1.00,
+    change24h: 0.0,
+    isNative: false,
+    networkId: 'tron',
+    chainName: 'TRON Mainnet',
+    chainBadge: 'TRC-20'
+  },
   // Arbitrum One
   {
     address: '0x0000000000000000000000000000000000000000',
@@ -630,6 +657,7 @@ export const TokenSelectModal: React.FC<TokenSelectModalProps> = ({
       { id: 'ethereum', label: 'Ethereum' },
       { id: 'bsc', label: 'BNB Chain' },
       { id: 'solana', label: 'Solana' },
+      { id: 'tron', label: 'TRON' },
       { id: 'arbitrum', label: 'Arbitrum' },
       { id: 'polygon', label: 'Polygon' },
       { id: 'optimism', label: 'Optimism' },

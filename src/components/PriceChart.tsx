@@ -1506,14 +1506,14 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     >
       {/* Toolbar (Timeframes & Controls) - Only when showControls is true */}
       {showControls && (
-        <div className="flex items-center justify-between gap-2 overflow-x-auto custom-scrollbar pb-0.5">
-          <div className="flex items-center gap-1 shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-1.5 pb-0.5">
+          <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar max-w-full">
             {(['1s', '5s', '1m', '5m', '15m', '1H', '4H', '1D'] as const).map(tf => (
               <button
                 key={tf}
                 type="button"
                 onClick={() => handleTimeframeSelect(tf)}
-                className={`px-2 py-0.8 rounded-lg text-[10px] font-black font-mono transition-colors cursor-pointer ${
+                className={`shrink-0 px-2 py-1 rounded-lg text-[10px] font-black font-mono transition-colors cursor-pointer ${
                   activeTimeframe === tf
                     ? 'bg-amber-400 text-black shadow-sm font-black'
                     : 'text-slate-400 hover:text-white hover:bg-[#151d2a]'
@@ -1529,14 +1529,14 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
                 NativeBridge.hapticFeedback('light');
                 setIsTimeframeModalOpen(true);
               }}
-              className="p-1 px-1.5 rounded-lg text-[10px] font-bold font-mono text-neutral-400 hover:text-[#00e5ff] hover:bg-[#151d2a] transition-colors flex items-center gap-1 cursor-pointer"
+              className="shrink-0 p-1 px-1.5 rounded-lg text-[10px] font-bold font-mono text-neutral-400 hover:text-[#00e5ff] hover:bg-[#151d2a] transition-colors flex items-center gap-1 cursor-pointer"
               title={isId ? 'Pengaturan waktu kustom & kerangka waktu lengkap' : 'Custom timeframes & intervals'}
             >
               <SlidersHorizontal className="w-3 h-3 text-[#00e5ff]" />
             </button>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-1 shrink-0 ml-auto">
             {dexEmbedUrl && (
               <button
                 type="button"

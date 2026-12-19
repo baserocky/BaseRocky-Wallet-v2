@@ -5006,6 +5006,23 @@ async function startServer() {
     return res.redirect(dynamicReleaseUrl);
   });
 
+  app.get('/api/apk-release.json', (_req, res) => {
+    const defaultReleaseUrl = 'https://github.com/baserocky/baserocky/releases/latest/download/BaseRocky-Wallet-v6.4.0.apk';
+    try {
+      const releaseJsonPath = path.join(process.cwd(), 'dist', 'api', 'apk-release.json');
+      const publicReleaseJson = path.join(process.cwd(), 'public', 'api', 'apk-release.json');
+      const cfgPath = fs.existsSync(releaseJsonPath) ? releaseJsonPath : publicReleaseJson;
+      if (fs.existsSync(cfgPath)) {
+        const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+        return res.json(parsed);
+      }
+    } catch {}
+    return res.json({
+      version: APP_VERSION,
+      releaseUrl: defaultReleaseUrl
+    });
+  });
+
   app.get('/api/app-version', (_req, res) => {
     res.set({
       'Cache-Control': 'no-cache, no-store, must-revalidate, max-age=0',
@@ -8255,6 +8272,104 @@ async function startServer() {
       jsonrpc: '2.0',
       id,
       error: { code: -32603, message: `Semua node RPC Solana mengalami timeout atau sibuk (${lastErr || 'timeout'}). Coba lagi dalam beberapa saat.` }
+    });
+  });
+
+  // TRON (TVM / TRC-20) Allowlisted HTTPS Relay Proxy (avoids browser CORS; pins exact TronGrid/TronStack hosts)
+  const ALLOWED_TRON_PROXY_PATHS = new Set([
+    'wallet/getaccount',
+    'wallet/getnowblock',
+    'wallet/triggerconstantcontract',
+    'wallet/triggersmartcontract',
+    'wallet/createtransaction',
+    'wallet/broadcasttransaction',
+    'wallet/gettransactioninfobyid'
+  ]);
+  const TRON_UPSTREAM_HOSTS = [
+    'https://api.trongrid.io',
+    'https://api.tronstack.io'
+  ];
+
+  const TRON_READ_ONLY_PATHS = new Set([
+    'wallet/getaccount',
+    'wallet/getnowblock',
+    'wallet/triggerconstantcontract',
+    'wallet/gettransactioninfobyid'
+  ]);
+  const tronProxyReadCache = new Map<string, { status: number; body: any; expiresAt: number }>();
+
+  app.options('/api/tron-rpc/:section/:action', (_req, res) => {
+    setRpcCorsHeaders(res);
+    res.status(204).end();
+  });
+
+  app.post('/api/tron-rpc/:section/:action', async (req, res) => {
+    setRpcCorsHeaders(res);
+    const section = String(req.params.section || '').trim().toLowerCase();
+    const action = String(req.params.action || '').trim().toLowerCase();
+    const tronPath = `${section}/${action}`;
+    if (!ALLOWED_TRON_PROXY_PATHS.has(tronPath)) {
+      return res.status(400).json({ error: `Disallowed TRON RPC path: ${tronPath}` });
+    }
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object' });
+    }
+
+    const isReadOnly = TRON_READ_ONLY_PATHS.has(tronPath);
+    const cacheKey = isReadOnly ? `${tronPath}:${JSON.stringify(req.body)}` : '';
+    if (isReadOnly) {
+      const cached = tronProxyReadCache.get(cacheKey);
+      if (cached && Date.now() < cached.expiresAt) {
+        return res.status(cached.status).json(cached.body);
+      }
+    }
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json'
+    };
+    const apiKey = process.env.TRONGRID_API_KEY?.trim();
+    if (apiKey) {
+      headers['TRON-PRO-API-KEY'] = apiKey;
+    }
+
+    let lastErr = '';
+    for (const host of TRON_UPSTREAM_HOSTS) {
+      try {
+        const upstreamRes = await fetch(`${host}/${tronPath}`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(req.body),
+          signal: AbortSignal.timeout(8000)
+        });
+        const rawText = await upstreamRes.text();
+        let json: any = null;
+        try {
+          json = JSON.parse(rawText);
+        } catch {
+          lastErr = `Non-JSON HTTP ${upstreamRes.status} from TRON node`;
+          continue;
+        }
+        if (upstreamRes.status === 429) {
+          lastErr = 'Rate limited by TRON upstream node';
+          continue;
+        }
+        const status = upstreamRes.ok ? 200 : upstreamRes.status;
+        if (isReadOnly && status === 200) {
+          if (tronProxyReadCache.size > 300) {
+            tronProxyReadCache.clear();
+          }
+          tronProxyReadCache.set(cacheKey, { status, body: json, expiresAt: Date.now() + 5000 });
+        }
+        return res.status(status).json(json);
+      } catch (err: any) {
+        lastErr = err?.message || 'timeout';
+        continue;
+      }
+    }
+
+    return res.status(502).json({
+      error: `Semua node TRON RPC mengalami timeout atau sibuk (${lastErr || 'timeout'}).`
     });
   });
 

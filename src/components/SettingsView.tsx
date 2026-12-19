@@ -7,7 +7,7 @@ import { ReferralCenterModal } from './ReferralCenterModal';
 import { GoogleDriveBackupModal } from './GoogleDriveBackupModal';
 import { NotificationModal } from './NotificationModal';
 import { BaseRockyLogo } from './BaseRockyLogo';
-import { AdminPanel } from './AdminPanel';
+const AdminPanel = React.lazy(() => import('./AdminPanel').then((m) => ({ default: m.AdminPanel })));
 import { BackendServerConnector } from './BackendServerConnector';
 import { isAuthorizedDeveloperWallet } from '../services/developerAuth';
 import {
@@ -1639,10 +1639,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
 
       {/* Admin Panel Modal (Opens directly in APK) */}
       {showAdminModal && (
-        <AdminPanel
-          isOpen={true}
-          onClose={() => setShowAdminModal(false)}
-        />
+        <React.Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 bg-[#0d1117]/90 flex items-center justify-center text-xs text-slate-400">
+              {isId ? 'Memuat Panel Admin...' : 'Loading Admin Panel...'}
+            </div>
+          }
+        >
+          <AdminPanel
+            isOpen={true}
+            onClose={() => setShowAdminModal(false)}
+          />
+        </React.Suspense>
       )}
     </div>
   );

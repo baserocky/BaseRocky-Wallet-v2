@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { doc, onSnapshot, getDoc } from 'firebase/firestore';
 import { BaseRockyLogo } from '../BaseRockyLogo';
-import { AdminPanel } from '../AdminPanel';
+const AdminPanel = React.lazy(() => import('../AdminPanel').then((m) => ({ default: m.AdminPanel })));
 import { BackendServerConnector } from '../BackendServerConnector';
 import { DeveloperWalletWhitelistModal } from './DeveloperWalletWhitelistModal';
 import { useWallet } from '../../context/WalletContext';
@@ -956,13 +956,21 @@ export const DeveloperPortalView: React.FC = () => {
 
             {/* Render Standalone AdminPanel with Atomic Controller */}
             <div className="relative">
-              <AdminPanel
-                isOpen={true}
-                onClose={() => {
-                  navigate('wallet');
-                }}
-                atomicController={atomicController}
-              />
+              <React.Suspense
+                fallback={
+                  <div className="py-12 text-center text-xs text-slate-400">
+                    Memuat Panel Admin...
+                  </div>
+                }
+              >
+                <AdminPanel
+                  isOpen={true}
+                  onClose={() => {
+                    navigate('wallet');
+                  }}
+                  atomicController={atomicController}
+                />
+              </React.Suspense>
             </div>
           </div>
         )}

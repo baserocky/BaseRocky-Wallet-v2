@@ -1,8 +1,25 @@
 import { ethers } from 'ethers';
 import { DecryptedVaultContent, EncryptedVault, WalletAccount } from '../types';
 import { isValidSolanaAddress, deriveSolanaAddress, registerSolanaAddressForAccount, fetchRealOnChainSolanaBalance } from './solana';
+import {
+  isValidTronAddress,
+  deriveTronAddress,
+  registerTronAddressForAccount,
+  registerTronAccountFromMnemonic,
+  fetchRealOnChainTronBalance
+} from './tron';
 
-export { isValidSolanaAddress, deriveSolanaAddress, registerSolanaAddressForAccount, fetchRealOnChainSolanaBalance };
+export {
+  isValidSolanaAddress,
+  deriveSolanaAddress,
+  registerSolanaAddressForAccount,
+  fetchRealOnChainSolanaBalance,
+  isValidTronAddress,
+  deriveTronAddress,
+  registerTronAddressForAccount,
+  registerTronAccountFromMnemonic,
+  fetchRealOnChainTronBalance
+};
 
 /**
  * High-Security Cryptography Service for BaseRocky Wallet

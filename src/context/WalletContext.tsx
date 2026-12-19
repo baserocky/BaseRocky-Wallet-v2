@@ -106,6 +106,18 @@ import {
   registerSolanaAddressForAccount,
   purgeFakeSolanaBalance
 } from '../services/solana';
+import {
+  deriveTronAddress,
+  isValidTronAddress,
+  registerTronAddressForAccount,
+  registerTronAccountFromMnemonic,
+  resolveTronSignerForAccount,
+  fetchRealOnChainTronBalance,
+  fetchRealOnChainTrc20Balance,
+  sendTronNative,
+  sendTronTrc20,
+  updateCachedTronBalance
+} from '../services/tron';
 import { contractMonitorService } from '../services/contractMonitor';
 import { executeOnChainTokenDeployment, getLocalDeployedTokens, getTokenCreationFees } from '../services/tokenDeployer';
 import {
@@ -3418,6 +3430,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   decrypted.accounts.forEach(acc => {
                     if (acc.address && acc.privateKey) {
                       registerSolanaAddressForAccount(acc.address, acc.privateKey);
+                      if (decrypted.mnemonic) {
+                        registerTronAccountFromMnemonic(acc.address, decrypted.mnemonic, acc.index || 0);
+                      } else {
+                        registerTronAddressForAccount(acc.address, acc.privateKey);
+                      }
                     }
                   });
                 }
@@ -4034,7 +4051,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             a.id === accAddressKey ||
             (a.address && lowerKey && a.address.toLowerCase() === lowerKey) ||
             (a.address && ethers.isAddress(a.address) && normKey && ethers.getAddress(a.address) === normKey) ||
-            (a.address && deriveSolanaAddress(a.address) === accAddressKey)
+            (a.address && deriveSolanaAddress(a.address) === accAddressKey) ||
+            (a.address && deriveTronAddress(a.address) === accAddressKey)
           )
         : vaultAccounts.find(a => a.id === accAddressKey);
 
@@ -4046,6 +4064,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             possibleKeys.push(deriveSolanaAddress(accAddressKey));
           } catch {}
         }
+        if (normNetId === 'tron' || networkId === 'tron') {
+          try {
+            possibleKeys.push(deriveTronAddress(accAddressKey));
+          } catch {}
+        }
       }
 
       if (matched?.address) {
@@ -4055,6 +4078,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
         try {
           possibleKeys.push(deriveSolanaAddress(matched.address));
+        } catch {}
+        try {
+          possibleKeys.push(deriveTronAddress(matched.address));
         } catch {}
       }
 
@@ -4127,11 +4153,18 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (!isGenericAccountKey(solDerived)) keysToUpdate.add(solDerived);
         } catch {}
       }
+      if (normNetId === 'tron') {
+        try {
+          const tronDerived = deriveTronAddress(effectiveKey);
+          if (!isGenericAccountKey(tronDerived)) keysToUpdate.add(tronDerived);
+        } catch {}
+      }
 
       // Link ONLY this account's genuine blockchain address variants (never generic acc_0 / account-1 IDs)
       const matchedAccount = vaultAccounts.find(a =>
         (a.address && a.address.toLowerCase() === lowerAccKey) ||
-        (a.address && deriveSolanaAddress(a.address) === effectiveKey)
+        (a.address && deriveSolanaAddress(a.address) === effectiveKey) ||
+        (a.address && deriveTronAddress(a.address) === effectiveKey)
       );
       if (matchedAccount?.address) {
         keysToUpdate.add(matchedAccount.address.toLowerCase());
@@ -4140,6 +4173,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
         try {
           keysToUpdate.add(deriveSolanaAddress(matchedAccount.address));
+        } catch {}
+        try {
+          keysToUpdate.add(deriveTronAddress(matchedAccount.address));
         } catch {}
       }
 
@@ -4276,9 +4312,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const vaultAccounts = encryptedVault?.accounts || [];
     const activeAcc = vaultAccounts.find(a => a.id === activeAccountId) || (vaultAccounts.length > 0 ? vaultAccounts[0] : null);
     const isSolana = activeNetworkId === 'solana';
+    const isTron = activeNetworkId === 'tron';
     const activeAddress = activeAcc?.address || '';
     const accKey = isSolana
       ? (isValidSolanaAddress(activeAddress) ? activeAddress : deriveSolanaAddress(activeAddress))
+      : isTron
+      ? (isValidTronAddress(activeAddress) ? activeAddress : deriveTronAddress(activeAddress))
       : (activeAddress && ethers.isAddress(activeAddress)
           ? ethers.getAddress(activeAddress)
           : activeAddress);
@@ -4306,6 +4345,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (n === 'bsc' || n === 'bsc-mainnet' || n === 'binance') return 'bsc';
       if (n === 'eth' || n === 'ethereum') return 'ethereum';
       if (n === 'sol' || n === 'solana') return 'solana';
+      if (n === 'tron' || n === 'trx' || n === 'trc20' || n === 'trc-20' || n === '728126428') return 'tron';
       if (n === 'polygon' || n === 'matic') return 'polygon';
       if (n === 'arbitrum' || n === 'arb') return 'arbitrum';
       if (n === 'optimism' || n === 'op') return 'optimism';
@@ -4783,6 +4823,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       decrypted.accounts.forEach(acc => {
         if (acc.address && acc.privateKey) {
           registerSolanaAddressForAccount(acc.address, acc.privateKey);
+          if (decrypted.mnemonic) {
+            registerTronAccountFromMnemonic(acc.address, decrypted.mnemonic, acc.index || 0);
+          } else {
+            registerTronAddressForAccount(acc.address, acc.privateKey);
+          }
         }
       });
       refreshBalances();
@@ -4796,6 +4841,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     try {
       const { mnemonic, account } = createNewMnemonicWallet();
       registerSolanaAddressForAccount(account.address, account.privateKey);
+      registerTronAccountFromMnemonic(account.address, mnemonic, account.index || 0);
       const vaultContent: DecryptedVaultContent = {
         mnemonic,
         accounts: [account]
@@ -4850,6 +4896,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     try {
       const { mnemonic, account } = createSocialDerivedWallet(provider, identity);
       registerSolanaAddressForAccount(account.address, account.privateKey);
+      registerTronAccountFromMnemonic(account.address, mnemonic, account.index || 0);
       const vaultContent: DecryptedVaultContent = {
         mnemonic,
         accounts: [account]
@@ -4903,6 +4950,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     try {
       const { mnemonic: cleanMnemonic, account } = importFromMnemonic(mnemonic);
       registerSolanaAddressForAccount(account.address, account.privateKey);
+      registerTronAccountFromMnemonic(account.address, cleanMnemonic, account.index || 0);
       const vaultContent: DecryptedVaultContent = {
         mnemonic: cleanMnemonic,
         accounts: [account]
@@ -4952,6 +5000,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     try {
       const account = importFromPrivateKey(privateKey, name);
       registerSolanaAddressForAccount(account.address, account.privateKey);
+      registerTronAddressForAccount(account.address, account.privateKey);
       const vaultContent: DecryptedVaultContent = {
         accounts: [account]
       };
@@ -5005,6 +5054,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const nextIndex = memoryVaultRef.current.accounts.length;
     const newAccount = deriveAccountFromMnemonic(memoryVaultRef.current.mnemonic, nextIndex, name);
     registerSolanaAddressForAccount(newAccount.address, newAccount.privateKey);
+    registerTronAccountFromMnemonic(newAccount.address, memoryVaultRef.current.mnemonic, nextIndex);
 
     const updatedVaultContent: DecryptedVaultContent = {
       ...memoryVaultRef.current,
@@ -5034,6 +5084,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const newAccount = importFromPrivateKey(privateKey, name);
     registerSolanaAddressForAccount(newAccount.address, newAccount.privateKey);
+    registerTronAddressForAccount(newAccount.address, newAccount.privateKey);
     const updatedVaultContent: DecryptedVaultContent = {
       ...memoryVaultRef.current,
       accounts: [...memoryVaultRef.current.accounts, newAccount]
@@ -5062,6 +5113,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const cleanMnemonic = mnemonic.trim().replace(/\s+/g, ' ');
     const newAccount = deriveAccountFromMnemonic(cleanMnemonic, 0, name);
     registerSolanaAddressForAccount(newAccount.address, newAccount.privateKey);
+    registerTronAccountFromMnemonic(newAccount.address, cleanMnemonic, 0);
 
     const updatedVaultContent: DecryptedVaultContent = {
       ...memoryVaultRef.current,
@@ -5239,10 +5291,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const allNets = getAllNetworks();
     const network = allNets[targetNetworkId] || SUPPORTED_NETWORKS[targetNetworkId] || SUPPORTED_NETWORKS['base-mainnet'];
     const trimmedTo = to.trim();
+    const isTron =
+      targetNetworkId === 'tron' ||
+      (token.symbol.toUpperCase() === 'TRX' && (!token.address || !token.address.startsWith('0x')) && (!trimmedTo || isValidTronAddress(trimmedTo))) ||
+      (!trimmedTo.startsWith('0x') && isValidTronAddress(trimmedTo));
     const isSolana =
-      targetNetworkId === 'solana' ||
-      (token.symbol.toUpperCase() === 'SOL' && (!token.address || !token.address.startsWith('0x')) && (!trimmedTo || isValidSolanaAddress(trimmedTo))) ||
-      (!trimmedTo.startsWith('0x') && isValidSolanaAddress(trimmedTo));
+      !isTron &&
+      (targetNetworkId === 'solana' ||
+        (token.symbol.toUpperCase() === 'SOL' && (!token.address || !token.address.startsWith('0x')) && (!trimmedTo || isValidSolanaAddress(trimmedTo))) ||
+        (!trimmedTo.startsWith('0x') && isValidSolanaAddress(trimmedTo)));
 
     const formatTxDecimalAmount = (rawAmt: string, dec: number): string => {
       const cleaned = String(rawAmt || '').replace(/,/g, '').trim();
@@ -5299,6 +5356,163 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       message: isId ? `Menyiarkan ${amount} ${token.symbol} ke jaringan ${network.name}...` : `Broadcasting ${amount} ${token.symbol} to ${network.name}...`,
       duration: 0
     });
+
+    // ------------------------------------------------------------------------
+    // TRON SEND TRANSACTION LOGIC (NATIVE TRX + TRC-20 TOKENS)
+    // ------------------------------------------------------------------------
+    if (isTron) {
+      try {
+        if (!isValidTronAddress(trimmedTo)) {
+          throw new Error(
+            isId
+              ? `Alamat penerima "${trimmedTo}" bukan alamat TRON (T... Base58Check) yang valid.`
+              : `Recipient address "${trimmedTo}" is not a valid TRON (T... Base58Check) address.`
+          );
+        }
+
+        const signer = resolveTronSignerForAccount(currentAcc, memoryVaultRef.current?.mnemonic);
+        const senderTronAddr = signer.address;
+        const tokenDecimals = Math.max(0, Math.min(18, token.decimals || 6));
+        const cleanTronAmtStr = formatTxDecimalAmount(amount, tokenDecimals);
+        const requiredAmount = parseFloat(cleanTronAmtStr || '0');
+
+        if (!Number.isFinite(requiredAmount) || requiredAmount <= 0) {
+          throw new Error(isId ? 'Nominal transfer harus lebih besar dari 0.' : 'Transfer amount must be greater than 0.');
+        }
+
+        const isNativeTrx =
+          token.isNative ||
+          (token.symbol.toUpperCase() === 'TRX' && (!token.address || !token.address.startsWith('0x')));
+
+        const onChainTrxBal = await fetchRealOnChainTronBalance(senderTronAddr);
+        let tronTxHash = '';
+        let tronExplorerUrl = '';
+        let effectiveBal = onChainTrxBal;
+
+        if (isNativeTrx) {
+          if (onChainTrxBal + 1e-6 < requiredAmount || onChainTrxBal <= 0) {
+            throw new Error(
+              isId
+                ? `Saldo On-Chain di jaringan TRON (${formatTrimmedNum(onChainTrxBal, 6)} TRX) tidak mencukupi untuk mengirim ${cleanTronAmtStr} TRX.`
+                : `Insufficient On-Chain TRX balance (${formatTrimmedNum(onChainTrxBal, 6)} TRX) to send ${cleanTronAmtStr} TRX.`
+            );
+          }
+          const res = await sendTronNative({
+            privateKey: signer.privateKey,
+            fromAddress: senderTronAddr,
+            toAddress: trimmedTo,
+            amountTrx: cleanTronAmtStr
+          });
+          tronTxHash = res.txHash;
+          tronExplorerUrl = res.explorerUrl;
+        } else {
+          if (!token.address || !isValidTronAddress(token.address)) {
+            throw new Error(isId ? 'Alamat kontrak TRC-20 tidak valid.' : 'Invalid TRC-20 contract address.');
+          }
+          const trc20Info = await fetchRealOnChainTrc20Balance(token.address, senderTronAddr, tokenDecimals);
+          const onChainTrc20Bal = trc20Info?.uiAmount || 0;
+          effectiveBal = onChainTrc20Bal;
+          if (onChainTrc20Bal + 1e-6 < requiredAmount || onChainTrc20Bal <= 0) {
+            throw new Error(
+              isId
+                ? `Saldo On-Chain ${token.symbol} TRC-20 (${formatTrimmedNum(onChainTrc20Bal, tokenDecimals)}) tidak mencukupi untuk mengirim ${cleanTronAmtStr} ${token.symbol}.`
+                : `Insufficient On-Chain ${token.symbol} TRC-20 balance (${formatTrimmedNum(onChainTrc20Bal, tokenDecimals)}) to send ${cleanTronAmtStr} ${token.symbol}.`
+            );
+          }
+          if (onChainTrxBal < 1) {
+            throw new Error(
+              isId
+                ? `Saldo TRX untuk biaya Energy/Bandwidth (${formatTrimmedNum(onChainTrxBal, 6)} TRX) terlalu rendah untuk mengirim ${token.symbol} TRC-20.`
+                : `TRX balance for Energy/Bandwidth (${formatTrimmedNum(onChainTrxBal, 6)} TRX) is too low to send ${token.symbol} TRC-20.`
+            );
+          }
+          const res = await sendTronTrc20({
+            privateKey: signer.privateKey,
+            fromAddress: senderTronAddr,
+            toAddress: trimmedTo,
+            contractAddress: token.address,
+            amount: cleanTronAmtStr,
+            decimals: tokenDecimals
+          });
+          tronTxHash = res.txHash;
+          tronExplorerUrl = res.explorerUrl;
+        }
+
+        const tronTxRecord: TransactionRecord = {
+          id: `tx_${Date.now()}`,
+          hash: tronTxHash,
+          from: senderTronAddr,
+          to: trimmedTo,
+          amount: cleanTronAmtStr,
+          symbol: token.symbol,
+          type: 'send',
+          status: 'confirmed',
+          timestamp: Date.now(),
+          networkId: 'tron',
+          gasFee: isNativeTrx ? '~0-1.1 TRX' : '~13-28 TRX',
+          explorerUrl: tronExplorerUrl,
+          isOnChain: true,
+          settlementType: 'onchain',
+          settlementNote: 'TRON Mainnet Broadcast Confirmed',
+          accountAddress: currentAcc.address,
+          accountId: activeAccountId
+        };
+
+        const updatedTxs = [tronTxRecord, ...transactions];
+        setTransactions(updatedTxs);
+        localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(updatedTxs));
+
+        updateToast(toastId, {
+          type: 'success',
+          title: isId ? 'Transfer TRON Berhasil!' : 'TRON Transfer Sent!',
+          message: isId ? `Berhasil mengirim ${cleanTronAmtStr} ${token.symbol} di TRON Mainnet` : `Sent ${cleanTronAmtStr} ${token.symbol} on TRON Mainnet`,
+          txHash: tronTxHash,
+          explorerUrl: tronExplorerUrl,
+          duration: 6000
+        });
+
+        NotificationService.addNotification({
+          title: isId ? `Transfer Terkirim: -${cleanTronAmtStr} ${token.symbol}` : `Transfer Sent: -${cleanTronAmtStr} ${token.symbol}`,
+          body: isId ? `Berhasil dikirim ke ${trimmedTo.slice(0, 6)}...${trimmedTo.slice(-4)} (TRON)` : `Sent to ${trimmedTo.slice(0, 6)}...${trimmedTo.slice(-4)} (TRON)`,
+          category: 'tx',
+          type: 'tx_outgoing',
+          amount: `-${cleanTronAmtStr} ${token.symbol}`,
+          txHash: tronTxHash,
+          networkId: 'tron'
+        });
+
+        const newBalNum = Math.max(0, effectiveBal - requiredAmount);
+        const newBalStr = newBalNum === 0 ? '0.00' : formatTrimmedNum(newBalNum, tokenDecimals);
+        if (isNativeTrx) {
+          updateCachedTronBalance(senderTronAddr, newBalStr);
+          updateCachedTronBalance(currentAcc.address, newBalStr);
+        }
+        saveAccountTokenBalance(currentAcc.address, 'tron', token.symbol, newBalStr, true);
+        saveAccountTokenBalance(senderTronAddr, 'tron', token.symbol, newBalStr, true);
+
+        setTokens(prev =>
+          prev.map(t => {
+            if (t.symbol.toUpperCase() === token.symbol.toUpperCase() && (!t.networkId || normalizeNetworkId(t.networkId) === 'tron')) {
+              return { ...t, balance: newBalStr };
+            }
+            return t;
+          })
+        );
+
+        recordDailySpendingUsd(currentAcc.address, requiredAmount * tokenPriceUsd);
+        confetti({ particleCount: 60, spread: 60, origin: { y: 0.7 } });
+        return tronTxRecord;
+      } catch (err: any) {
+        const rawMsg = err?.message || (isId ? 'Transaksi TRON gagal.' : 'TRON transaction failed.');
+        updateToast(toastId, {
+          type: 'error',
+          title: isId ? 'Transfer TRON Gagal!' : 'TRON Transfer Failed!',
+          message: rawMsg,
+          duration: 7000
+        });
+        throw new Error(rawMsg);
+      }
+    }
 
     // ------------------------------------------------------------------------
     // SOLANA SEND TRANSACTION LOGIC (NATIVE SOL + SPL TOKENS)
@@ -6009,7 +6223,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const network = allNets[targetNetId] || SUPPORTED_NETWORKS[targetNetId] || SUPPORTED_NETWORKS['base-mainnet'];
     const toNetwork = allNets[toNetId] || SUPPORTED_NETWORKS[toNetId] || network;
     const dexInfo = getDexRouterForNetwork(targetNetId);
-    const effectiveFromAddr = targetNetId === 'solana' ? deriveSolanaAddress(userAccAddr) : userAccAddr;
+    const effectiveFromAddr =
+      targetNetId === 'solana'
+        ? deriveSolanaAddress(userAccAddr)
+        : targetNetId === 'tron'
+        ? deriveTronAddress(userAccAddr)
+        : userAccAddr;
 
     // Read real token balance before executing swap
     const currentFromBal = getTokenBalance(fromToken.symbol, fromNetId, userAccAddr);
@@ -7037,7 +7256,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const accounts = encryptedVault?.accounts || [];
     const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
     const userAddress = activeAcc?.address
-      ? (networkId === 'solana' ? deriveSolanaAddress(activeAcc.address) : (ethers.isAddress(activeAcc.address) ? ethers.getAddress(activeAcc.address) : activeAcc.address))
+      ? (networkId === 'solana'
+          ? deriveSolanaAddress(activeAcc.address)
+          : networkId === 'tron'
+          ? deriveTronAddress(activeAcc.address)
+          : (ethers.isAddress(activeAcc.address) ? ethers.getAddress(activeAcc.address) : activeAcc.address))
       : (activeAccountId || '0xd6192B73428905206981248900800bB435');
 
     const numAmount = parseFloat(tokenAmount);

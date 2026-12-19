@@ -9,7 +9,7 @@ import { TokenMetadataCard } from './TokenMetadataCard';
 import { TokenLiquidityFeesTab } from './TokenLiquidityFeesTab';
 import { getAllFuturesPairs } from '../services/tradingBotService';
 import { NativeBridge } from '../services/nativeBridge';
-import { formatAddress, deriveSolanaAddress } from '../services/crypto';
+import { formatAddress, deriveSolanaAddress, deriveTronAddress } from '../services/crypto';
 import { SUPPORTED_NETWORKS } from '../services/networks';
 import {
   X,
@@ -123,7 +123,12 @@ export const TokenDetailModal: React.FC<TokenDetailModalProps> = ({
   const userAddress = activeAccount?.address || '0xd6192B73428905206981248900800bB435';
   const effectiveNetworkId = token.networkId || activeNetworkId;
   const isSolana = effectiveNetworkId === 'solana' || token.symbol === 'SOL';
-  const effectiveAddress = isSolana ? deriveSolanaAddress(userAddress) : userAddress;
+  const isTron = !isSolana && (effectiveNetworkId === 'tron' || (token.symbol || '').toUpperCase() === 'TRX');
+  const effectiveAddress = isSolana
+    ? deriveSolanaAddress(userAddress)
+    : isTron
+    ? deriveTronAddress(userAddress)
+    : userAddress;
   const network = SUPPORTED_NETWORKS[effectiveNetworkId] || SUPPORTED_NETWORKS['ethereum'];
 
   const balanceNum = parseFloat(token.balance || '0');
@@ -167,7 +172,13 @@ export const TokenDetailModal: React.FC<TokenDetailModalProps> = ({
               address={token.address}
               networkId={token.networkId}
               size={28}
-              chainBadge={token.symbol === 'BNB' ? 'BSC' : network?.shortName}
+              chainBadge={
+                token.symbol === 'BNB'
+                  ? 'BSC'
+                  : (token.symbol || '').toUpperCase() === 'TRX' && effectiveNetworkId === 'tron'
+                  ? undefined
+                  : network?.shortName
+              }
             />
             <div>
               <div className="text-sm font-extrabold text-white leading-none flex items-center gap-1.5">
@@ -280,20 +291,20 @@ export const TokenDetailModal: React.FC<TokenDetailModalProps> = ({
         </div>
 
         {/* 5. Sub-Tabs: [Grafik & Pasar] | [Likuiditas & Biaya (Admin/Dev)] | [Metadata & On-Chain] | [Riwayat Transaksi] */}
-        <div className="flex bg-[#161c24] p-1 rounded-2xl border border-[#212835] overflow-x-auto custom-scrollbar gap-1">
+        <div className="flex items-center bg-[#161c24] p-1.5 rounded-2xl border border-[#212835] overflow-x-auto no-scrollbar gap-1.5">
           <button
             onClick={() => {
               NativeBridge.hapticFeedback('light');
               setActiveTab('chart');
             }}
-            className={`flex-1 min-w-[70px] py-2 px-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+            className={`shrink-0 py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${
               activeTab === 'chart'
                 ? 'bg-[#00f0ff] text-black shadow-md'
                 : 'text-slate-400 hover:text-white'
             }`}
           >
             <LineChart className="w-3.5 h-3.5 shrink-0" />
-            <span className="whitespace-nowrap">{t('priceChartTab')}</span>
+            <span>{t('priceChartTab')}</span>
           </button>
 
           {isRegisteredByAdmin && (
@@ -302,14 +313,14 @@ export const TokenDetailModal: React.FC<TokenDetailModalProps> = ({
                 NativeBridge.hapticFeedback('light');
                 setActiveTab('liquidity_fees');
               }}
-              className={`flex-1 min-w-[105px] py-2 px-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+              className={`shrink-0 py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${
                 activeTab === 'liquidity_fees'
                   ? 'bg-gradient-to-r from-[#00f0ff] to-[#00ffa3] text-black shadow-md'
                   : 'text-amber-400 hover:text-white hover:bg-[#1f2733]'
               }`}
             >
               <Droplets className="w-3.5 h-3.5 shrink-0" />
-              <span className="whitespace-nowrap">{settings.language === 'id' ? 'Likuiditas & Biaya' : 'Liquidity & Fees'}</span>
+              <span>{settings.language === 'id' ? 'Likuiditas & Biaya' : 'Liquidity & Fees'}</span>
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
             </button>
           )}
@@ -319,14 +330,14 @@ export const TokenDetailModal: React.FC<TokenDetailModalProps> = ({
               NativeBridge.hapticFeedback('light');
               setActiveTab('metadata');
             }}
-            className={`flex-1 min-w-[70px] py-2 px-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+            className={`shrink-0 py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${
               activeTab === 'metadata'
                 ? 'bg-[#00f0ff] text-black shadow-md'
                 : 'text-slate-400 hover:text-white'
             }`}
           >
             <FileCode2 className="w-3.5 h-3.5 shrink-0" />
-            <span className="whitespace-nowrap">{t('metadataAndInfoTab')}</span>
+            <span>{t('metadataAndInfoTab')}</span>
           </button>
 
           <button
@@ -334,14 +345,14 @@ export const TokenDetailModal: React.FC<TokenDetailModalProps> = ({
               NativeBridge.hapticFeedback('light');
               setActiveTab('history');
             }}
-            className={`flex-1 min-w-[70px] py-2 px-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+            className={`shrink-0 py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${
               activeTab === 'history'
                 ? 'bg-[#00f0ff] text-black shadow-md'
                 : 'text-slate-400 hover:text-white'
             }`}
           >
             <History className="w-3.5 h-3.5 shrink-0" />
-            <span className="whitespace-nowrap">{t('historyTab')} ({tokenTransactions.length})</span>
+            <span>{t('historyTab')} ({tokenTransactions.length})</span>
           </button>
         </div>
 

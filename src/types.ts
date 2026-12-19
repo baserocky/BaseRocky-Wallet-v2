@@ -8,6 +8,7 @@ export type NetworkId =
   | 'bsc'
   | 'polygon'
   | 'solana'
+  | 'tron'
   | 'morph'
   | 'avalanche'
   | 'robinhood-chain'

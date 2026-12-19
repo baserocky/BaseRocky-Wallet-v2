@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
 import { SUPPORTED_NETWORKS } from '../services/networks';
-import { formatAddress, deriveSolanaAddress } from '../services/crypto';
+import { formatAddress, deriveSolanaAddress, deriveTronAddress } from '../services/crypto';
 import { CryptoIcon } from './CryptoIcon';
 import { NetworkId, Token } from '../types';
 import {
@@ -108,6 +108,14 @@ const POPULAR_RECEIVE_TOKENS: MultiChainOption[] = [
     decimals: 9
   },
   {
+    symbol: 'TRX',
+    name: 'TRON',
+    badge: 'TRC-20',
+    chainName: 'TRON Mainnet',
+    networkId: 'tron',
+    decimals: 6
+  },
+  {
     symbol: 'DOGE',
     name: 'Dogecoin',
     badge: 'Multi-chain',
@@ -142,6 +150,8 @@ export const ReceiveModal: React.FC<ReceiveModalProps> = ({ onClose }) => {
     SUPPORTED_NETWORKS['ethereum'];
   const effectiveAddress = selectedNetwork === 'solana'
     ? deriveSolanaAddress(userAddress)
+    : selectedNetwork === 'tron'
+    ? deriveTronAddress(userAddress)
     : userAddress;
 
   // Combine user tokens from wallet + popular multi-chain tokens
@@ -204,6 +214,9 @@ export const ReceiveModal: React.FC<ReceiveModalProps> = ({ onClose }) => {
       if (receiveAmount && parseFloat(receiveAmount) > 0) {
         return `solana:${effectiveAddress}?amount=${receiveAmount}`;
       }
+      return effectiveAddress;
+    }
+    if (selectedNetwork === 'tron') {
       return effectiveAddress;
     }
     if (receiveAmount && parseFloat(receiveAmount) > 0) {

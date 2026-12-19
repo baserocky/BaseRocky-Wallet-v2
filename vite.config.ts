@@ -27,7 +27,10 @@ function copyPublicWithoutUnusedScreenshots(): Plugin {
   };
 }
 
-export default defineConfig(() => {
+export default defineConfig(({ command }) => {
+  if (command === 'build' && process.env.NODE_ENV !== 'production') {
+    process.env.NODE_ENV = 'production';
+  }
   return {
     plugins: [react(), tailwindcss(), copyPublicWithoutUnusedScreenshots()],
     resolve: {
@@ -40,13 +43,16 @@ export default defineConfig(() => {
       hmr: process.env.DISABLE_HMR !== 'true',
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },
+    esbuild: command === 'build' ? { jsxDev: false } : undefined,
     build: {
       target: 'es2022',
       copyPublicDir: false,
+      sourcemap: false,
+      cssMinify: 'esbuild',
       reportCompressedSize: false,
       chunkSizeWarningLimit: 2000,
       rollupOptions: {
-        maxParallelFileOps: 4,
+        maxParallelFileOps: 2,
         output: {
           manualChunks(id) {
             if (id.includes('node_modules')) {

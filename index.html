@@ -106,11 +106,16 @@
     <script>
       (function () {
         var recoveryShown = false;
-        function clearCachesAndReload() {
+        function clearCachesAndReload(delayMs) {
+          var attempts = 0;
           try {
-            if (sessionStorage.getItem('baserocky_boot_recovery_attempted')) return false;
-            sessionStorage.setItem('baserocky_boot_recovery_attempted', '1');
-          } catch (e) {}
+            attempts = Number(sessionStorage.getItem('baserocky_boot_recovery_attempts') || '0');
+            if (attempts >= 2) return false;
+            sessionStorage.setItem('baserocky_boot_recovery_attempts', String(attempts + 1));
+          } catch (e) {
+            return false;
+          }
+          var wait = typeof delayMs === 'number' ? delayMs : (attempts === 0 ? 1500 : 2500);
           var tasks = [];
           try {
             if ('serviceWorker' in navigator) {
@@ -131,7 +136,11 @@
             }
           } catch (e) {}
           Promise.all(tasks).finally(function () {
-            window.location.reload();
+            setTimeout(function () {
+              if (!window.__BASEROCKY_APP_MOUNTED__) {
+                window.location.reload();
+              }
+            }, wait);
           });
           return true;
         }
@@ -154,33 +163,38 @@
           var btn = document.getElementById('br-boot-retry');
           if (btn) {
             btn.onclick = function () {
-              try { sessionStorage.removeItem('baserocky_boot_recovery_attempted'); } catch (e) {}
-              clearCachesAndReload();
+              try { sessionStorage.removeItem('baserocky_boot_recovery_attempts'); } catch (e) {}
+              clearCachesAndReload(0);
             };
           }
         }
 
         window.addEventListener('error', function (ev) {
           if (window.__BASEROCKY_APP_MOUNTED__) return;
+          if (ev && ev.message === 'Script error.' && !ev.filename && !ev.error && (!ev.target || ev.target.tagName !== 'SCRIPT')) {
+            return;
+          }
           var msg = (ev && (ev.message || (ev.target && ev.target.src))) || 'Script load error';
           if (String(msg).indexOf('ChunkLoadError') !== -1 || String(msg).indexOf('Failed to fetch dynamically imported module') !== -1 || (ev.target && ev.target.tagName === 'SCRIPT')) {
-            if (!clearCachesAndReload()) {
+            if (!clearCachesAndReload(1500)) {
               showBootFallback(msg);
             }
           }
         }, true);
 
         setTimeout(function () {
-          if (!window.__BASEROCKY_APP_MOUNTED__) {
-            var root = document.getElementById('root');
-            var isBlankRoot = root && root.children.length === 0;
-            if (isBlankRoot || document.getElementById('bitget-preloader')) {
-              if (!clearCachesAndReload()) {
-                showBootFallback(isBlankRoot ? 'Empty root container' : 'Startup timeout');
-              }
+          if (window.__BASEROCKY_APP_MOUNTED__) {
+            try { sessionStorage.removeItem('baserocky_boot_recovery_attempts'); } catch (e) {}
+            return;
+          }
+          var root = document.getElementById('root');
+          var isBlankRoot = root && root.children.length === 0;
+          if (isBlankRoot || document.getElementById('bitget-preloader')) {
+            if (!clearCachesAndReload(1500)) {
+              showBootFallback(isBlankRoot ? 'Empty root container' : 'Startup timeout');
             }
           }
-        }, 12000);
+        }, 25000);
       })();
     </script>
   </body>

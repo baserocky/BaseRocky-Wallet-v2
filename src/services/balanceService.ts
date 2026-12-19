@@ -3,7 +3,8 @@ import { NetworkId, Token } from '../types';
 import { SUPPORTED_NETWORKS, executeWithRpcFallback } from './networks';
 import { DEFAULT_TOKENS } from './tokens';
 import { fetchSolanaNativeBalance, fetchSolanaSplTokenBalance } from './solana';
-import { deriveSolanaAddress } from './crypto';
+import { fetchTronNativeBalance, fetchRealOnChainTrc20Balance, isValidTronAddress } from './tron';
+import { deriveSolanaAddress, deriveTronAddress } from './crypto';
 
 export interface TokenBalanceResult {
   symbol: string;
@@ -96,6 +97,7 @@ export const MAIN_SCAN_NETWORKS: NetworkId[] = [
   'polygon',
   'optimism',
   'solana',
+  'tron',
   'avalanche',
   'morph',
   'robinhood-chain'
@@ -192,7 +194,12 @@ export async function fetchAccountBalancesOptimized(
   }
 
   const isSolana = networkId === 'solana';
-  const effectiveAddress = isSolana ? deriveSolanaAddress(walletAddress) : walletAddress;
+  const isTron = networkId === 'tron';
+  const effectiveAddress = isSolana
+    ? deriveSolanaAddress(walletAddress)
+    : isTron
+    ? deriveTronAddress(walletAddress)
+    : walletAddress;
   const cacheKey = getCacheKey(effectiveAddress, networkId);
 
   // 1. Check Memory Cache if not forcing refresh
@@ -250,6 +257,42 @@ export async function fetchAccountBalancesOptimized(
 
       if (splResults.status === 'fulfilled') {
         splResults.value.forEach((item) => {
+          if (item.status === 'fulfilled' && item.value && item.value.success && item.value.balance !== undefined) {
+            tokenBalances[item.value.symbol] = item.value.balance;
+            querySucceeded = true;
+          }
+        });
+      }
+    } else if (isTron) {
+      // --- TRON (TVM / TRC-20) HIGH SPEED FETCH ---
+      const [nativeResult, trc20Results] = await Promise.allSettled([
+        withTimeout<string | null>(fetchTronNativeBalance(effectiveAddress), 6000, null),
+        Promise.allSettled(
+          tokenList
+            .filter(t => !t.isNative && t.address && isValidTronAddress(t.address))
+            .map(async (token) => {
+              const res = await withTimeout<{ balance: string } | null>(
+                fetchRealOnChainTrc20Balance(token.address, effectiveAddress, token.decimals || 6),
+                6000,
+                null
+              );
+              return {
+                symbol: token.symbol.toUpperCase(),
+                balance: res ? formatBalancePrecise(res.balance) : undefined,
+                success: res !== null
+              };
+            })
+        )
+      ]);
+
+      if (nativeResult.status === 'fulfilled' && nativeResult.value !== null) {
+        nativeBalance = formatBalancePrecise(nativeResult.value);
+        tokenBalances['TRX'] = nativeBalance;
+        querySucceeded = true;
+      }
+
+      if (trc20Results.status === 'fulfilled') {
+        trc20Results.value.forEach((item) => {
           if (item.status === 'fulfilled' && item.value && item.value.success && item.value.balance !== undefined) {
             tokenBalances[item.value.symbol] = item.value.balance;
             querySucceeded = true;

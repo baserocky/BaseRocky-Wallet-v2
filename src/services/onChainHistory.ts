@@ -1,6 +1,6 @@
 import { SUPPORTED_NETWORKS, getAllNetworks, normalizeNetworkId } from './networks';
 import { fetchSolanaSignaturesForAddress } from './solana';
-import { deriveSolanaAddress, isValidSolanaAddress } from './crypto';
+import { deriveSolanaAddress, isValidSolanaAddress, deriveTronAddress, isValidTronAddress } from './crypto';
 import { TransactionRecord, NetworkId } from '../types';
 
 export interface OnChainTxInfo {
@@ -35,6 +35,10 @@ export function getExplorerAccountUrl(address: string, networkId: NetworkId = 'e
     const solAddr = address.startsWith('0x') ? deriveSolanaAddress(address) : address;
     return `https://solscan.io/account/${solAddr}`;
   }
+  if (norm === 'tron' || isValidTronAddress(address)) {
+    const tronAddr = isValidTronAddress(address) ? address : deriveTronAddress(address);
+    return `https://tronscan.org/#/address/${tronAddr}`;
+  }
 
   const base = (net?.blockExplorerUrl || 'https://etherscan.io').replace(/\/$/, '');
   return `${base}/address/${address}`;
@@ -45,8 +49,12 @@ export function getExplorerAccountUrl(address: string, networkId: NetworkId = 'e
  */
 export function getExplorerTxUrl(txHash: string, networkId: NetworkId = 'ethereum'): string {
   const { norm, net } = resolveNetworkInfo(networkId);
-  if (norm === 'solana' || (txHash && !txHash.startsWith('0x') && txHash.length > 40)) {
+  if (norm === 'solana' || (txHash && !txHash.startsWith('0x') && txHash.length > 40 && norm !== 'tron')) {
     return `https://solscan.io/tx/${txHash}`;
+  }
+  if (norm === 'tron') {
+    const clean = String(txHash || '').trim().replace(/^0x/i, '');
+    return `https://tronscan.org/#/transaction/${clean}`;
   }
 
   const base = (net?.blockExplorerUrl || 'https://etherscan.io').replace(/\/$/, '');

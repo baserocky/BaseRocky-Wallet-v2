@@ -189,8 +189,10 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
     const formatted =
       raw <= 0
         ? ''
-        : collateralSymbol === 'BROCK'
-        ? raw.toFixed(2)
+        : collateralSymbol === 'IDR'
+        ? Math.floor(raw).toString()
+        : collateralSymbol === 'BROCK' || collateralSymbol === 'USDT' || collateralSymbol === 'USDC'
+        ? raw.toFixed(2).replace(/\.?0+$/, '')
         : raw.toFixed(6).replace(/\.?0+$/, '');
     setCollateralAmountInput(formatted);
     setErrorMsg(null);
@@ -269,8 +271,8 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
               </h2>
               <p className="text-[11px] text-slate-400 truncate">
                 {isId
-                  ? 'Jaminkan BTC / ETH / BNB / SOL / BROCK · Cairkan USDT, USDC & IDR'
-                  : 'Pledge BTC / ETH / BNB / SOL / BROCK · Borrow USDT, USDC & IDR'}
+                  ? 'Jaminkan BTC / ETH / BNB / SOL / BROCK / USDT / USDC / IDR'
+                  : 'Pledge BTC / ETH / BNB / SOL / BROCK / USDT / USDC / IDR'}
               </p>
             </div>
           </div>
@@ -395,7 +397,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                   </button>
                 </div>
 
-                <div className="grid grid-cols-5 gap-1.5">
+                <div className="grid grid-cols-4 gap-2">
                   {LOAN_COLLATERAL_ASSETS.map((sym) => {
                     const cfg = loanConfig.collateralAssets[sym];
                     const selected = collateralSymbol === sym;
@@ -441,10 +443,10 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                       }}
                       placeholder={
                         isId
-                          ? `Masukkan jumlah ${collateralSymbol} (Min: ${colConfig?.minCollateral || 0.001})`
-                          : `Enter ${collateralSymbol} amount (Min: ${colConfig?.minCollateral || 0.001})`
+                          ? `Jumlah ${collateralSymbol} (Min ${colConfig?.minCollateral || 0.001})`
+                          : `Amount ${collateralSymbol} (Min ${colConfig?.minCollateral || 0.001})`
                       }
-                      className="w-full bg-[#090c11] border border-[#232d3f] focus:border-amber-400 rounded-xl pl-3.5 pr-20 py-3 text-sm font-mono font-bold text-white outline-none"
+                      className="w-full bg-[#090c11] border border-[#232d3f] focus:border-amber-400 rounded-xl pl-3.5 pr-16 py-3 text-sm font-mono font-bold text-white outline-none"
                     />
                     <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-extrabold text-amber-300">
                       {collateralSymbol}
@@ -453,7 +455,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
 
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] text-slate-400 font-mono">
-                      {isId ? 'Nilai Jaminan:' : 'Collateral Value:'} ≈ ${previewCalculations.colValueUsd.toLocaleString('en-US', { maximumFractionDigits: 2 })} USD
+                      {isId ? 'Nilai Jaminan:' : 'Collateral Value:'} ≈ {formatCurrency(previewCalculations.colValueUsd)}
                     </span>
                     <div className="flex items-center gap-1">
                       {[0.25, 0.5, 1].map((pct) => (

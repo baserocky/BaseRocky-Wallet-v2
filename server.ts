@@ -780,7 +780,10 @@ let serverConfig = {
       ETH: { symbol: 'ETH', name: 'Ethereum (ETH)', networkId: 'ethereum', enabled: true, maxLtvPercent: 70, minCollateral: 0.005 },
       BNB: { symbol: 'BNB', name: 'BNB Smart Chain (BNB)', networkId: 'bsc', enabled: true, maxLtvPercent: 68, minCollateral: 0.02 },
       SOL: { symbol: 'SOL', name: 'Solana (SOL)', networkId: 'solana', enabled: true, maxLtvPercent: 65, minCollateral: 0.1 },
-      BROCK: { symbol: 'BROCK', name: 'BaseRocky Token (BROCK)', networkId: 'base-mainnet', enabled: true, maxLtvPercent: 55, minCollateral: 100 }
+      BROCK: { symbol: 'BROCK', name: 'BaseRocky Token (BROCK)', networkId: 'base-mainnet', enabled: true, maxLtvPercent: 55, minCollateral: 100 },
+      USDT: { symbol: 'USDT', name: 'Tether USD (USDT)', networkId: 'ethereum', enabled: true, maxLtvPercent: 80, minCollateral: 5 },
+      USDC: { symbol: 'USDC', name: 'USD Coin (USDC)', networkId: 'base-mainnet', enabled: true, maxLtvPercent: 80, minCollateral: 5 },
+      IDR: { symbol: 'IDR', name: 'Rupiah Digital (IDR)', networkId: 'base-mainnet', enabled: true, maxLtvPercent: 75, minCollateral: 50000 }
     },
     updatedAt: 0
   },

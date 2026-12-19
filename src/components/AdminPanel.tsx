@@ -17462,8 +17462,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
                 {/* Collateral Assets Toggle & Max LTV */}
                 <div className="space-y-2">
-                  <div className="text-xs font-extrabold text-white">Pengaturan Aset Jaminan (BTC, ETH, BNB, SOL, BROCK)</div>
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  <div className="text-xs font-extrabold text-white">Pengaturan Aset Jaminan (BTC, ETH, BNB, SOL, BROCK, USDT, USDC, IDR)</div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     {LOAN_COLLATERAL_ASSETS.map((sym: LoanCollateralSymbol) => {
                       const c = loanConfigForm.collateralAssets[sym];
                       return (

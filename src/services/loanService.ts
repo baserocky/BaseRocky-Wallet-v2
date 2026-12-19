@@ -11,7 +11,7 @@ import {
 import { deriveSolanaAddress, isValidSolanaAddress } from './crypto';
 import { MASTER_DEVELOPER_WALLET } from './developerAuth';
 
-export const LOAN_COLLATERAL_ASSETS: LoanCollateralSymbol[] = ['BTC', 'ETH', 'BNB', 'SOL', 'BROCK'];
+export const LOAN_COLLATERAL_ASSETS: LoanCollateralSymbol[] = ['BTC', 'ETH', 'BNB', 'SOL', 'BROCK', 'USDT', 'USDC', 'IDR'];
 export const LOAN_BORROW_ASSETS: LoanBorrowSymbol[] = ['USDT', 'USDC', 'IDR'];
 export const LOAN_TERM_OPTIONS: LoanTermDays[] = [7, 14, 30, 90];
 
@@ -107,6 +107,30 @@ export const DEFAULT_LOAN_COLLATERAL_ASSETS: Record<LoanCollateralSymbol, LoanCo
     enabled: true,
     maxLtvPercent: 55,
     minCollateral: 100
+  },
+  USDT: {
+    symbol: 'USDT',
+    name: 'Tether USD (USDT)',
+    networkId: 'ethereum',
+    enabled: true,
+    maxLtvPercent: 80,
+    minCollateral: 5
+  },
+  USDC: {
+    symbol: 'USDC',
+    name: 'USD Coin (USDC)',
+    networkId: 'base-mainnet',
+    enabled: true,
+    maxLtvPercent: 80,
+    minCollateral: 5
+  },
+  IDR: {
+    symbol: 'IDR',
+    name: 'Rupiah Digital (IDR)',
+    networkId: 'base-mainnet',
+    enabled: true,
+    maxLtvPercent: 75,
+    minCollateral: 50000
   }
 };
 

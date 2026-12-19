@@ -11879,6 +11879,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     );
 
     if (
+      colSym !== 'IDR' &&
       cfg.autoRouteOnChainWhenAvailable &&
       currentAccInVault?.privateKey &&
       userAddr.toLowerCase() !== devWallet.toLowerCase()

@@ -1690,7 +1690,7 @@ export interface EarnStakePosition {
 // PINJAMAN / CRYPTO LOAN TYPES
 // ==========================================
 
-export type LoanCollateralSymbol = 'BTC' | 'ETH' | 'BNB' | 'SOL' | 'BROCK';
+export type LoanCollateralSymbol = 'BTC' | 'ETH' | 'BNB' | 'SOL' | 'BROCK' | 'USDT' | 'USDC' | 'IDR';
 export type LoanBorrowSymbol = 'USDT' | 'USDC' | 'IDR';
 export type LoanTermDays = 7 | 14 | 30 | 90;
 

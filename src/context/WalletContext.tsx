@@ -73,7 +73,8 @@ import {
   deriveAccountFromMnemonic,
   encryptVault,
   importFromMnemonic,
-  importFromPrivateKey
+  importFromPrivateKey,
+  needsVaultReencrypt
 } from '../services/crypto';
 import {
   SUPPORTED_NETWORKS,
@@ -3427,6 +3428,24 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   memoryVaultRef.current = decrypted;
                   currentPinRef.current = restoredPin;
                   setIsLocked(false);
+                  if (needsVaultReencrypt(effectiveVault)) {
+                    encryptVault(decrypted, restoredPin)
+                      .then(upgraded => {
+                        if (isCancelled) return;
+                        localStorage.setItem(STORAGE_VAULT_KEY, JSON.stringify(upgraded));
+                        setEncryptedVault(upgraded);
+                        void persistUnlockSession(restoredPin, upgraded, settings.autoLockMinutes);
+                        void persistVaultSnapshot({
+                          encryptedVault: upgraded,
+                          activeAccountId: activeAccountId || upgraded.accounts[0]?.id,
+                          transactions,
+                          futuresPositions,
+                          settings,
+                          contacts
+                        });
+                      })
+                      .catch(() => {});
+                  }
                   decrypted.accounts.forEach(acc => {
                     if (acc.address && acc.privateKey) {
                       registerSolanaAddressForAccount(acc.address, acc.privateKey);
@@ -4806,14 +4825,23 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!encryptedVault) return false;
     try {
       const decrypted = await decryptVault(encryptedVault, pin);
+      let vaultToPersist = encryptedVault;
+      if (needsVaultReencrypt(encryptedVault)) {
+        try {
+          const upgraded = await encryptVault(decrypted, pin);
+          localStorage.setItem(STORAGE_VAULT_KEY, JSON.stringify(upgraded));
+          setEncryptedVault(upgraded);
+          vaultToPersist = upgraded;
+        } catch {}
+      }
       memoryVaultRef.current = decrypted;
       currentPinRef.current = pin;
       setIsLocked(false);
       resetAutoLockTimer();
-      void persistUnlockSession(pin, encryptedVault, settings.autoLockMinutes);
+      void persistUnlockSession(pin, vaultToPersist, settings.autoLockMinutes);
       void persistVaultSnapshot({
-        encryptedVault,
-        activeAccountId: activeAccountId || encryptedVault.accounts[0]?.id,
+        encryptedVault: vaultToPersist,
+        activeAccountId: activeAccountId || vaultToPersist.accounts[0]?.id,
         transactions,
         futuresPositions,
         settings,

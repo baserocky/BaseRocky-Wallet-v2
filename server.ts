@@ -4690,7 +4690,17 @@ async function startServer() {
         iv: vault.iv,
         ciphertext: vault.ciphertext,
         hasMnemonic: Boolean(vault.hasMnemonic),
-        accounts: sanitizedAccounts
+        accounts: sanitizedAccounts,
+        ...(vault.kdf === 'PBKDF2-SHA256' ? { kdf: 'PBKDF2-SHA256' } : {}),
+        ...(Number.isFinite(Number(vault.kdfIterations)) && Number(vault.kdfIterations) >= 100000 && Number(vault.kdfIterations) <= 5000000
+          ? { kdfIterations: Math.round(Number(vault.kdfIterations)) }
+          : {}),
+        ...(vault.cipher === 'AES-256-GCM' || vault.cipher === 'SHA256-CTR-HMAC'
+          ? { cipher: vault.cipher }
+          : {}),
+        ...(typeof vault.mac === 'string' && vault.mac.length > 0 && vault.mac.length <= 256
+          ? { mac: vault.mac }
+          : {})
       },
       activeAccountId: typeof body.activeAccountId === 'string' && body.activeAccountId
         ? body.activeAccountId
@@ -10647,7 +10657,17 @@ async function startServer() {
     if (!isAdminAuthenticated(req) && !isOwner) {
       return res.status(403).json({ success: false, error: 'Hanya pemilik iklan atau Admin yang dapat mengubah iklan ini' });
     }
-    const { callerAddress: _omitCaller, ...safeUpdates } = updates;
+    const {
+      callerAddress: _omitCaller,
+      id: _omitId,
+      creatorAddress: _omitCreator,
+      createdAt: _omitCreatedAt,
+      isVerifiedMerchant: _omitVerified,
+      merchantBadge: _omitBadge,
+      completedOrders: _omitCompleted,
+      completionRate: _omitRate,
+      ...safeUpdates
+    } = updates;
     serverP2POffers[idx] = { ...serverP2POffers[idx], ...safeUpdates };
     saveDatabase(true, true);
     broadcastP2PEvent('offer_upserted', { offer: serverP2POffers[idx], offers: serverP2POffers });

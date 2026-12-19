@@ -27,8 +27,26 @@ export {
  * and provides a robust cryptographic PBKDF2-SHA256 fallback for non-SSL/IP contexts.
  */
 
-const PBKDF2_ITERATIONS = 100000;
+const PBKDF2_ITERATIONS = 600000;
+const LEGACY_PBKDF2_ITERATIONS = 100000;
+const CURRENT_VAULT_VERSION = 3;
 const KEY_LENGTH = 256;
+
+// Constant-time byte comparison to prevent timing side-channels when verifying MAC tags
+function timingSafeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
+}
+
+// HMAC-SHA256 helper using ethers pure-JS implementation (works identically in HTTPS and non-HTTPS contexts)
+function computeHmacSha256(key: Uint8Array, message: Uint8Array): Uint8Array {
+  const macHex = ethers.computeHmac('sha256', key, message);
+  return ethers.getBytes(macHex);
+}
 
 // Get cryptographically secure random bytes safely in any environment
 function getRandomBytes(length: number): Uint8Array {
@@ -69,16 +87,26 @@ function hasSubtleCrypto(): boolean {
 }
 
 // Fallback Key Derivation using ethers pbkdf2
-function fallbackDeriveKey(password: string, salt: Uint8Array): Uint8Array {
+function fallbackDeriveKey(
+  password: string,
+  salt: Uint8Array,
+  iterations: number = PBKDF2_ITERATIONS
+): Uint8Array {
   const pwdBytes = ethers.toUtf8Bytes(password);
-  const keyHex = ethers.pbkdf2(pwdBytes, salt, PBKDF2_ITERATIONS, 32, 'sha256');
+  const keyHex = ethers.pbkdf2(pwdBytes, salt, iterations, 32, 'sha256');
   return ethers.getBytes(keyHex);
 }
 
-// Fallback symmetric stream XOR with derived keystream
+// Derive independent encryption and MAC subkeys via HMAC-SHA256 domain separation
+function deriveFallbackSubkeys(masterKey: Uint8Array): { encKey: Uint8Array; macKey: Uint8Array } {
+  const encKey = computeHmacSha256(masterKey, ethers.toUtf8Bytes('baserocky:vault:enc:v3'));
+  const macKey = computeHmacSha256(masterKey, ethers.toUtf8Bytes('baserocky:vault:mac:v3'));
+  return { encKey, macKey };
+}
+
+// Fallback symmetric stream CTR-like XOR with SHA-256 keystream
 function fallbackTransform(data: Uint8Array, key: Uint8Array, iv: Uint8Array): Uint8Array {
   const out = new Uint8Array(data.length);
-  // Generate pseudo-random keystream using HMAC / SHA256 blocks
   let blockIndex = 0;
   let keystreamBlock: Uint8Array = new Uint8Array(0);
   let keystreamPos = 0;
@@ -106,7 +134,11 @@ function fallbackTransform(data: Uint8Array, key: Uint8Array, iv: Uint8Array): U
 }
 
 // Derive AES-GCM key from password and salt (SubtleCrypto)
-async function deriveKeySubtle(password: string, salt: Uint8Array): Promise<CryptoKey> {
+async function deriveKeySubtle(
+  password: string,
+  salt: Uint8Array,
+  iterations: number = PBKDF2_ITERATIONS
+): Promise<CryptoKey> {
   const encoder = new TextEncoder();
   const passwordKey = await crypto.subtle.importKey(
     'raw',
@@ -120,7 +152,7 @@ async function deriveKeySubtle(password: string, salt: Uint8Array): Promise<Cryp
     {
       name: 'PBKDF2',
       salt: salt,
-      iterations: PBKDF2_ITERATIONS,
+      iterations,
       hash: 'SHA-256'
     },
     passwordKey,
@@ -131,7 +163,18 @@ async function deriveKeySubtle(password: string, salt: Uint8Array): Promise<Cryp
 }
 
 /**
- * Encrypts sensitive vault content with user's PIN/Password using AES-256-GCM / PBKDF2
+ * Returns true if an existing vault uses legacy parameters and should be transparently upgraded to v3 after unlock.
+ */
+export function needsVaultReencrypt(vault?: EncryptedVault | null): boolean {
+  if (!vault) return false;
+  if ((vault.version || 0) < CURRENT_VAULT_VERSION) return true;
+  if (!vault.kdfIterations || vault.kdfIterations < PBKDF2_ITERATIONS) return true;
+  if (hasSubtleCrypto() && vault.cipher !== 'AES-256-GCM') return true;
+  return false;
+}
+
+/**
+ * Encrypts sensitive vault content with user's PIN/Password using AES-256-GCM / PBKDF2-SHA256 (600,000 iterations)
  */
 export async function encryptVault(
   content: DecryptedVaultContent,
@@ -144,10 +187,12 @@ export async function encryptVault(
   const plaintext = encoder.encode(JSON.stringify(content));
 
   let ciphertextBase64: string;
+  let cipher: 'AES-256-GCM' | 'SHA256-CTR-HMAC' = 'AES-256-GCM';
+  let macBase64: string | undefined;
 
   if (hasSubtleCrypto()) {
     try {
-      const key = await deriveKeySubtle(pinOrPassword, salt);
+      const key = await deriveKeySubtle(pinOrPassword, salt, PBKDF2_ITERATIONS);
       const encryptedBuffer = await crypto.subtle.encrypt(
         {
           name: 'AES-GCM',
@@ -157,17 +202,25 @@ export async function encryptVault(
         plaintext
       );
       ciphertextBase64 = bufferToBase64(encryptedBuffer);
+      cipher = 'AES-256-GCM';
     } catch {
-      // SubtleCrypto failed, use robust fallback
-      const derivedKey = fallbackDeriveKey(pinOrPassword, salt);
-      const encrypted = fallbackTransform(plaintext, derivedKey, iv);
+      const masterKey = fallbackDeriveKey(pinOrPassword, salt, PBKDF2_ITERATIONS);
+      const { encKey, macKey } = deriveFallbackSubkeys(masterKey);
+      const encrypted = fallbackTransform(plaintext, encKey, iv);
+      const macInput = ethers.getBytes(ethers.concat([salt, iv, encrypted]));
+      macBase64 = bufferToBase64(computeHmacSha256(macKey, macInput));
       ciphertextBase64 = bufferToBase64(encrypted);
+      cipher = 'SHA256-CTR-HMAC';
     }
   } else {
-    // Non-secure context fallback (e.g. http://0.0.0.0:3000 or plain IP)
-    const derivedKey = fallbackDeriveKey(pinOrPassword, salt);
-    const encrypted = fallbackTransform(plaintext, derivedKey, iv);
+    // Non-secure context fallback (authenticated Encrypt-then-MAC)
+    const masterKey = fallbackDeriveKey(pinOrPassword, salt, PBKDF2_ITERATIONS);
+    const { encKey, macKey } = deriveFallbackSubkeys(masterKey);
+    const encrypted = fallbackTransform(plaintext, encKey, iv);
+    const macInput = ethers.getBytes(ethers.concat([salt, iv, encrypted]));
+    macBase64 = bufferToBase64(computeHmacSha256(macKey, macInput));
     ciphertextBase64 = bufferToBase64(encrypted);
+    cipher = 'SHA256-CTR-HMAC';
   }
 
   const accountsSummary: WalletAccount[] = content.accounts.map(acc => ({
@@ -178,17 +231,21 @@ export async function encryptVault(
   }));
 
   return {
-    version: 2,
+    version: CURRENT_VAULT_VERSION,
     salt: bufferToBase64(salt),
     iv: bufferToBase64(iv),
     ciphertext: ciphertextBase64,
     hasMnemonic: !!content.mnemonic,
-    accounts: accountsSummary
+    accounts: accountsSummary,
+    kdf: 'PBKDF2-SHA256',
+    kdfIterations: PBKDF2_ITERATIONS,
+    cipher,
+    ...(macBase64 ? { mac: macBase64 } : {})
   };
 }
 
 /**
- * Decrypts sensitive vault content with user's PIN/Password
+ * Decrypts sensitive vault content with user's PIN/Password (supports v3 600k and legacy v2 100k vaults)
  */
 export async function decryptVault(
   vault: EncryptedVault,
@@ -198,46 +255,83 @@ export async function decryptVault(
   const iv = base64ToBuffer(vault.iv);
   const ciphertext = base64ToBuffer(vault.ciphertext);
 
-  if (hasSubtleCrypto()) {
-    try {
-      const key = await deriveKeySubtle(pinOrPassword, salt);
-      const decryptedBuffer = await crypto.subtle.decrypt(
-        {
-          name: 'AES-GCM',
-          iv: iv
-        },
-        key,
-        ciphertext
-      );
+  const declaredIter = Number(vault.kdfIterations);
+  const primaryIter =
+    Number.isFinite(declaredIter) && declaredIter >= LEGACY_PBKDF2_ITERATIONS
+      ? declaredIter
+      : (vault.version || 0) >= CURRENT_VAULT_VERSION
+      ? PBKDF2_ITERATIONS
+      : LEGACY_PBKDF2_ITERATIONS;
 
-      const decoder = new TextDecoder();
-      const jsonStr = decoder.decode(decryptedBuffer);
-      return JSON.parse(jsonStr) as DecryptedVaultContent;
-    } catch {
-      // Fallback try
-      try {
-        const derivedKey = fallbackDeriveKey(pinOrPassword, salt);
-        const decrypted = fallbackTransform(ciphertext, derivedKey, iv);
-        const decoder = new TextDecoder();
-        const jsonStr = decoder.decode(decrypted);
-        const parsed = JSON.parse(jsonStr);
-        if (parsed && parsed.accounts) return parsed as DecryptedVaultContent;
-      } catch {
-        // Fall through to error
-      }
-      throw new Error('INVALID_PASSWORD');
-    }
-  } else {
+  const tryDecryptFallback = (iterations: number): DecryptedVaultContent | null => {
     try {
-      const derivedKey = fallbackDeriveKey(pinOrPassword, salt);
-      const decrypted = fallbackTransform(ciphertext, derivedKey, iv);
-      const decoder = new TextDecoder();
-      const jsonStr = decoder.decode(decrypted);
-      return JSON.parse(jsonStr) as DecryptedVaultContent;
+      const masterKey = fallbackDeriveKey(pinOrPassword, salt, iterations);
+      if (vault.cipher === 'SHA256-CTR-HMAC' || vault.mac) {
+        if (!vault.mac) return null;
+        const { encKey, macKey } = deriveFallbackSubkeys(masterKey);
+        const expectedMac = computeHmacSha256(
+          macKey,
+          ethers.getBytes(ethers.concat([salt, iv, ciphertext]))
+        );
+        const actualMac = base64ToBuffer(vault.mac);
+        if (!timingSafeEqualBytes(expectedMac, actualMac)) return null;
+        const decrypted = fallbackTransform(ciphertext, encKey, iv);
+        const jsonStr = new TextDecoder().decode(decrypted);
+        const parsed = JSON.parse(jsonStr);
+        if (parsed && Array.isArray(parsed.accounts)) return parsed as DecryptedVaultContent;
+        return null;
+      }
+
+      // Legacy v2 unauthenticated fallback compatibility (only for pre-v3 vaults without mac)
+      if ((vault.version || 0) < CURRENT_VAULT_VERSION) {
+        const decrypted = fallbackTransform(ciphertext, masterKey, iv);
+        const jsonStr = new TextDecoder().decode(decrypted);
+        const parsed = JSON.parse(jsonStr);
+        if (parsed && Array.isArray(parsed.accounts)) return parsed as DecryptedVaultContent;
+      }
+      return null;
     } catch {
-      throw new Error('INVALID_PASSWORD');
+      return null;
     }
+  };
+
+  if (hasSubtleCrypto() && vault.cipher !== 'SHA256-CTR-HMAC') {
+    const iterCandidates = primaryIter === LEGACY_PBKDF2_ITERATIONS
+      ? [LEGACY_PBKDF2_ITERATIONS]
+      : [primaryIter, LEGACY_PBKDF2_ITERATIONS];
+
+    for (const iter of iterCandidates) {
+      try {
+        const key = await deriveKeySubtle(pinOrPassword, salt, iter);
+        const decryptedBuffer = await crypto.subtle.decrypt(
+          {
+            name: 'AES-GCM',
+            iv: iv
+          },
+          key,
+          ciphertext
+        );
+
+        const jsonStr = new TextDecoder().decode(decryptedBuffer);
+        return JSON.parse(jsonStr) as DecryptedVaultContent;
+      } catch {
+        // Try next candidate
+      }
+    }
+
+    // Legacy v2 fallback if originally encrypted on non-HTTPS origin
+    const legacy = tryDecryptFallback(primaryIter)
+      || (primaryIter !== LEGACY_PBKDF2_ITERATIONS ? tryDecryptFallback(LEGACY_PBKDF2_ITERATIONS) : null);
+    if (legacy) return legacy;
+
+    throw new Error('INVALID_PASSWORD');
   }
+
+  const fbResult = tryDecryptFallback(primaryIter)
+    || (primaryIter !== LEGACY_PBKDF2_ITERATIONS ? tryDecryptFallback(LEGACY_PBKDF2_ITERATIONS) : null);
+  if (fbResult) return fbResult;
+
+  throw new Error('INVALID_PASSWORD');
 }
 
 /**

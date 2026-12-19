@@ -33,6 +33,7 @@ const SS_UNLOCK_SESSION = 'baserocky_wrapped_unlock_v1';
 interface WrappedUnlockSession {
   iv: string;
   ciphertext: string;
+  mac?: string;
   expiresAt: number;
   unlockedAt: number;
   vaultFingerprint: string;
@@ -251,10 +252,10 @@ export async function persistUnlockSession(
   if (!wrapMaterial) return;
 
   const now = Date.now();
-  // Keep active trading session alive cleanly across refreshes & browser HTTP cache clears
+  // Honor user's configured auto-lock timeout when enabled
   const ttlMs = autoLockMinutes <= 0
     ? 30 * 24 * 60 * 60 * 1000
-    : Math.max(autoLockMinutes, 60) * 60 * 1000;
+    : Math.max(1, Math.min(1440, autoLockMinutes)) * 60 * 1000;
   const expiresAt = now + ttlMs;
   const payload = JSON.stringify({ pin, unlockedAt: now, expiresAt });
   const encoded = new TextEncoder().encode(payload);
@@ -266,6 +267,7 @@ export async function persistUnlockSession(
   }
 
   let ciphertextB64 = '';
+  let macB64: string | undefined;
   if (wrapMaterial.kind === 'subtle' && typeof window !== 'undefined' && window.crypto?.subtle) {
     try {
       const cipherBuf = await window.crypto.subtle.encrypt(
@@ -279,7 +281,12 @@ export async function persistUnlockSession(
     }
   } else if (wrapMaterial.kind === 'hmac_fallback') {
     const keyBytes = base64ToBuffer(wrapMaterial.keyB64);
-    ciphertextB64 = bufferToBase64(xorKeystream(encoded, keyBytes, iv));
+    const encKey = ethers.getBytes(ethers.computeHmac('sha256', keyBytes, ethers.toUtf8Bytes('baserocky:sess:enc:v2')));
+    const macKey = ethers.getBytes(ethers.computeHmac('sha256', keyBytes, ethers.toUtf8Bytes('baserocky:sess:mac:v2')));
+    const cipherBytes = xorKeystream(encoded, encKey, iv);
+    const macBytes = ethers.getBytes(ethers.computeHmac('sha256', macKey, ethers.getBytes(ethers.concat([iv, cipherBytes]))));
+    ciphertextB64 = bufferToBase64(cipherBytes);
+    macB64 = bufferToBase64(macBytes);
   } else {
     return;
   }
@@ -287,6 +294,7 @@ export async function persistUnlockSession(
   const sessionObj: WrappedUnlockSession = {
     iv: bufferToBase64(iv),
     ciphertext: ciphertextB64,
+    ...(macB64 ? { mac: macB64 } : {}),
     unlockedAt: now,
     expiresAt,
     vaultFingerprint: getVaultFingerprint(vault)
@@ -337,7 +345,19 @@ export async function restoreUnlockSessionPin(vault: EncryptedVault): Promise<st
       plainBytes = new Uint8Array(plainBuf);
     } else if (wrapMaterial.kind === 'hmac_fallback') {
       const keyBytes = base64ToBuffer(wrapMaterial.keyB64);
-      plainBytes = xorKeystream(cipherBytes, keyBytes, iv);
+      if (sessionObj.mac) {
+        const encKey = ethers.getBytes(ethers.computeHmac('sha256', keyBytes, ethers.toUtf8Bytes('baserocky:sess:enc:v2')));
+        const macKey = ethers.getBytes(ethers.computeHmac('sha256', keyBytes, ethers.toUtf8Bytes('baserocky:sess:mac:v2')));
+        const expectedMac = ethers.getBytes(ethers.computeHmac('sha256', macKey, ethers.getBytes(ethers.concat([iv, cipherBytes]))));
+        const actualMac = base64ToBuffer(sessionObj.mac);
+        if (expectedMac.length !== actualMac.length) return null;
+        let diff = 0;
+        for (let i = 0; i < expectedMac.length; i++) diff |= expectedMac[i] ^ actualMac[i];
+        if (diff !== 0) return null;
+        plainBytes = xorKeystream(cipherBytes, encKey, iv);
+      } else {
+        plainBytes = xorKeystream(cipherBytes, keyBytes, iv);
+      }
     } else {
       return null;
     }

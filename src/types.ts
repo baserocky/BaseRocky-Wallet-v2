@@ -134,6 +134,10 @@ export interface EncryptedVault {
   ciphertext: string; // Base64
   hasMnemonic: boolean;
   accounts: WalletAccount[];
+  kdf?: 'PBKDF2-SHA256';
+  kdfIterations?: number;
+  cipher?: 'AES-256-GCM' | 'SHA256-CTR-HMAC';
+  mac?: string; // Base64 HMAC-SHA256 tag for authenticated fallback cipher
 }
 
 export interface DecryptedVaultContent {

@@ -507,22 +507,29 @@ class P2PService {
           ? data.offers.filter((o: any) => !isSimulatedP2POffer(o))
           : [];
 
-        // 2. Push local active offers missing on server
-        const localActiveOffers = this.offers.filter(o => !isSimulatedP2POffer(o) && o.status === 'active');
-        const missingOnServer = localActiveOffers.filter(lo => !serverOffers.some(so => so.id === lo.id));
-        if (missingOnServer.length > 0) {
-          for (const missing of missingOnServer) {
+        // 2. Only preserve very fresh (< 2 min) local active offers that may not have finished uploading yet;
+        // stale offers missing from server were deleted/closed globally and must not be resurrected.
+        const freshCutoff = Date.now() - 120_000;
+        const freshUnsyncedOffers = this.offers.filter(
+          o =>
+            !isSimulatedP2POffer(o) &&
+            o.status === 'active' &&
+            Number(o.createdAt || 0) >= freshCutoff &&
+            !serverOffers.some(so => so.id === o.id)
+        );
+        if (freshUnsyncedOffers.length > 0) {
+          for (const pending of freshUnsyncedOffers) {
             apiFetch('/api/p2p/offers', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(missing)
+              body: JSON.stringify(pending)
             }).catch(() => {});
           }
         }
 
         const offerMap = new Map<string, P2POffer>();
         serverOffers.forEach(o => offerMap.set(o.id, o));
-        missingOnServer.forEach(o => offerMap.set(o.id, o));
+        freshUnsyncedOffers.forEach(o => offerMap.set(o.id, o));
         this.offers = Array.from(offerMap.values()).sort((a, b) => b.createdAt - a.createdAt);
         this.saveOffersToStorage();
 

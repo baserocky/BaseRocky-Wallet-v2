@@ -26,11 +26,19 @@ import {
 import { StockAsset, StockMarketAdminConfig } from '../types';
 import { StockLogo } from './StockLogo';
 import {
+  StockChartPreviewCandle,
+  StockLookupCandidate,
+  StockLookupDetail,
   applyStockMarketAdminConfig,
   buildUpdatedStockModeConfig,
+  cacheResolvedStockLogo,
+  fetchStockChartPreview,
+  fetchStockLookupDetail,
   getAllStocksForAdmin,
   getStockMarketAdminConfig,
   getStockMarketUsdIdrRate,
+  isValidSafeLogoUrl,
+  lookupStocksFromMarket,
   normalizeStockMarketConfig,
   syncStocksFromMarketApi
 } from '../services/stockMarketService';
@@ -116,6 +124,17 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
     is24x7: true,
     isPopular: false
   });
+
+  // Auto-read stock market lookup & live chart preview state
+  const [autoQuery, setAutoQuery] = useState<string>('');
+  const [isLookingUp, setIsLookingUp] = useState<boolean>(false);
+  const [isLoadingDetail, setIsLoadingDetail] = useState<boolean>(false);
+  const [lookupError, setLookupError] = useState<string>('');
+  const [lookupCandidates, setLookupCandidates] = useState<StockLookupCandidate[]>([]);
+  const [autoMeta, setAutoMeta] = useState<Partial<StockLookupDetail> | null>(null);
+  const [previewCandles, setPreviewCandles] = useState<StockChartPreviewCandle[]>([]);
+  const [previewTimeframe, setPreviewTimeframe] = useState<'15m' | '1H' | '1D' | '1W'>('1D');
+  const [isLoadingPreviewChart, setIsLoadingPreviewChart] = useState<boolean>(false);
 
   useEffect(() => {
     const refreshFromService = () => {
@@ -352,11 +371,128 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
     await persistConfig(nextCfg);
   };
 
+  const loadPreviewChart = async (
+    sym: string,
+    yahooSym: string,
+    region: 'global' | 'indonesia',
+    tf: '15m' | '1H' | '1D' | '1W'
+  ) => {
+    if (!sym || !yahooSym) return;
+    setIsLoadingPreviewChart(true);
+    try {
+      const candles = await fetchStockChartPreview(sym, yahooSym, region, tf);
+      if (candles.length > 0) {
+        setPreviewCandles(candles);
+      }
+    } finally {
+      setIsLoadingPreviewChart(false);
+    }
+  };
+
+  const applyLookupDetailToForm = (detail: StockLookupDetail) => {
+    const isIndo = detail.region === 'indonesia';
+    if (detail.tvSlug) {
+      cacheResolvedStockLogo(detail.symbol, detail.tvSlug, true);
+    } else if (detail.logoUrl && isValidSafeLogoUrl(detail.logoUrl)) {
+      cacheResolvedStockLogo(detail.symbol, detail.logoUrl, false);
+    }
+    setAutoMeta(detail);
+    setCustomForm((prev) => ({
+      ...prev,
+      symbol: detail.symbol,
+      name: detail.name || detail.symbol,
+      fullName: detail.fullName || detail.name || detail.symbol,
+      region: detail.region,
+      category: detail.category || 'stock',
+      exchange: detail.exchange || (isIndo ? 'IDX' : 'NASDAQ'),
+      yahooSymbol: detail.yahooSymbol,
+      initialMode: 'live',
+      initialPriceNative: String(
+        isIndo
+          ? (detail.priceIdr > 0 ? Math.round(detail.priceIdr) : Math.round(detail.priceUsd * liveFxRate))
+          : (detail.priceUsd > 0 ? detail.priceUsd : '')
+      ),
+      change24h: String(Number((detail.change24h || 0).toFixed(2))),
+      marketCap: detail.marketCap || (isIndo ? 'Rp0' : '$0'),
+      volume24h: detail.volume24h || (isIndo ? 'Rp0' : '$0'),
+      logoUrl: detail.logoUrl && isValidSafeLogoUrl(detail.logoUrl) ? detail.logoUrl : prev.logoUrl
+    }));
+    setPreviewCandles(Array.isArray(detail.candles) ? detail.candles : []);
+    setPreviewTimeframe('1D');
+    if (!detail.candles || detail.candles.length === 0) {
+      void loadPreviewChart(detail.symbol, detail.yahooSymbol, detail.region, '1D');
+    }
+  };
+
+  const handleSelectLookupCandidate = async (candidate: StockLookupCandidate) => {
+    NativeBridge.hapticFeedback('light');
+    setLookupError('');
+    setLookupCandidates([]);
+    setAutoQuery(`${candidate.symbol} — ${candidate.name}`);
+    setIsLoadingDetail(true);
+    try {
+      const detail = await fetchStockLookupDetail(candidate);
+      if (detail) {
+        applyLookupDetailToForm(detail);
+        onToast?.({
+          type: 'success',
+          title: `Data ${detail.symbol} Dibaca Otomatis`,
+          message: `Harga, logo resmi, dan grafik live ${detail.region === 'indonesia' ? 'IDX' : detail.exchange} berhasil dimuat.`
+        });
+      } else {
+        setLookupError('Gagal membaca harga detail saham ini. Silakan coba kandidat lain atau isi manual.');
+      }
+    } finally {
+      setIsLoadingDetail(false);
+    }
+  };
+
+  const handleRunAutoLookup = async (overrideQuery?: string, overrideRegion?: 'global' | 'indonesia') => {
+    const q = String(overrideQuery ?? (autoQuery || customForm.symbol || customForm.name)).trim();
+    const targetRegion = overrideRegion ?? customForm.region;
+    if (!q) {
+      setLookupError('Ketik nama perusahaan atau kode saham terlebih dahulu.');
+      return;
+    }
+    NativeBridge.hapticFeedback('light');
+    setLookupError('');
+    setIsLookingUp(true);
+    try {
+      const { candidates, usdIdrRate } = await lookupStocksFromMarket(q, targetRegion);
+      if (usdIdrRate > 1000) setLiveFxRate(usdIdrRate);
+      setLookupCandidates(candidates);
+      if (candidates.length === 0) {
+        setLookupError(
+          targetRegion === 'indonesia'
+            ? `Saham "${q}" tidak ditemukan di bursa Indonesia (IDX). Coba cek nama/ticker atau pindah ke Global.`
+            : `Saham "${q}" tidak ditemukan di bursa Global (US/NYSE/NASDAQ). Coba cek nama/ticker atau pindah ke IDX.`
+        );
+        return;
+      }
+      // If exact symbol match exists, auto-fill immediately for effortless 1-click experience
+      const exact = candidates.find((c) => c.symbol.toUpperCase() === q.toUpperCase());
+      if (exact || candidates.length === 1) {
+        await handleSelectLookupCandidate(exact || candidates[0]);
+      }
+    } catch (err: any) {
+      setLookupError(err?.message || 'Gagal menghubungi feed data saham.');
+    } finally {
+      setIsLookingUp(false);
+    }
+  };
+
   const openAddCustomStockModal = (existing?: StockAsset) => {
+    setAutoQuery('');
+    setLookupError('');
+    setLookupCandidates([]);
+    setAutoMeta(null);
+    setPreviewCandles([]);
+    setPreviewTimeframe('1D');
     if (existing) {
       const isIndo = existing.region === 'indonesia';
       setEditingSymbol(existing.symbol);
       const existingLogo = existing.logoUrl || '';
+      const ySym = existing.yahooSymbol || (isIndo ? `${existing.symbol}.JK` : existing.symbol);
       setCustomForm({
         symbol: existing.symbol,
         name: existing.name,
@@ -364,7 +500,7 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
         region: existing.region === 'indonesia' ? 'indonesia' : 'global',
         category: existing.category,
         exchange: existing.exchange || (isIndo ? 'IDX' : 'NASDAQ'),
-        yahooSymbol: existing.yahooSymbol || (isIndo ? `${existing.symbol}.JK` : existing.symbol),
+        yahooSymbol: ySym,
         initialMode: config.overrides[existing.symbol]?.mode === 'locked' ? 'locked' : 'live',
         initialPriceNative: String(isIndo ? (existing.priceIdr || Math.round(existing.priceUsd * liveFxRate)) : existing.priceUsd),
         change24h: String(existing.change24h || 0),
@@ -374,6 +510,7 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
         is24x7: existing.is24x7,
         isPopular: Boolean(existing.isPopular)
       });
+      void loadPreviewChart(existing.symbol, ySym, isIndo ? 'indonesia' : 'global', '1D');
       if (existingLogo.startsWith('data:image/') && typeof window !== 'undefined') {
         const probe = new Image();
         probe.onload = () => {
@@ -387,20 +524,21 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
         probe.src = existingLogo;
       }
     } else {
+      const defaultRegion: 'global' | 'indonesia' = filterCat === 'global' ? 'global' : 'indonesia';
       setEditingSymbol(null);
       setCustomForm({
         symbol: '',
         name: '',
         fullName: '',
-        region: 'indonesia',
+        region: defaultRegion,
         category: 'stock',
-        exchange: 'IDX',
+        exchange: defaultRegion === 'indonesia' ? 'IDX' : 'NASDAQ',
         yahooSymbol: '',
         initialMode: 'live',
-        initialPriceNative: '5000',
+        initialPriceNative: '',
         change24h: '0',
-        marketCap: 'Rp50T',
-        volume24h: '$120.00M',
+        marketCap: '',
+        volume24h: '',
         logoUrl: '',
         is24x7: true,
         isPopular: true
@@ -413,7 +551,13 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
     e.preventDefault();
     const sym = customForm.symbol.toUpperCase().replace(/[^A-Z0-9._-]/g, '').trim();
     if (!sym || !customForm.name.trim()) {
-      onToast?.({ type: 'error', title: 'Simbol & Nama Wajib Diisi' });
+      onToast?.({ type: 'error', title: 'Simbol & Nama Wajib Diisi', message: 'Gunakan fitur Baca Otomatis di atas atau isi simbol & nama.' });
+      return;
+    }
+
+    const cleanedLogo = customForm.logoUrl.trim();
+    if (cleanedLogo && !isValidSafeLogoUrl(cleanedLogo)) {
+      onToast?.({ type: 'error', title: 'URL Logo Tidak Valid', message: 'Gunakan URL https:// atau unggah gambar PNG/JPG/WEBP.' });
       return;
     }
 
@@ -423,6 +567,12 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
     const priceUsd = isIndo ? Number(Math.max(0.0001, rawNative / liveFxRate).toFixed(4)) : Number(rawNative.toFixed(rawNative < 1 ? 4 : 2));
     const change24h = parseFloat(customForm.change24h) || 0;
     const yahooSym = customForm.yahooSymbol.trim() || (isIndo && !sym.includes('.') ? `${sym}.JK` : sym);
+
+    if (autoMeta?.tvSlug) {
+      cacheResolvedStockLogo(sym, autoMeta.tvSlug, true);
+    } else if (cleanedLogo) {
+      cacheResolvedStockLogo(sym, cleanedLogo, false);
+    }
 
     const newStock: StockAsset = {
       symbol: sym,
@@ -436,23 +586,23 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
       ...(isIndo ? { priceIdr } : {}),
       change24h,
       changeUsd: Number(((priceUsd * change24h) / 100).toFixed(priceUsd < 1 ? 4 : 2)),
-      volume24h: customForm.volume24h.trim() || '$250.00M',
-      volumeRawUsd: 250_000_000,
-      high24h: Number((priceUsd * 1.02).toFixed(priceUsd < 1 ? 4 : 2)),
-      low24h: Number((priceUsd * 0.98).toFixed(priceUsd < 1 ? 4 : 2)),
-      week52High: Number((priceUsd * 1.25).toFixed(priceUsd < 1 ? 4 : 2)),
-      week52Low: Number((priceUsd * 0.72).toFixed(priceUsd < 1 ? 4 : 2)),
-      marketCap: customForm.marketCap.trim() || (isIndo ? 'Rp25.00T' : '$25.00B'),
-      sharesOutstanding: '1.00B',
-      peRatio: 18.5,
-      eps: Number((priceUsd * 0.05).toFixed(3)),
-      dividendYield: '1.50%',
-      beta: 1.05,
+      volume24h: customForm.volume24h.trim() || autoMeta?.volume24h || (isIndo ? 'Rp0' : '$0'),
+      volumeRawUsd: autoMeta?.volumeRawUsd || 0,
+      high24h: autoMeta?.high24h || Number((priceUsd * 1.02).toFixed(priceUsd < 1 ? 4 : 2)),
+      low24h: autoMeta?.low24h || Number((priceUsd * 0.98).toFixed(priceUsd < 1 ? 4 : 2)),
+      week52High: autoMeta?.week52High || Number((priceUsd * 1.25).toFixed(priceUsd < 1 ? 4 : 2)),
+      week52Low: autoMeta?.week52Low || Number((priceUsd * 0.72).toFixed(priceUsd < 1 ? 4 : 2)),
+      marketCap: customForm.marketCap.trim() || autoMeta?.marketCap || (isIndo ? 'Rp0' : '$0'),
+      sharesOutstanding: autoMeta?.sharesOutstanding || '—',
+      ...(autoMeta?.peRatio ? { peRatio: autoMeta.peRatio } : {}),
+      ...(autoMeta?.eps !== undefined ? { eps: autoMeta.eps } : {}),
+      ...(autoMeta?.dividendYield ? { dividendYield: autoMeta.dividendYield } : {}),
+      ...(autoMeta?.beta ? { beta: autoMeta.beta } : {}),
       is24x7: customForm.is24x7,
       isPopular: customForm.isPopular,
       isCustom: true,
       logoBgColor: isIndo ? '#0f3d2e' : '#0b2545',
-      ...(customForm.logoUrl.trim() ? { logoUrl: customForm.logoUrl.trim() } : {}),
+      ...(cleanedLogo ? { logoUrl: cleanedLogo } : {}),
       turnoverRank: (config.customStocks?.length || 0) + 100
     };
 
@@ -486,7 +636,7 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
       nextCfg,
       editingSymbol ? `Saham ${sym} Diperbarui` : `Saham Baru ${sym} Ditambahkan!`,
       customForm.initialMode === 'live'
-        ? `Terhubung ke feed pasar (${yahooSym}) dan tampil di seluruh aplikasi.`
+        ? `Terhubung ke feed pasar ${isIndo ? 'Indonesia (IDX)' : 'Global'} (${yahooSym}) lengkap dengan harga, logo & grafik.`
         : `Ditambahkan dengan harga manual terkunci.`
     );
     if (customForm.initialMode === 'live') {
@@ -817,9 +967,9 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
           </div>
         </div>
 
-        {/* 3. PER-STOCK CONTROL LIST */}
-        <div className="space-y-2.5">
-          {filteredStocks.map((stock) => {
+        {/* 3. PER-STOCK CONTROL LIST (Separating Global & IDX cleanly) */}
+        {(() => {
+          const renderStockCard = (stock: StockAsset) => {
             const sym = stock.symbol.toUpperCase();
             const ov = config.overrides[sym];
             const isLocked = ov?.mode === 'locked';
@@ -1053,28 +1203,68 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
                 </div>
               </div>
             );
-          })}
+          };
 
-          {filteredStocks.length === 0 && (
-            <div className="py-10 text-center text-xs text-slate-500">
-              Tidak ada saham yang cocok dengan filter pencarian Anda.
+          const globalList = filteredStocks.filter((s) => s.region !== 'indonesia');
+          const indoList = filteredStocks.filter((s) => s.region === 'indonesia');
+          const showSeparated = filterCat === 'all' || filterCat === 'locked' || filterCat === 'custom';
+
+          if (filteredStocks.length === 0) {
+            return (
+              <div className="py-10 text-center text-xs text-slate-500">
+                Tidak ada saham yang cocok dengan filter pencarian Anda.
+              </div>
+            );
+          }
+
+          if (!showSeparated) {
+            return <div className="space-y-2.5">{filteredStocks.map(renderStockCard)}</div>;
+          }
+
+          return (
+            <div className="space-y-5">
+              {globalList.length > 0 && (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between px-1 border-b border-[#1c293c] pb-1.5">
+                    <div className="flex items-center gap-2 text-xs font-extrabold text-cyan-300">
+                      <Globe className="w-3.5 h-3.5" />
+                      <span>Saham Global (US / ETF / Komoditas)</span>
+                    </div>
+                    <span className="text-[10px] font-mono text-slate-400">{globalList.length} aset · USD</span>
+                  </div>
+                  {globalList.map(renderStockCard)}
+                </div>
+              )}
+
+              {indoList.length > 0 && (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between px-1 border-b border-[#183129] pb-1.5">
+                    <div className="flex items-center gap-2 text-xs font-extrabold text-emerald-300">
+                      <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                      <span>Saham Indonesia (IDX / BEI)</span>
+                    </div>
+                    <span className="text-[10px] font-mono text-slate-400">{indoList.length} emiten · IDR</span>
+                  </div>
+                  {indoList.map(renderStockCard)}
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          );
+        })()}
       </div>
 
-      {/* 4. ADD / EDIT CUSTOM STOCK MODAL */}
+      {/* 4. ADD / EDIT CUSTOM STOCK MODAL (AUTO-READ PRICE, LOGO & CHART) */}
       {isAddModalOpen && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
           <form
             onSubmit={handleSaveCustomStock}
-            className="w-full max-w-lg bg-[#0d131d] border border-[#223248] rounded-3xl p-5 space-y-3.5 max-h-[90vh] overflow-y-auto shadow-2xl"
+            className="w-full max-w-lg bg-[#0d131d] border border-[#223248] rounded-3xl p-5 space-y-3.5 max-h-[92vh] overflow-y-auto shadow-2xl"
           >
             <div className="flex items-center justify-between border-b border-[#1c2839] pb-3">
               <div className="flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-[#00f0ff]" />
                 <h4 className="text-sm font-black text-white">
-                  {editingSymbol ? `Edit Saham ${editingSymbol}` : 'Tambah Saham Baru (Global / IDX)'}
+                  {editingSymbol ? `Edit Saham ${editingSymbol}` : 'Tambah Saham Baru'}
                 </h4>
               </div>
               <button
@@ -1084,6 +1274,235 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
               >
                 <X className="w-4 h-4" />
               </button>
+            </div>
+
+            {/* AUTO-READ STOCK BY NAME / TICKER */}
+            <div className="bg-[#09111b] border border-[#1d344a] rounded-2xl p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-[#00f0ff] flex items-center gap-1.5">
+                  <Search className="w-3.5 h-3.5" />
+                  <span>Baca Otomatis dari Pasar (Harga, Logo & Grafik)</span>
+                </span>
+                {(isLookingUp || isLoadingDetail) && (
+                  <RefreshCw className="w-3.5 h-3.5 text-[#00f0ff] animate-spin" />
+                )}
+              </div>
+
+              {/* Region Selector First so IDX & Global stay cleanly separated */}
+              <div className="grid grid-cols-2 gap-1.5 bg-[#060a10] p-1 rounded-xl border border-[#1b293b]">
+                <button
+                  type="button"
+                  disabled={Boolean(editingSymbol)}
+                  onClick={() => {
+                    setCustomForm((prev) => ({
+                      ...prev,
+                      region: 'indonesia',
+                      exchange: 'IDX',
+                      yahooSymbol: prev.symbol && !prev.symbol.includes('.') ? `${prev.symbol}.JK` : prev.yahooSymbol
+                    }));
+                    setLookupCandidates([]);
+                    setLookupError('');
+                  }}
+                  className={`py-1.5 px-2 rounded-lg text-[11px] font-extrabold transition-all ${
+                    customForm.region === 'indonesia'
+                      ? 'bg-emerald-500 text-black shadow-sm'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Indonesia (IDX / BEI)
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(editingSymbol)}
+                  onClick={() => {
+                    setCustomForm((prev) => ({
+                      ...prev,
+                      region: 'global',
+                      exchange: prev.exchange === 'IDX' ? 'NASDAQ' : prev.exchange,
+                      yahooSymbol: prev.yahooSymbol.endsWith('.JK') ? prev.yahooSymbol.replace(/\.JK$/i, '') : prev.yahooSymbol
+                    }));
+                    setLookupCandidates([]);
+                    setLookupError('');
+                  }}
+                  className={`py-1.5 px-2 rounded-lg text-[11px] font-extrabold transition-all ${
+                    customForm.region === 'global'
+                      ? 'bg-[#00f0ff] text-black shadow-sm'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Global (US / NASDAQ / NYSE)
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={autoQuery}
+                  onChange={(e) => {
+                    setAutoQuery(e.target.value);
+                    if (lookupError) setLookupError('');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleRunAutoLookup();
+                    }
+                  }}
+                  placeholder={
+                    customForm.region === 'indonesia'
+                      ? 'Ketik nama/kode IDX: BUMI, Telkom, BBCA, ANTM...'
+                      : 'Ketik nama/kode Global: NFLX, Tesla, Apple, Palantir...'
+                  }
+                  className="flex-1 min-w-0 bg-[#05080d] border border-[#22354c] rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00f0ff]"
+                />
+                <button
+                  type="button"
+                  disabled={isLookingUp || isLoadingDetail}
+                  onClick={() => void handleRunAutoLookup()}
+                  className="px-3 py-2 rounded-xl bg-gradient-to-r from-[#00f0ff] to-[#00a8ff] text-black text-xs font-black shrink-0 disabled:opacity-60 flex items-center gap-1"
+                >
+                  {isLookingUp ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                  <span>Baca</span>
+                </button>
+              </div>
+
+              {lookupError && (
+                <div className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-2.5 py-1.5">
+                  {lookupError}
+                </div>
+              )}
+
+              {lookupCandidates.length > 0 && (
+                <div className="max-h-52 overflow-y-auto divide-y divide-[#172333] bg-[#060a10] border border-[#1d2e42] rounded-xl">
+                  {lookupCandidates.map((cand) => {
+                    const isIndoCand = cand.region === 'indonesia';
+                    const isPos = (cand.change24h || 0) >= 0;
+                    return (
+                      <button
+                        key={`${cand.region}:${cand.exchange}:${cand.symbol}`}
+                        type="button"
+                        onClick={() => void handleSelectLookupCandidate(cand)}
+                        className="w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left hover:bg-[#111d2b] transition-colors"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <StockLogo symbol={cand.symbol} logoUrl={cand.logoUrl} size={28} />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-xs font-black text-white">{cand.symbol}</span>
+                              <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded font-mono ${isIndoCand ? 'bg-emerald-500/15 text-emerald-300' : 'bg-cyan-500/15 text-cyan-300'}`}>
+                                {cand.exchange}
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-slate-400 truncate max-w-[190px]">
+                              {cand.fullName}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="text-right font-mono shrink-0">
+                          <div className="text-xs font-bold text-white">
+                            {isIndoCand
+                              ? cand.priceIdr > 0 ? `Rp${Math.round(cand.priceIdr).toLocaleString('id-ID')}` : '—'
+                              : cand.priceUsd > 0 ? `$${cand.priceUsd.toFixed(cand.priceUsd < 1 ? 4 : 2)}` : '—'}
+                          </div>
+                          {cand.priceUsd > 0 && (
+                            <div className={`text-[10px] font-bold ${isPos ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
+                              {isPos ? '+' : ''}{Number(cand.change24h || 0).toFixed(2)}%
+                            </div>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Live Market Chart Preview */}
+              {(previewCandles.length > 0 || isLoadingPreviewChart || customForm.symbol) && (
+                <div className="bg-[#060a10] border border-[#1a293b] rounded-xl p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <StockLogo symbol={customForm.symbol || '?'} logoUrl={customForm.logoUrl.trim() || undefined} size={26} />
+                      <div className="min-w-0">
+                        <div className="text-xs font-black text-white truncate">
+                          {customForm.symbol || '—'} · {customForm.name || 'Preview Pasar'}
+                        </div>
+                        <div className="text-[10px] text-slate-400 font-mono">
+                          {customForm.region === 'indonesia'
+                            ? `IDX · Rp${(parseFloat(customForm.initialPriceNative) || 0).toLocaleString('id-ID')}`
+                            : `${customForm.exchange || 'US'} · $${Number(customForm.initialPriceNative || 0).toFixed(2)}`}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      {(['15m', '1H', '1D', '1W'] as const).map((tf) => (
+                        <button
+                          key={tf}
+                          type="button"
+                          onClick={() => {
+                            setPreviewTimeframe(tf);
+                            const ySym = customForm.yahooSymbol.trim() || (customForm.region === 'indonesia' && !customForm.symbol.includes('.') ? `${customForm.symbol}.JK` : customForm.symbol);
+                            void loadPreviewChart(customForm.symbol, ySym, customForm.region, tf);
+                          }}
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold font-mono ${
+                            previewTimeframe === tf
+                              ? 'bg-[#00f0ff] text-black'
+                              : 'bg-[#101824] text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {tf}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {isLoadingPreviewChart && previewCandles.length === 0 ? (
+                    <div className="h-20 flex items-center justify-center text-[10px] text-slate-400 gap-1.5">
+                      <RefreshCw className="w-3 h-3 animate-spin" />
+                      <span>Memuat grafik pasar live...</span>
+                    </div>
+                  ) : previewCandles.length >= 2 ? (
+                    (() => {
+                      const closes = previewCandles.map((c) => c.close);
+                      const min = Math.min(...closes);
+                      const max = Math.max(...closes);
+                      const span = Math.max(max - min, min * 0.001, 1e-6);
+                      const w = 360;
+                      const h = 72;
+                      const pts = closes.map((val, idx) => {
+                        const x = (idx / Math.max(1, closes.length - 1)) * w;
+                        const y = h - 6 - ((val - min) / span) * (h - 12);
+                        return `${x.toFixed(1)},${y.toFixed(1)}`;
+                      });
+                      const isUp = closes[closes.length - 1] >= closes[0];
+                      const stroke = isUp ? '#00d182' : '#ff3b69';
+                      const areaPath = `M 0,${h} L ${pts.join(' L ')} L ${w},${h} Z`;
+                      const linePath = `M ${pts.join(' L ')}`;
+                      return (
+                        <div className="relative h-20 w-full">
+                          <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-full overflow-visible" preserveAspectRatio="none">
+                            <defs>
+                              <linearGradient id="stockPreviewGrad" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stopColor={stroke} stopOpacity="0.35" />
+                                <stop offset="100%" stopColor={stroke} stopOpacity="0.02" />
+                              </linearGradient>
+                            </defs>
+                            <path d={areaPath} fill="url(#stockPreviewGrad)" />
+                            <path d={linePath} fill="none" stroke={stroke} strokeWidth="2" strokeLinejoin="round" />
+                          </svg>
+                          <div className="absolute bottom-0 right-1 text-[9px] font-mono text-slate-400">
+                            {previewCandles.length} candle live · Yahoo Finance
+                          </div>
+                        </div>
+                      );
+                    })()
+                  ) : (
+                    <div className="h-12 flex items-center justify-center text-[10px] text-slate-500">
+                      Pilih saham di atas untuk menampilkan grafik pasar langsung.
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-3">

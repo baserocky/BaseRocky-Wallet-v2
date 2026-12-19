@@ -107,15 +107,15 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
   const displayedStocks = useMemo(() => {
     let list = [...stocksList];
 
-    // Category tab filter
+    // Category tab filter (strictly separate Global vs Indonesia IDX)
     if (activeTab === 'favorites') {
       list = list.filter(s => isStockFavorite(s.symbol));
     } else if (activeTab === 'stocks') {
-      list = list.filter(s => s.category === 'stock' || s.category === 'etf');
+      list = list.filter(s => s.region !== 'indonesia' && s.category === 'stock');
     } else if (activeTab === 'indonesia') {
       list = list.filter(s => s.region === 'indonesia');
     } else if (activeTab === 'etfs') {
-      list = list.filter(s => s.category === 'etf');
+      list = list.filter(s => s.region !== 'indonesia' && s.category === 'etf');
     } else if (activeTab === 'commodities') {
       list = list.filter(s => s.category === 'commodity');
     }
@@ -262,7 +262,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
               : 'text-slate-400 hover:text-slate-200'
           }`}
         >
-          <span>{isId ? 'Saham' : 'Stocks'}</span>
+          <span>{isId ? 'Saham Global' : 'Global Stocks'}</span>
           {activeTab === 'stocks' && (
             <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-white rounded-full" />
           )}
@@ -405,95 +405,132 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
         </div>
       </div>
 
-      {/* 5. STOCKS LIST - Exact Visual Replication of Screenshot 1 */}
-      <div className="divide-y divide-[#121924]">
-        {displayedStocks.length > 0 ? (
-          displayedStocks.map(stock => {
-            const isPositive = stock.change24h >= 0;
-            const isIndo = stock.region === 'indonesia';
-            const computedIdr = stock.priceIdr || Math.round(stock.priceUsd * rateIdr);
+      {/* 5. STOCKS LIST - Strictly Separated Global (USD) vs Indonesia (IDX / IDR) */}
+      {(() => {
+        const renderStockRow = (stock: StockAsset, regionMode: 'global' | 'indonesia') => {
+          const isPositive = stock.change24h >= 0;
+          const isIndo = regionMode === 'indonesia' || stock.region === 'indonesia';
+          const computedIdr = stock.priceIdr || Math.round(stock.priceUsd * rateIdr);
 
-            return (
-              <div
-                key={stock.symbol}
-                onClick={() => {
-                  NativeBridge.hapticFeedback('light');
-                  setSelectedStock(stock);
-                }}
-                className="py-3 px-2 flex items-center justify-between hover:bg-[#0f1622] rounded-2xl transition-colors cursor-pointer group"
-              >
-                {/* Left: Logo + Symbol + 24x7 badge + Name/Volume */}
-                <div className="flex items-center gap-3 min-w-0">
-                  <StockLogo symbol={stock.symbol} logoUrl={stock.logoUrl} size={38} />
+          return (
+            <div
+              key={stock.symbol}
+              onClick={() => {
+                NativeBridge.hapticFeedback('light');
+                setSelectedStock(stock);
+              }}
+              className="py-3 px-2 flex items-center justify-between hover:bg-[#0f1622] rounded-2xl transition-colors cursor-pointer group"
+            >
+              {/* Left: Logo + Symbol + 24x7 badge + Name/Volume */}
+              <div className="flex items-center gap-3 min-w-0">
+                <StockLogo symbol={stock.symbol} logoUrl={stock.logoUrl} size={38} />
 
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-sm font-extrabold text-white group-hover:text-[#00f0ff] transition-colors">
-                        {stock.symbol}
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm font-extrabold text-white group-hover:text-[#00f0ff] transition-colors">
+                      {stock.symbol}
+                    </span>
+
+                    {isIndo && (
+                      <span className="text-[10px] font-bold text-slate-400 font-mono shrink-0">
+                        · IDX
                       </span>
+                    )}
 
-                      {isIndo && (
-                        <span className="text-[10px] font-bold text-slate-400 font-mono shrink-0">
-                          · IDX
-                        </span>
-                      )}
-
-                      {/* 24x7 Badge */}
-                      {stock.is24x7 && (
-                        <span className="flex items-center gap-0.5 text-[9px] font-bold text-[#00e5ff] bg-[#00e5ff]/10 px-1 py-0.2 rounded font-mono shrink-0">
-                          <Clock className="w-2.5 h-2.5" />
-                          <span>24x7</span>
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="text-[11px] text-slate-400 font-sans flex items-center gap-1 mt-0.5">
-                      <span className="truncate max-w-[130px]">{stock.name}</span>
-                      <span className="text-slate-600">|</span>
-                      {isIndo && activeTab !== 'indonesia' ? (
-                        <span className="font-mono text-slate-300 tabular-nums shrink-0">
-                          Rp{computedIdr.toLocaleString('id-ID')}
-                        </span>
-                      ) : (
-                        <span className="font-mono text-slate-400 tabular-nums">{stock.volume24h}</span>
-                      )}
-                    </div>
+                    {/* 24x7 Badge */}
+                    {stock.is24x7 && (
+                      <span className="flex items-center gap-0.5 text-[9px] font-bold text-[#00e5ff] bg-[#00e5ff]/10 px-1 py-0.2 rounded font-mono shrink-0">
+                        <Clock className="w-2.5 h-2.5" />
+                        <span>24x7</span>
+                      </span>
+                    )}
                   </div>
-                </div>
 
-                {/* Right: Last Price + 24h Change */}
-                <div className="text-right shrink-0 min-w-[92px] tabular-nums">
-                  <div className="text-sm font-bold font-mono text-white tabular-nums">
-                    <LivePriceFlash price={stock.priceUsd} resetKey={stock.symbol}>
-                      {activeTab === 'indonesia' && isIndo
-                        ? `Rp${computedIdr.toLocaleString('id-ID')}`
-                        : `$${formatStockUsd(stock.priceUsd)}`}
-                    </LivePriceFlash>
-                  </div>
-                  <div
-                    className={`text-xs font-bold font-mono mt-0.5 tabular-nums ${
-                      isPositive ? 'text-[#00d182]' : 'text-[#ff3b69]'
-                    }`}
-                  >
-                    <LivePriceFlash price={stock.priceUsd} resetKey={stock.symbol}>
-                      {isPositive ? '+' : ''}{Number(stock.change24h || 0).toFixed(2)}%
-                    </LivePriceFlash>
+                  <div className="text-[11px] text-slate-400 font-sans flex items-center gap-1 mt-0.5">
+                    <span className="truncate max-w-[130px]">{stock.name}</span>
+                    <span className="text-slate-600">|</span>
+                    <span className="font-mono text-slate-400 tabular-nums">{stock.volume24h}</span>
                   </div>
                 </div>
               </div>
-            );
-          })
-        ) : (
-          <div className="py-12 text-center text-xs text-slate-500 space-y-2">
-            <p>{isId ? 'Tidak ada saham yang cocok dengan filter.' : 'No stocks matched your filter.'}</p>
-            {activeTab === 'favorites' && (
-              <p className="text-[11px] text-slate-600">
-                {isId ? 'Tekan ikon bintang ⭐ pada detail saham untuk menambahkannya ke favorit.' : 'Tap star ⭐ icon on any stock to add to favorites.'}
-              </p>
+
+              {/* Right: Last Price + 24h Change */}
+              <div className="text-right shrink-0 min-w-[92px] tabular-nums">
+                <div className="text-sm font-bold font-mono text-white tabular-nums">
+                  <LivePriceFlash price={isIndo ? computedIdr : stock.priceUsd} resetKey={stock.symbol}>
+                    {isIndo
+                      ? `Rp${computedIdr.toLocaleString('id-ID')}`
+                      : `$${formatStockUsd(stock.priceUsd)}`}
+                  </LivePriceFlash>
+                </div>
+                <div
+                  className={`text-xs font-bold font-mono mt-0.5 tabular-nums ${
+                    isPositive ? 'text-[#00d182]' : 'text-[#ff3b69]'
+                  }`}
+                >
+                  <LivePriceFlash price={isIndo ? computedIdr : stock.priceUsd} resetKey={stock.symbol}>
+                    {isPositive ? '+' : ''}{Number(stock.change24h || 0).toFixed(2)}%
+                  </LivePriceFlash>
+                </div>
+              </div>
+            </div>
+          );
+        };
+
+        if (displayedStocks.length === 0) {
+          return (
+            <div className="py-12 text-center text-xs text-slate-500 space-y-2">
+              <p>{isId ? 'Tidak ada saham yang cocok dengan filter.' : 'No stocks matched your filter.'}</p>
+              {activeTab === 'favorites' && (
+                <p className="text-[11px] text-slate-600">
+                  {isId ? 'Tekan ikon bintang pada detail saham untuk menambahkannya ke favorit.' : 'Tap the star icon on any stock to add to favorites.'}
+                </p>
+              )}
+            </div>
+          );
+        }
+
+        if (activeTab === 'favorites') {
+          const favGlobal = displayedStocks.filter(s => s.region !== 'indonesia');
+          const favIndo = displayedStocks.filter(s => s.region === 'indonesia');
+
+          return (
+            <div className="space-y-4">
+              {favGlobal.length > 0 && (
+                <div>
+                  <div className="flex items-center justify-between px-2 py-1.5 text-[11px] font-bold text-slate-400 uppercase tracking-wider border-b border-[#141d29]">
+                    <span>{isId ? 'Saham Global (USD)' : 'Global Stocks (USD)'}</span>
+                    <span className="font-mono text-slate-500">{favGlobal.length}</span>
+                  </div>
+                  <div className="divide-y divide-[#121924]">
+                    {favGlobal.map(stock => renderStockRow(stock, 'global'))}
+                  </div>
+                </div>
+              )}
+
+              {favIndo.length > 0 && (
+                <div>
+                  <div className="flex items-center justify-between px-2 py-1.5 text-[11px] font-bold text-slate-400 uppercase tracking-wider border-b border-[#141d29]">
+                    <span>{isId ? 'Saham Indonesia (IDX / IDR)' : 'Indonesia Stocks (IDX / IDR)'}</span>
+                    <span className="font-mono text-slate-500">{favIndo.length}</span>
+                  </div>
+                  <div className="divide-y divide-[#121924]">
+                    {favIndo.map(stock => renderStockRow(stock, 'indonesia'))}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        }
+
+        return (
+          <div className="divide-y divide-[#121924]">
+            {displayedStocks.map(stock =>
+              renderStockRow(stock, activeTab === 'indonesia' ? 'indonesia' : 'global')
             )}
           </div>
-        )}
-      </div>
+        );
+      })()}
 
       {/* 6. STOCK DETAIL & TRADING MODAL */}
       {selectedStock && (

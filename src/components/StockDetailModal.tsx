@@ -310,12 +310,14 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
               </div>
 
               {/* Stock Switcher Dropdown */}
-              {isStockDropdownOpen && (
-                <div className="absolute left-0 top-full mt-1.5 w-60 bg-[#0d1420] border border-[#1f2d40] rounded-2xl p-1.5 shadow-2xl z-30 max-h-64 overflow-y-auto custom-scrollbar">
-                  <div className="text-[10px] font-bold text-slate-400 px-2.5 py-1 uppercase tracking-wider">
-                    {isId ? 'Pilih Saham Lain' : 'Select Other Stock'}
-                  </div>
-                  {allStocks.map(s => (
+              {isStockDropdownOpen && (() => {
+                const usdIdr = getStockMarketUsdIdrRate();
+                const globalStocks = allStocks.filter(s => s.region !== 'indonesia');
+                const indoStocks = allStocks.filter(s => s.region === 'indonesia');
+
+                const renderSwitcherItem = (s: StockAsset, isIndo: boolean) => {
+                  const idrPrice = s.priceIdr || Math.round(s.priceUsd * usdIdr);
+                  return (
                     <button
                       key={s.symbol}
                       type="button"
@@ -329,20 +331,49 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
                         s.symbol === currentStock.symbol ? 'bg-[#1a2536] text-[#00f0ff]' : 'hover:bg-[#151e2b] text-white'
                       }`}
                     >
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
                         <StockLogo symbol={s.symbol} logoUrl={s.logoUrl} size={20} />
-                        <div>
-                          <div className="text-xs font-bold">{s.symbol}</div>
-                          <div className="text-[9px] text-slate-400 truncate max-w-[100px]">{s.name}</div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold flex items-center gap-1">
+                            <span>{s.symbol}</span>
+                            {isIndo && <span className="text-[9px] font-mono text-slate-400">IDX</span>}
+                          </div>
+                          <div className="text-[9px] text-slate-400 truncate max-w-[96px]">{s.name}</div>
                         </div>
                       </div>
-                      <div className="text-right font-mono text-xs font-semibold">
-                        ${formatStockUsd(s.priceUsd)}
+                      <div className="text-right font-mono text-xs font-semibold shrink-0 tabular-nums">
+                        {isIndo ? `Rp${idrPrice.toLocaleString('id-ID')}` : `$${formatStockUsd(s.priceUsd)}`}
                       </div>
                     </button>
-                  ))}
-                </div>
-              )}
+                  );
+                };
+
+                return (
+                  <div className="absolute left-0 top-full mt-1.5 w-64 bg-[#0d1420] border border-[#1f2d40] rounded-2xl p-1.5 shadow-2xl z-30 max-h-72 overflow-y-auto custom-scrollbar space-y-2">
+                    {globalStocks.length > 0 && (
+                      <div>
+                        <div className="text-[10px] font-bold text-slate-400 px-2.5 py-1 uppercase tracking-wider border-b border-[#182230] mb-1">
+                          {isId ? 'Saham Global (USD)' : 'Global Stocks (USD)'}
+                        </div>
+                        <div className="space-y-0.5">
+                          {globalStocks.map(s => renderSwitcherItem(s, false))}
+                        </div>
+                      </div>
+                    )}
+
+                    {indoStocks.length > 0 && (
+                      <div>
+                        <div className="text-[10px] font-bold text-slate-400 px-2.5 py-1 uppercase tracking-wider border-b border-[#182230] mb-1">
+                          {isId ? 'Saham Indonesia (IDX)' : 'Indonesia Stocks (IDX)'}
+                        </div>
+                        <div className="space-y-0.5">
+                          {indoStocks.map(s => renderSwitcherItem(s, true))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           </div>
 

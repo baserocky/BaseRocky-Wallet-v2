@@ -2001,3 +2001,288 @@ export function buildUpdatedStockModeConfig(
   };
 }
 
+export interface StockChartPreviewCandle {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export interface StockLookupCandidate {
+  symbol: string;
+  yahooSymbol: string;
+  exchange: string;
+  region: 'global' | 'indonesia';
+  name: string;
+  fullName: string;
+  category: 'stock' | 'etf' | 'commodity';
+  currency: 'USD' | 'IDR';
+  priceUsd: number;
+  priceIdr: number;
+  change24h: number;
+  volumeRawUsd?: number;
+  volume24h?: string;
+  marketCap?: string;
+  tvSlug?: string;
+  logoUrl?: string;
+}
+
+export interface StockLookupDetail extends StockLookupCandidate {
+  changeUsd: number;
+  high24h: number;
+  low24h: number;
+  week52High: number;
+  week52Low: number;
+  sharesOutstanding?: string;
+  peRatio?: number;
+  eps?: number;
+  dividendYield?: string;
+  beta?: number;
+  candles: StockChartPreviewCandle[];
+}
+
+export function isValidSafeLogoUrl(rawUrl: string): boolean {
+  const val = String(rawUrl || '').trim();
+  if (!val) return true;
+  if (val.startsWith('/api/stock-logo/')) return true;
+  if (/^data:image\/(png|jpe?g|webp|gif|svg\+xml);base64,/i.test(val)) return true;
+  try {
+    const parsed = new URL(val);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export async function lookupStocksFromMarket(
+  query: string,
+  region: 'all' | 'global' | 'indonesia' = 'all'
+): Promise<{ candidates: StockLookupCandidate[]; usdIdrRate: number }> {
+  const q = String(query || '').trim().slice(0, 48);
+  const currentFx = getStockMarketUsdIdrRate();
+  if (!q) return { candidates: [], usdIdrRate: currentFx };
+
+  if (isServerRpcProxyAvailable()) {
+    try {
+      const url = `/api/stocks/lookup?q=${encodeURIComponent(q)}&region=${encodeURIComponent(region)}`;
+      const res = await fetch(url, {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(7000)
+      });
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (res.ok && ct.includes('application/json')) {
+        const data = await res.json();
+        if (data?.success && Array.isArray(data.candidates)) {
+          if (typeof data.usdIdrRate === 'number' && data.usdIdrRate > 1000) {
+            liveUsdIdrRate = data.usdIdrRate;
+          }
+          return {
+            candidates: data.candidates,
+            usdIdrRate: typeof data.usdIdrRate === 'number' && data.usdIdrRate > 1000 ? data.usdIdrRate : currentFx
+          };
+        }
+      }
+    } catch {
+      // Fallback to direct client TradingView search below
+    }
+  }
+
+  // Client-side fallback (for offline / Android APK)
+  try {
+    const countryParam = region === 'indonesia' ? '&country=ID' : '';
+    const [fxRate, tvRes] = await Promise.all([
+      fetchLiveUsdIdrRateClient(),
+      fetch(
+        `https://symbol-search.tradingview.com/symbol_search/v3/?text=${encodeURIComponent(q)}&hl=0&lang=en&domain=production${countryParam}`,
+        { signal: AbortSignal.timeout(5000) }
+      ).catch(() => null)
+    ]);
+    if (!tvRes || !tvRes.ok) return { candidates: [], usdIdrRate: fxRate };
+    const tvJson = await tvRes.json();
+    const allowedGlobal = new Set(['NASDAQ', 'NYSE', 'AMEX', 'ARCA', 'BATS', 'CBOE']);
+    const list: StockLookupCandidate[] = [];
+    const seen = new Set<string>();
+    for (const item of tvJson?.symbols || []) {
+      const t = String(item?.type || '').toLowerCase();
+      if (['crypto', 'forex', 'bond', 'index', 'cfd'].includes(t)) continue;
+      const sym = String(item?.symbol || '').replace(/<[^>]+>/g, '').toUpperCase().replace(/[^A-Z0-9._-]/g, '').trim();
+      const ex = String(item?.exchange || '').toUpperCase().trim();
+      const isIndo = ex === 'IDX' || String(item?.country || '').toUpperCase() === 'ID';
+      if (!sym || sym.length > 12) continue;
+      if (region === 'indonesia' && !isIndo) continue;
+      if (region === 'global' && (isIndo || !allowedGlobal.has(ex))) continue;
+      if (!isIndo && !allowedGlobal.has(ex)) continue;
+      const key = `${isIndo ? 'ID' : 'GL'}:${sym}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const fullName = String(item?.description || sym).replace(/<[^>]+>/g, '').trim();
+      const cleanName = fullName
+        .replace(/\b(Tbk\.?|PT\.?|Inc\.?|Corp\.?|Corporation|Ltd\.?|Limited|PLC|N\.V\.?|S\.A\.?)\b/gi, '')
+        .replace(/,\s*$/g, '')
+        .replace(/\s{2,}/g, ' ')
+        .trim() || fullName;
+      const tvSlug = typeof item?.logoid === 'string' ? item.logoid.trim() : '';
+      list.push({
+        symbol: sym,
+        yahooSymbol: isIndo ? `${sym}.JK` : sym,
+        exchange: isIndo ? 'IDX' : ex,
+        region: isIndo ? 'indonesia' : 'global',
+        name: cleanName,
+        fullName,
+        category: t.includes('etf') || t.includes('fund') ? 'etf' : 'stock',
+        currency: isIndo ? 'IDR' : 'USD',
+        priceUsd: 0,
+        priceIdr: 0,
+        change24h: 0,
+        ...(tvSlug ? { tvSlug, logoUrl: buildTradingViewLogoUrl(tvSlug) } : {})
+      });
+      if (list.length >= 10) break;
+    }
+
+    if (list.length > 0) {
+      const scanRes = await fetch('https://scanner.tradingview.com/global/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify({
+          symbols: { tickers: list.map((c) => `${c.exchange}:${c.symbol}`) },
+          columns: ['name', 'close', 'change', 'volume', 'logoid', 'currency', 'market_cap_basic']
+        }),
+        signal: AbortSignal.timeout(5000)
+      }).catch(() => null);
+      if (scanRes && scanRes.ok) {
+        const sj = await scanRes.json();
+        const byFull = new Map<string, any[]>();
+        (sj?.data || []).forEach((row: any) => {
+          if (row?.s && Array.isArray(row?.d)) byFull.set(String(row.s).toUpperCase(), row.d);
+        });
+        list.forEach((c) => {
+          const d = byFull.get(`${c.exchange}:${c.symbol}`.toUpperCase());
+          if (!d) return;
+          const isIdr = c.region === 'indonesia' || String(d[5] || '').toUpperCase() === 'IDR';
+          const closeNative = Number(d[1] || 0);
+          if (closeNative > 0) {
+            const pUsd = isIdr ? closeNative / fxRate : closeNative;
+            c.priceUsd = roundStockPrice(pUsd);
+            c.priceIdr = isIdr ? Math.round(closeNative) : Math.round(pUsd * fxRate);
+          }
+          if (Number.isFinite(Number(d[2]))) c.change24h = Number(Number(d[2]).toFixed(2));
+          const volUsd = Number(d[3] || 0) * (c.priceUsd || 0);
+          if (volUsd > 0) {
+            c.volumeRawUsd = Math.round(volUsd);
+            c.volume24h = formatCompactVolumeUsd(volUsd);
+          }
+          const slug = c.tvSlug || (typeof d[4] === 'string' ? d[4].trim() : '');
+          if (slug) {
+            c.tvSlug = slug;
+            c.logoUrl = buildTradingViewLogoUrl(slug);
+          }
+          const mc = Number(d[6] || 0);
+          if (mc > 0) {
+            c.marketCap = isIdr
+              ? (mc >= 1e12 ? `Rp${(mc / 1e12).toFixed(2)}T` : `Rp${(mc / 1e9).toFixed(1)}B`)
+              : (mc >= 1e12 ? `$${(mc / 1e12).toFixed(2)}T` : `$${(mc / 1e9).toFixed(2)}B`);
+          }
+        });
+      }
+    }
+    return { candidates: list, usdIdrRate: fxRate };
+  } catch {
+    return { candidates: [], usdIdrRate: currentFx };
+  }
+}
+
+export async function fetchStockLookupDetail(
+  candidate: Pick<StockLookupCandidate, 'symbol' | 'yahooSymbol' | 'region' | 'exchange' | 'tvSlug' | 'name' | 'fullName' | 'category' | 'priceUsd' | 'priceIdr' | 'change24h' | 'volumeRawUsd' | 'volume24h' | 'marketCap' | 'logoUrl'>
+): Promise<StockLookupDetail | null> {
+  if (isServerRpcProxyAvailable()) {
+    try {
+      const qs = new URLSearchParams({
+        detail: '1',
+        symbol: candidate.symbol,
+        yahooSymbol: candidate.yahooSymbol,
+        region: candidate.region,
+        exchange: candidate.exchange,
+        ...(candidate.tvSlug ? { tvSlug: candidate.tvSlug } : {})
+      });
+      const res = await fetch(`/api/stocks/lookup?${qs.toString()}`, {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(8000)
+      });
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (res.ok && ct.includes('application/json')) {
+        const data = await res.json();
+        if (data?.success && data?.detail) {
+          if (typeof data.usdIdrRate === 'number' && data.usdIdrRate > 1000) {
+            liveUsdIdrRate = data.usdIdrRate;
+          }
+          if (data.detail.tvSlug) {
+            cacheResolvedStockLogo(data.detail.symbol, data.detail.tvSlug, true);
+          } else if (data.detail.logoUrl && isValidSafeLogoUrl(data.detail.logoUrl)) {
+            cacheResolvedStockLogo(data.detail.symbol, data.detail.logoUrl, false);
+          }
+          return data.detail as StockLookupDetail;
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+
+  // Fallback object if offline/proxy unreachable
+  const fx = getStockMarketUsdIdrRate();
+  const isIndo = candidate.region === 'indonesia';
+  const priceUsd = candidate.priceUsd > 0 ? candidate.priceUsd : (candidate.priceIdr > 0 ? roundStockPrice(candidate.priceIdr / fx) : 0);
+  const priceIdr = isIndo ? (candidate.priceIdr || Math.round(priceUsd * fx)) : Math.round(priceUsd * fx);
+  if (priceUsd <= 0 && priceIdr <= 0) return null;
+  return {
+    ...candidate,
+    currency: isIndo ? 'IDR' : 'USD',
+    priceUsd,
+    priceIdr,
+    changeUsd: Number(((priceUsd * (candidate.change24h || 0)) / 100).toFixed(priceUsd < 1 ? 4 : 2)),
+    high24h: roundStockPrice(priceUsd * 1.02),
+    low24h: roundStockPrice(priceUsd * 0.98),
+    week52High: roundStockPrice(priceUsd * 1.25),
+    week52Low: roundStockPrice(priceUsd * 0.75),
+    candles: []
+  };
+}
+
+export async function fetchStockChartPreview(
+  symbol: string,
+  yahooSymbol: string,
+  region: 'global' | 'indonesia',
+  timeframe: '1m' | '15m' | '1H' | '1D' | '1W' = '1D'
+): Promise<StockChartPreviewCandle[]> {
+  if (!isServerRpcProxyAvailable()) return [];
+  try {
+    const qs = new URLSearchParams({
+      timeframe,
+      yahooSymbol,
+      region
+    });
+    const res = await fetch(`/api/stocks/chart/${encodeURIComponent(symbol)}?${qs.toString()}`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(7000)
+    });
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    if (res.ok && ct.includes('application/json')) {
+      const data = await res.json();
+      if (data?.success && Array.isArray(data.candles)) {
+        return data.candles
+          .map((c: any) => ({
+            time: Number(c.time),
+            open: Number(c.open),
+            high: Number(c.high),
+            low: Number(c.low),
+            close: Number(c.close),
+            volume: Number(c.volume || 0)
+          }))
+          .filter((c: StockChartPreviewCandle) => Number.isFinite(c.close) && c.close > 0);
+      }
+    }
+  } catch {}
+  return [];
+}

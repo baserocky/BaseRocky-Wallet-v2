@@ -7238,7 +7238,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const rawNext = Math.max(0, currentVal + amountChange);
     const newVal =
       upperSym === 'IDR'
-        ? rawNext.toFixed(2)
+        ? String(Math.round(rawNext))
         : formatAdjustedTokenBalance(rawNext, upperSym);
 
     saveAccountTokenBalance(normTarget, networkId, tokenSymbol, newVal, true);
@@ -7262,14 +7262,21 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
     }
 
+    try {
+      window.dispatchEvent(new CustomEvent('baserocky_balances_updated', {
+        detail: { account: normTarget, networkId: normNet, symbol: upperSym, balance: newVal }
+      }));
+    } catch {}
+
     // Create honest deposit transaction record (No fake on-chain claims!)
+    const displayAmtChange = upperSym === 'IDR' ? Math.round(amountChange) : amountChange;
     const refCode = refId || `SETT-${Date.now().toString(36).toUpperCase()}`;
     const newTxRecord: TransactionRecord = {
       id: `tx_${Date.now()}`,
       hash: refCode,
       from: settlementType === 'gateway_qris' ? 'QRIS Payment Gateway' : 'BaseRocky Treasury / Admin',
       to: targetAddress || (activeAccount?.address || '0xd6192B73428905206981248900800bB435'),
-      amount: `${amountChange > 0 ? '+' : ''}${amountChange} ${tokenSymbol}`,
+      amount: `${displayAmtChange > 0 ? '+' : ''}${displayAmtChange} ${tokenSymbol}`,
       symbol: tokenSymbol,
       type: 'receive',
       status: 'confirmed',

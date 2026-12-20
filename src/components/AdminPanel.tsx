@@ -296,6 +296,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     futuresConfig,
     updateFuturesConfig,
     tokens,
+    livePrices,
     customTokens,
     addCustomToken,
     deleteCustomToken,
@@ -2930,7 +2931,61 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [injectTokenSymbol, setInjectTokenSymbol] = useState<string>('USDT');
   const [injectAmount, setInjectAmount] = useState<string>('100');
   const [injectReason, setInjectReason] = useState<string>('Developer Deposit Test');
+  const [injectAutoConvertIdr, setInjectAutoConvertIdr] = useState<boolean>(true);
   const [injectSuccess, setInjectSuccess] = useState<boolean>(false);
+
+  const INJECT_FALLBACK_USD_PRICES: Record<string, number> = {
+    USDT: 1,
+    USDC: 1,
+    DAI: 1,
+    ETH: 2680,
+    BTC: 95000,
+    BNB: 740,
+    SOL: 175,
+    TRX: 0.25,
+    BROCK: 0.00045,
+    KONG: 0.001,
+    MATIC: 0.5,
+    POL: 0.5,
+    AVAX: 35,
+    ARB: 0.8
+  };
+
+  const normalizedInjectSym = (injectTokenSymbol || '').trim().toUpperCase();
+  const isInjectDirectIdr = normalizedInjectSym === 'IDR';
+  const willConvertInjectToIdr = injectAutoConvertIdr || isInjectDirectIdr;
+  const injectIdrRate =
+    Number(qrisConfig?.exchangeRateIdrPerUsd) > 10000
+      ? Number(qrisConfig.exchangeRateIdrPerUsd)
+      : 16350;
+  const resolveInjectTokenUsdPrice = (sym: string): number => {
+    const clean = (sym || '').trim().toUpperCase();
+    if (!clean) return 0;
+    if (clean === 'IDR') return 1 / injectIdrRate;
+    if (clean === 'USDT' || clean === 'USDC' || clean === 'DAI') return 1;
+    const live = Number(livePrices?.[clean]?.priceUsd);
+    if (Number.isFinite(live) && live > 0) return live;
+    const tokMatch = (tokens || []).find(
+      t => t.symbol.toUpperCase() === clean && Number(t.priceUsd) > 0
+    );
+    if (tokMatch) return Number(tokMatch.priceUsd);
+    const loanPrice = Number(getLoanAssetPriceUsd?.(clean as any));
+    if (Number.isFinite(loanPrice) && loanPrice > 0) return loanPrice;
+    return INJECT_FALLBACK_USD_PRICES[clean] || 0;
+  };
+  const injectTokenUsdPrice = resolveInjectTokenUsdPrice(normalizedInjectSym);
+  const injectNumericAmount = parseFloat(injectAmount);
+  const injectValidAmount = Number.isFinite(injectNumericAmount) && injectNumericAmount > 0;
+  const injectUsdTotal = injectValidAmount
+    ? isInjectDirectIdr
+      ? injectNumericAmount / injectIdrRate
+      : injectNumericAmount * injectTokenUsdPrice
+    : 0;
+  const injectConvertedIdr = injectValidAmount
+    ? isInjectDirectIdr
+      ? Math.round(injectNumericAmount)
+      : Math.round(injectUsdTotal * injectIdrRate)
+    : 0;
 
   // --- DApps Management & Listing state ---
   const [customDAppsList, setCustomDAppsList] = useState<DAppItem[]>([]);
@@ -4513,42 +4568,75 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
   const handleExecuteInjectBalance = async (targetOverride?: string) => {
     const target = targetOverride || injectAddress;
-    if (!target || !injectAmount || parseFloat(injectAmount) <= 0) {
+    if (!target || !injectValidAmount || !normalizedInjectSym) {
       showToast({
         type: 'error',
         title: 'Input Tidak Valid',
-        message: 'Masukkan alamat penerima dan jumlah yang valid.'
+        message: 'Masukkan alamat penerima, simbol token, dan jumlah yang valid.'
       });
       return;
     }
 
+    if (willConvertInjectToIdr && injectConvertedIdr <= 0) {
+      showToast({
+        type: 'error',
+        title: 'Harga Token Tidak Ditemukan',
+        message: `Harga USD untuk ${normalizedInjectSym} belum tersedia untuk dikonversi ke IDR. Pilih token lain atau matikan auto-convert.`
+      });
+      return;
+    }
+
+    const targetNet: NetworkId = willConvertInjectToIdr ? 'base-mainnet' : injectNetwork;
+    const targetSym = willConvertInjectToIdr ? 'IDR' : normalizedInjectSym;
+    const targetAmt = willConvertInjectToIdr ? injectConvertedIdr : injectNumericAmount;
+    const baseNote = (injectReason || 'Developer Balance Adjustment').trim();
+    const finalNote =
+      willConvertInjectToIdr && !isInjectDirectIdr
+        ? `${baseNote} (Auto-convert ${injectNumericAmount} ${normalizedInjectSym} → Rp ${injectConvertedIdr.toLocaleString('id-ID')}, kurs Rp ${injectIdrRate.toLocaleString('id-ID')}/USD)`
+        : baseNote;
+
     NativeBridge.hapticFeedback('success');
     await manualAdjustUserBalance(
       target.trim(),
-      injectNetwork,
-      injectTokenSymbol,
-      parseFloat(injectAmount),
-      injectReason
+      targetNet,
+      targetSym,
+      targetAmt,
+      finalNote
     );
 
-    await refreshBalances(true, target.trim(), injectNetwork);
+    if (!willConvertInjectToIdr) {
+      await refreshBalances(true, target.trim(), targetNet);
+    }
 
     setInjectSuccess(true);
     confetti({ particleCount: 70, spread: 80, origin: { y: 0.5 } });
     showToast({
       type: 'success',
-      title: 'Saldo Berhasil Ditambahkan!',
-      message: `+${injectAmount} ${injectTokenSymbol} (${injectNetwork}) berhasil ditransfer ke ${formatAddress(target)}.`
+      title: willConvertInjectToIdr ? 'Saldo Rupiah Berhasil Ditambahkan!' : 'Saldo Berhasil Ditambahkan!',
+      message: willConvertInjectToIdr
+        ? isInjectDirectIdr
+          ? `+Rp ${targetAmt.toLocaleString('id-ID')} masuk ke Rupiah Balance ${formatAddress(target)}.`
+          : `${injectNumericAmount} ${normalizedInjectSym} otomatis dikonversi → +Rp ${targetAmt.toLocaleString('id-ID')} masuk ke Rupiah Balance ${formatAddress(target)}.`
+        : `+${targetAmt} ${targetSym} (${targetNet}) berhasil ditransfer ke ${formatAddress(target)}.`
     });
     setTimeout(() => setInjectSuccess(false), 3000);
   };
 
   const handleInjectBothWallets = async () => {
-    if (!injectAmount || parseFloat(injectAmount) <= 0) {
+    if (!injectValidAmount || !normalizedInjectSym) {
       showToast({
         type: 'error',
         title: 'Input Tidak Valid',
-        message: 'Masukkan jumlah saldo yang valid.'
+        message: 'Masukkan simbol token dan jumlah saldo yang valid.'
+      });
+      return;
+    }
+
+    if (willConvertInjectToIdr && injectConvertedIdr <= 0) {
+      showToast({
+        type: 'error',
+        title: 'Harga Token Tidak Ditemukan',
+        message: `Harga USD untuk ${normalizedInjectSym} belum tersedia untuk dikonversi ke IDR. Pilih token lain atau matikan auto-convert.`
       });
       return;
     }
@@ -4563,27 +4651,42 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       return;
     }
 
+    const targetNet: NetworkId = willConvertInjectToIdr ? 'base-mainnet' : injectNetwork;
+    const targetSym = willConvertInjectToIdr ? 'IDR' : normalizedInjectSym;
+    const targetAmt = willConvertInjectToIdr ? injectConvertedIdr : injectNumericAmount;
+    const baseNote = `${(injectReason || 'Developer Balance Adjustment').trim()} (Multi-Wallet Sync)`;
+    const finalNote =
+      willConvertInjectToIdr && !isInjectDirectIdr
+        ? `${baseNote} (Auto-convert ${injectNumericAmount} ${normalizedInjectSym} → Rp ${injectConvertedIdr.toLocaleString('id-ID')}, kurs Rp ${injectIdrRate.toLocaleString('id-ID')}/USD)`
+        : baseNote;
+
     NativeBridge.hapticFeedback('success');
     for (const acc of walletList) {
       if (acc.address) {
         await manualAdjustUserBalance(
           acc.address,
-          injectNetwork,
-          injectTokenSymbol,
-          parseFloat(injectAmount),
-          `${injectReason} (Multi-Wallet Sync)`
+          targetNet,
+          targetSym,
+          targetAmt,
+          finalNote
         );
       }
     }
 
-    await refreshBalances(true, undefined, injectNetwork);
+    if (!willConvertInjectToIdr) {
+      await refreshBalances(true, undefined, targetNet);
+    }
 
     setInjectSuccess(true);
     confetti({ particleCount: 80, spread: 90, origin: { y: 0.5 } });
     showToast({
       type: 'success',
-      title: 'Saldo Berhasil Diinjeksi ke Semua Akun!',
-      message: `+${injectAmount} ${injectTokenSymbol} (${injectNetwork}) berhasil disalurkan ke ${walletList.length} dompet (Wallet A & Wallet B).`
+      title: willConvertInjectToIdr ? 'Saldo Rupiah Berhasil Diinjeksi ke Semua Akun!' : 'Saldo Berhasil Diinjeksi ke Semua Akun!',
+      message: willConvertInjectToIdr
+        ? isInjectDirectIdr
+          ? `+Rp ${targetAmt.toLocaleString('id-ID')} masuk ke Rupiah Balance ${walletList.length} dompet.`
+          : `${injectNumericAmount} ${normalizedInjectSym} → +Rp ${targetAmt.toLocaleString('id-ID')} masuk ke Rupiah Balance ${walletList.length} dompet.`
+        : `+${targetAmt} ${targetSym} (${targetNet}) berhasil disalurkan ke ${walletList.length} dompet (Wallet A & Wallet B).`
     });
     setTimeout(() => setInjectSuccess(false), 3000);
   };
@@ -12638,6 +12741,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     const isActive = activeAccount?.id === acc.id || activeAccount?.address.toLowerCase() === acc.address.toLowerCase();
                     const label = idx === 0 ? 'Wallet A (Utama)' : idx === 1 ? 'Wallet B (Secondary)' : `Wallet ${String.fromCharCode(65 + idx)}`;
                     const curBalances = getAccountBalances ? getAccountBalances(acc.address, injectNetwork) : {};
+                    const baseBalances = getAccountBalances ? getAccountBalances(acc.address, 'base-mainnet') : {};
+                    const idrNum = Math.max(
+                      parseFloat(String(baseBalances['IDR'] ?? baseBalances['idr'] ?? '0').replace(/,/g, '')) || 0,
+                      parseFloat(String(curBalances['IDR'] ?? curBalances['idr'] ?? '0').replace(/,/g, '')) || 0
+                    );
                     const usdtBal = curBalances['USDT'] || '0.00';
                     const ethBal = curBalances['ETH'] || '0.00';
                     const brockBal = curBalances['BROCK'] || '0.00';
@@ -12645,28 +12753,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     return (
                       <div
                         key={acc.id || acc.address}
-                        className={`p-3 rounded-xl border transition-all ${
+                        className={`p-3 rounded-xl border transition-all min-w-0 ${
                           isSelected
                             ? 'bg-[#00f0ff]/10 border-[#00f0ff]/50 ring-1 ring-[#00f0ff]/30'
                             : 'bg-[#0c1117] border-[#1e2736] hover:border-slate-600'
                         }`}
                       >
-                        <div className="flex items-center justify-between mb-1.5">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-xs font-bold text-white">{label}</span>
+                        <div className="flex items-center justify-between gap-2 mb-1.5 min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-xs font-bold text-white truncate">{label}</span>
                             {isActive && (
-                              <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                              <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 shrink-0">
                                 Aktif di HP ini
                               </span>
                             )}
                           </div>
-                          <span className="text-[10px] font-mono text-slate-400">
+                          <span className="text-[10px] font-mono text-slate-400 shrink-0">
                             {formatAddress(acc.address)}
                           </span>
                         </div>
 
                         {/* Live Balances Display for this Account */}
-                        <div className="grid grid-cols-3 gap-1 py-1.5 px-2 bg-[#141a24] rounded-lg border border-[#1f2937] text-center my-2">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 py-1.5 px-2 bg-[#141a24] rounded-lg border border-[#1f2937] text-center my-2">
+                          <div>
+                            <div className="text-[9px] text-rose-300">IDR</div>
+                            <div className="text-[11px] font-mono font-bold text-rose-400 truncate">Rp {Math.round(idrNum).toLocaleString('id-ID')}</div>
+                          </div>
                           <div>
                             <div className="text-[9px] text-slate-400">USDT</div>
                             <div className="text-[11px] font-mono font-bold text-emerald-400">{parseFloat(usdtBal).toLocaleString()}</div>
@@ -12786,14 +12898,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                       />
                       {/* Quick Token Pills */}
                       <div className="flex items-center gap-1 flex-wrap">
-                        {['USDT', 'ETH', 'BROCK', 'BTC', 'SOL'].map(tok => (
+                        {['USDT', 'ETH', 'BROCK', 'BTC', 'SOL', 'IDR'].map(tok => (
                           <button
                             key={tok}
                             type="button"
-                            onClick={() => setInjectTokenSymbol(tok)}
+                            onClick={() => {
+                              setInjectTokenSymbol(tok);
+                              if (tok === 'IDR' && (parseFloat(injectAmount) || 0) < 1000) {
+                                setInjectAmount('100000');
+                              } else if (tok !== 'IDR' && normalizedInjectSym === 'IDR' && (parseFloat(injectAmount) || 0) >= 10000) {
+                                setInjectAmount('50');
+                              }
+                            }}
                             className={`px-2 py-0.5 text-[10px] font-bold rounded-md transition-all ${
-                              injectTokenSymbol === tok
-                                ? 'bg-[#00f0ff] text-black'
+                              normalizedInjectSym === tok
+                                ? tok === 'IDR'
+                                  ? 'bg-rose-500 text-white'
+                                  : 'bg-[#00f0ff] text-black'
                                 : 'bg-[#17202d] text-slate-300 hover:bg-[#202d40]'
                             }`}
                           >
@@ -12815,23 +12936,85 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                       />
                       {/* Quick Amount Pills */}
                       <div className="flex items-center gap-1 flex-wrap">
-                        {['50', '100', '500', '1000', '5000'].map(amt => (
+                        {(isInjectDirectIdr
+                          ? ['50000', '100000', '250000', '500000', '1000000']
+                          : ['50', '100', '500', '1000', '5000']
+                        ).map(amt => (
                           <button
                             key={amt}
                             type="button"
                             onClick={() => setInjectAmount(amt)}
                             className={`px-1.5 py-0.5 text-[10px] font-mono rounded-md transition-all ${
                               injectAmount === amt
-                                ? 'bg-[#00f0ff] text-black font-bold'
+                                ? isInjectDirectIdr
+                                  ? 'bg-rose-500 text-white font-bold'
+                                  : 'bg-[#00f0ff] text-black font-bold'
                                 : 'bg-[#17202d] text-slate-300 hover:bg-[#202d40]'
                             }`}
                           >
-                            +{amt}
+                            +{isInjectDirectIdr ? `${Math.round(Number(amt) / 1000)}rb` : amt}
                           </button>
                         ))}
                       </div>
                     </div>
                   </div>
+                </div>
+
+                {/* Auto-Convert to Rupiah Balance (IDR) Toggle & Live Preview */}
+                <div className={`p-3 rounded-xl border space-y-2 transition-all ${
+                  willConvertInjectToIdr
+                    ? 'bg-rose-500/10 border-rose-500/35'
+                    : 'bg-[#0d121a] border-[#212c3d]'
+                }`}>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-500/20 text-rose-400 text-[9px] font-extrabold shrink-0">Rp</span>
+                        <span>Otomatis Convert ke Rupiah Balance (IDR)</span>
+                      </div>
+                      <p className="text-[10px] text-slate-400 mt-0.5">
+                        {isInjectDirectIdr
+                          ? 'Simbol IDR dipilih — saldo langsung masuk ke Rupiah Balance (1:1).'
+                          : willConvertInjectToIdr
+                          ? 'Saldo otomatis dikonversi sesuai kurs aktif & langsung tampil di kartu Rupiah Balance user.'
+                          : 'Nonaktif — saldo dikirim mentah sebagai koin kripto di jaringan terpilih.'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isInjectDirectIdr}
+                      onClick={() => setInjectAutoConvertIdr(v => !v)}
+                      className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors ${
+                        willConvertInjectToIdr ? 'bg-rose-500' : 'bg-slate-700'
+                      } ${isInjectDirectIdr ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
+                      aria-label="Toggle auto convert to Rupiah Balance"
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                          willConvertInjectToIdr ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {willConvertInjectToIdr && (
+                    <div className="pt-2 border-t border-rose-500/20 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <div className="text-slate-300 font-mono">
+                        {isInjectDirectIdr ? (
+                          <span>1:1 Langsung IDR (≈ ${injectUsdTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD)</span>
+                        ) : injectTokenUsdPrice > 0 ? (
+                          <span>
+                            {injectValidAmount ? injectNumericAmount : 0} {normalizedInjectSym} × ${injectTokenUsdPrice.toLocaleString('en-US', { maximumFractionDigits: injectTokenUsdPrice < 0.01 ? 6 : 2 })} × Rp {injectIdrRate.toLocaleString('id-ID')}
+                          </span>
+                        ) : (
+                          <span className="text-amber-400">Harga USD {normalizedInjectSym} belum ditemukan</span>
+                        )}
+                      </div>
+                      <div className="font-mono font-extrabold text-rose-300">
+                        → +Rp {injectConvertedIdr.toLocaleString('id-ID')} IDR
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="space-y-1">
@@ -12849,9 +13032,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                   <button
                     type="button"
                     onClick={() => handleExecuteInjectBalance()}
-                    className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-xl shadow-lg shadow-[#00f0ff]/20 transition-all active:scale-98"
+                    className={`w-full py-3 font-extrabold text-xs rounded-xl shadow-lg transition-all active:scale-98 ${
+                      willConvertInjectToIdr
+                        ? 'bg-gradient-to-r from-rose-500 to-pink-500 hover:from-rose-400 hover:to-pink-400 text-white shadow-rose-500/20'
+                        : 'bg-[#00f0ff] hover:bg-[#00d8e6] text-black shadow-[#00f0ff]/20'
+                    }`}
                   >
-                    {injectSuccess ? '✓ Saldo Berhasil Diinjeksi!' : `Injeksi ke Alamat Terpilih`}
+                    {injectSuccess
+                      ? '✓ Saldo Berhasil Diinjeksi!'
+                      : willConvertInjectToIdr && injectConvertedIdr > 0
+                      ? `Injeksi +Rp ${injectConvertedIdr.toLocaleString('id-ID')} ke Rupiah Balance`
+                      : `Injeksi ke Alamat Terpilih`}
                   </button>
                   <button
                     type="button"

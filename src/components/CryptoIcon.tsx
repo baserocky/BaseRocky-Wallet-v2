@@ -84,6 +84,7 @@ const CORE_CANONICAL_VECTOR_SYMBOLS = new Set([
   'XAUT', 'PAXG', 'GOLD',
   'BROCK', 'ROCKY', 'BASEROCKY',
   'KONG',
+  'IDR',
   'BASE', 'MORPH', 'RH', 'ROBINHOOD', 'LINEA', 'SCROLL', 'SEPOLIA', 'ALL', 'GLOBAL', 'MAIN'
 ]);
 
@@ -774,6 +775,25 @@ const CryptoIconBase: React.FC<CryptoIconProps> = ({
           <svg viewBox="0 0 32 32" className="w-full h-full">
             <circle cx="16" cy="16" r="16" fill="#EF0027" />
             <path d="M7 8L24 11L20 25L7 8ZM10 11L18 21L21 12.5L10 11Z" fill="#FFFFFF" />
+          </svg>
+        );
+
+      case 'IDR':
+        return (
+          <svg viewBox="0 0 32 32" className="w-full h-full">
+            <circle cx="16" cy="16" r="16" fill="#E11D48" />
+            <circle cx="16" cy="16" r="14.5" fill="none" stroke="#FDA4AF" strokeOpacity="0.45" strokeWidth="1" />
+            <text
+              x="16"
+              y="20.5"
+              textAnchor="middle"
+              fill="#FFFFFF"
+              fontSize="12.5"
+              fontWeight="800"
+              fontFamily="ui-sans-serif, system-ui, sans-serif"
+            >
+              Rp
+            </text>
           </svg>
         );
 

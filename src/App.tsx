@@ -92,6 +92,7 @@ const WalletAppContent: React.FC = () => {
   const [showBuyModal, setShowBuyModal] = useState<boolean>(false);
   const [buyDefaultMethod, setBuyDefaultMethod] = useState<'qris' | 'card'>('qris');
   const [buyInitialTradeType, setBuyInitialTradeType] = useState<'buy' | 'sell'>('buy');
+  const [buyInitialAsset, setBuyInitialAsset] = useState<string>('USDT');
   const [showScanModal, setShowScanModal] = useState<boolean>(false);
   const [showReferralCenterModal, setShowReferralCenterModal] = useState<boolean>(false);
   const [showGoogleDriveModal, setShowGoogleDriveModal] = useState<boolean>(false);
@@ -385,9 +386,19 @@ const WalletAppContent: React.FC = () => {
             onOpenReceive={() => setShowReceiveModal(true)}
             onOpenSwap={handleOpenSwap}
             onOpenBuy={() => {
-              setBuyDefaultMethod('card');
+              setBuyDefaultMethod('qris');
+              setBuyInitialTradeType('buy');
+              setBuyInitialAsset('USDT');
               setShowBuyModal(true);
             }}
+            onOpenDepositIdr={() => {
+              setBuyDefaultMethod('qris');
+              setBuyInitialTradeType('buy');
+              setBuyInitialAsset('IDR');
+              setShowBuyModal(true);
+            }}
+            onOpenEarn={() => setShowEarnModal(true)}
+            onOpenLoan={() => setShowLoanModal(true)}
             onOpenDeposit={() => setShowDepositModal(true)}
             onOpenAddToken={() => setShowAddTokenModal(true)}
             onOpenSigner={() => setShowSignatureModal(true)}
@@ -599,9 +610,14 @@ const WalletAppContent: React.FC = () => {
         <BuyModal
           defaultMethod={buyDefaultMethod}
           initialTradeType={buyInitialTradeType}
-          onClose={() => setShowBuyModal(false)}
+          initialAsset={buyInitialAsset}
+          onClose={() => {
+            setShowBuyModal(false);
+            setBuyInitialAsset('USDT');
+          }}
           onOpenP2P={() => {
             setShowBuyModal(false);
+            setBuyInitialAsset('USDT');
             setP2pInitialTab('buy');
             setShowP2PModal(true);
           }}

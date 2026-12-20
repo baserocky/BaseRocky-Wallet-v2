@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useWallet } from '../context/WalletContext';
-import { Token } from '../types';
+import { NetworkId, Token } from '../types';
 import { CryptoIcon } from './CryptoIcon';
 import { NativeBridge } from '../services/nativeBridge';
 import { formatAddress, deriveSolanaAddress } from '../services/crypto';
@@ -11,13 +11,15 @@ import {
   ChevronDown,
   RefreshCw,
   ChevronRight,
-  Wallet,
   Zap,
   ArrowDownLeft,
   ArrowUpRight,
   ArrowUpDown,
   Server,
-  ShieldCheck
+  ShieldCheck,
+  Plus,
+  PiggyBank,
+  Landmark
 } from 'lucide-react';
 import { SolanaNodeModal } from './SolanaNodeModal';
 import { getActiveSolanaNode, getAllSolanaNodes } from '../services/solana';
@@ -38,12 +40,16 @@ interface WalletDashboardProps {
   onSelectTokenDetail?: (token: Token) => void;
   onOpenP2P?: () => void;
   onOpenAiGuardian?: () => void;
+  onOpenDepositIdr?: () => void;
+  onOpenEarn?: () => void;
+  onOpenLoan?: () => void;
 }
 
 export const WalletDashboard: React.FC<WalletDashboardProps> = ({
   onOpenSend,
   onOpenReceive,
   onOpenSwap,
+  onOpenBuy,
   onOpenDeposit,
   onOpenAddToken,
   onOpenSigner,
@@ -51,10 +57,14 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
   onOpenAccountModal,
   onSelectTokenDetail,
   onOpenP2P,
-  onOpenAiGuardian
+  onOpenAiGuardian,
+  onOpenDepositIdr,
+  onOpenEarn,
+  onOpenLoan
 }) => {
   const {
     activeAccount,
+    activeAccountId,
     tokens,
     livePrices,
     totalPortfolioUsd,
@@ -62,6 +72,8 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
     convertCurrency,
     currencySymbol,
     refreshBalances,
+    getAccountBalances,
+    qrisConfig,
     t,
     settings,
     language
@@ -69,6 +81,49 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
   const isId = language === 'id' || settings?.language === 'id';
   const [copied, setCopied] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [idrTick, setIdrTick] = useState(0);
+
+  useEffect(() => {
+    const onBalUpdate = () => setIdrTick(v => v + 1);
+    window.addEventListener('baserocky_balances_updated', onBalUpdate);
+    window.addEventListener('storage', onBalUpdate);
+    return () => {
+      window.removeEventListener('baserocky_balances_updated', onBalUpdate);
+      window.removeEventListener('storage', onBalUpdate);
+    };
+  }, []);
+
+  const idrRate = Number(qrisConfig?.exchangeRateIdrPerUsd) > 0 ? Number(qrisConfig.exchangeRateIdrPerUsd) : 16350;
+
+  const idrWalletBalance = useMemo(() => {
+    const addr = activeAccount?.address || activeAccountId || '';
+    if (!addr) return 0;
+    const candidates: NetworkId[] = Array.from(
+      new Set<NetworkId>([
+        'base-mainnet',
+        ...(settings.activeNetworkId !== 'all' ? [settings.activeNetworkId] : []),
+        'ethereum',
+        'bsc',
+        'solana',
+        'tron'
+      ])
+    );
+    let best = 0;
+    candidates.forEach(netId => {
+      const map = getAccountBalances(addr, netId);
+      const raw = map['IDR'] ?? map['idr'];
+      const parsed = parseFloat(String(raw || '0').replace(/,/g, ''));
+      if (Number.isFinite(parsed) && parsed > best) best = parsed;
+    });
+    const tokMatch = (tokens || []).find(tok => tok?.symbol?.toUpperCase() === 'IDR');
+    if (tokMatch) {
+      const parsedTok = parseFloat(String(tokMatch.balance || '0').replace(/,/g, ''));
+      if (Number.isFinite(parsedTok) && parsedTok > best) best = parsedTok;
+    }
+    return best;
+  }, [activeAccount?.address, activeAccountId, settings.activeNetworkId, getAccountBalances, tokens, idrTick]);
+
+  const idrBalanceUsd = idrRate > 0 ? idrWalletBalance / idrRate : 0;
 
   const displayTotalFormatted = formatCurrency(totalPortfolioUsd || 0);
 
@@ -334,8 +389,90 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
         );
       })()}
 
+      {/* 3c. Dedicated Global Fiat Balance Card: Saldo Rupiah (IDR) */}
+      <div className="bg-gradient-to-br from-[#191521] via-[#141a24] to-[#10151e] border border-rose-500/25 rounded-2xl p-3.5 space-y-2.5 shadow-md">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <CryptoIcon symbol="IDR" size={34} chainBadge="FIAT" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-extrabold text-white truncate">
+                  {isId ? 'Saldo Rupiah (IDR)' : 'Rupiah Balance (IDR)'}
+                </span>
+              </div>
+              <span className="text-[10px] font-mono text-slate-400 block truncate">
+                1 USD ≈ Rp {Math.round(idrRate).toLocaleString('id-ID')}
+              </span>
+            </div>
+          </div>
+
+          <div className="text-right shrink-0">
+            <div className="text-sm font-black text-white font-mono">
+              Rp {Math.round(idrWalletBalance).toLocaleString('id-ID')}
+            </div>
+            <div className="text-[10px] font-mono text-emerald-400">
+              ≈ ${idrBalanceUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-white/5">
+          <button
+            type="button"
+            onClick={() => {
+              NativeBridge.hapticFeedback('medium');
+              if (onOpenDepositIdr) onOpenDepositIdr();
+              else if (onOpenBuy) onOpenBuy();
+              else onOpenDeposit();
+            }}
+            className="py-1.5 px-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 text-rose-200 text-[10px] font-bold flex items-center justify-center gap-1 transition-all active:scale-95 cursor-pointer"
+          >
+            <Plus className="w-3 h-3 shrink-0" />
+            <span className="truncate">{isId ? 'Isi IDR' : 'Top Up'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              NativeBridge.hapticFeedback('light');
+              onOpenP2P?.();
+            }}
+            className="py-1.5 px-1.5 rounded-xl bg-[#182130] hover:bg-[#202c40] border border-[#253247] text-slate-200 text-[10px] font-bold flex items-center justify-center gap-1 transition-all active:scale-95 cursor-pointer"
+          >
+            <ArrowUpDown className="w-3 h-3 text-[#00f0ff] shrink-0" />
+            <span className="truncate">P2P</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              NativeBridge.hapticFeedback('light');
+              if (onOpenEarn) onOpenEarn();
+              else window.dispatchEvent(new CustomEvent('open_earn_modal'));
+            }}
+            className="py-1.5 px-1.5 rounded-xl bg-[#182130] hover:bg-[#202c40] border border-[#253247] text-slate-200 text-[10px] font-bold flex items-center justify-center gap-1 transition-all active:scale-95 cursor-pointer"
+          >
+            <PiggyBank className="w-3 h-3 text-emerald-400 shrink-0" />
+            <span className="truncate">Earn</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              NativeBridge.hapticFeedback('light');
+              if (onOpenLoan) onOpenLoan();
+              else window.dispatchEvent(new CustomEvent('open_loan_modal'));
+            }}
+            className="py-1.5 px-1.5 rounded-xl bg-[#182130] hover:bg-[#202c40] border border-[#253247] text-slate-200 text-[10px] font-bold flex items-center justify-center gap-1 transition-all active:scale-95 cursor-pointer"
+          >
+            <Landmark className="w-3 h-3 text-amber-300 shrink-0" />
+            <span className="truncate">{isId ? 'Pinjam' : 'Loan'}</span>
+          </button>
+        </div>
+      </div>
+
       {/* 3. Section: Tokens Total & Filter */}
-      <div className="pt-2">
+      <div className="pt-1">
         <div className="flex items-center justify-between pb-2">
           <div className="flex items-center gap-2">
             <span className="text-sm font-bold text-slate-400">{t('tokens')}</span>

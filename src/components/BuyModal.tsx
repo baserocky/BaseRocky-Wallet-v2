@@ -31,6 +31,7 @@ import { CryptoIcon } from './CryptoIcon';
 interface BuyModalProps {
   defaultMethod?: 'qris' | 'card' | 'bank' | 'p2p';
   initialTradeType?: 'buy' | 'sell';
+  initialAsset?: string;
   onClose: () => void;
   onOpenP2P?: () => void;
 }
@@ -38,6 +39,7 @@ interface BuyModalProps {
 export const BuyModal: React.FC<BuyModalProps> = ({
   defaultMethod = 'qris',
   initialTradeType = 'buy',
+  initialAsset = 'USDT',
   onClose,
   onOpenP2P
 }) => {
@@ -75,7 +77,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
   const [tradeType, setTradeType] = useState<'buy' | 'sell'>(initialTradeType);
   const [method, setMethod] = useState<'qris' | 'card' | 'bank' | 'p2p'>(defaultMethod);
   const [fiatAmount, setFiatAmount] = useState<string>('100000');
-  const [selectedCrypto, setSelectedCrypto] = useState<string>('USDT');
+  const [selectedCrypto, setSelectedCrypto] = useState<string>(() => (initialAsset || 'USDT').toUpperCase());
 
   // Sell Mode Specific States (Network, Token, Dual Input)
   const [sellNetworkId, setSellNetworkId] = useState<NetworkId>(() => {
@@ -989,7 +991,27 @@ export const BuyModal: React.FC<BuyModalProps> = ({
               </div>
             )}
 
-            {/* Submit Action Button */}
+            {/* P2P Redirect note (Sell mode only) */}
+            {tradeType === 'sell' && (
+              <div className="text-center pt-0.5 pb-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenP2P?.();
+                  }}
+                  className="text-[11px] text-[#00f0ff] hover:underline"
+                >
+                  {isId ? 'Atau gunakan Pasar P2P Bebas Biaya (Direct Seller/Buyer) →' : 'Or use Zero-Fee P2P Marketplace (Direct Traders) →'}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Fixed Submit Footer on Step 1 so CTA is never clipped on mobile */}
+        {step === 'input' && (
+          <div className="pt-3 mt-1 border-t border-[#1c2638] shrink-0">
             <button
               type="button"
               disabled={isProcessing || (tradeType === 'sell' ? (isInsufficientBalance || sellCryptoAmountNum <= 0) : numFiat < 20000)}
@@ -1014,22 +1036,6 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                 </>
               )}
             </button>
-
-            {/* P2P Redirect note (Sell mode only) */}
-            {tradeType === 'sell' && (
-              <div className="text-center pt-0.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenP2P?.();
-                  }}
-                  className="text-[11px] text-[#00f0ff] hover:underline"
-                >
-                  {isId ? 'Atau gunakan Pasar P2P Bebas Biaya (Direct Seller/Buyer) →' : 'Or use Zero-Fee P2P Marketplace (Direct Traders) →'}
-                </button>
-              </div>
-            )}
           </div>
         )}
 

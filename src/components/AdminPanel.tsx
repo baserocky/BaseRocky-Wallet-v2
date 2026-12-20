@@ -3150,14 +3150,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     setTimeout(() => setCopiedText(null), 2000);
   };
 
-  const handleCopyUserAddress = (address: string, label: string = 'Alamat User') => {
+  const handleCopyUserAddress = (address: string, label: string = 'Alamat User', customMessage?: string) => {
     NativeBridge.copyToClipboard(address);
     setCopiedText(address);
     NativeBridge.hapticFeedback('success');
     showToast({
       type: 'success',
       title: `${label} Disalin!`,
-      message: `${address} siap ditempel untuk kirim deposit manual.`
+      message: customMessage || `${address} siap ditempel.`
     });
     setTimeout(() => setCopiedText(null), 2500);
   };
@@ -6266,7 +6266,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
               </div>
 
               {/* SECTION 0: MEDIASI SENGKETA & PANTAU TRANSAKSI REKBER GLOBAL */}
-              <div className="bg-[#121822] border border-[#1e2736] p-4 sm:p-5 rounded-3xl space-y-3">
+              <div className="bg-[#121822] border border-[#1e2736] p-3 sm:p-5 rounded-3xl space-y-3 min-w-0 overflow-hidden">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#1b2332] pb-3">
                   <div className="flex items-center gap-2">
                     <ShieldAlert className="w-4 h-4 text-amber-400" />
@@ -6317,7 +6317,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                         return (
                           <div
                             key={ord.id}
-                            className={`p-4 rounded-2xl border space-y-3 transition-all ${
+                            className={`p-3 sm:p-4 rounded-2xl border space-y-3 transition-all min-w-0 overflow-hidden ${
                               isDisputed
                                 ? 'bg-rose-950/20 border-rose-500/40'
                                 : 'bg-[#17202d] border-[#222e40]'
@@ -6357,15 +6357,47 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                                 <div className="text-xs font-extrabold text-white">
                                   {ord.orderTitle || `Transaksi ${ord.cryptoSymbol}`}
                                 </div>
-                                <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-3 gap-y-1">
-                                  <span>
-                                    Pembeli: <strong className="text-slate-200">{ord.buyerName}</strong>{' '}
-                                    <span className="font-mono text-[10px]">({ord.buyerAddress === 'OPEN_INVITE' ? 'Menunggu Join' : formatAddress(ord.buyerAddress)})</span>
-                                  </span>
-                                  <span>
-                                    Penjual: <strong className="text-slate-200">{ord.sellerName}</strong>{' '}
-                                    <span className="font-mono text-[10px]">({ord.sellerAddress === 'OPEN_INVITE' ? 'Menunggu Join' : formatAddress(ord.sellerAddress)})</span>
-                                  </span>
+                                <div className="text-[11px] text-slate-400 flex flex-col gap-1.5 pt-0.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span>Pembeli: <strong className="text-slate-200">{ord.buyerName}</strong></span>
+                                    {ord.buyerAddress && ord.buyerAddress !== 'OPEN_INVITE' ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleCopyUserAddress(ord.buyerAddress, 'Alamat Pembeli', `Alamat lengkap Pembeli (${ord.buyerAddress}) disalin ke clipboard.`)}
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#0e1622] hover:bg-[#182638] border border-cyan-500/30 font-mono text-[10px] text-cyan-300 hover:text-white transition-colors cursor-pointer"
+                                        title={`Salin alamat lengkap Pembeli: ${ord.buyerAddress}`}
+                                      >
+                                        <span>{formatAddress(ord.buyerAddress)}</span>
+                                        {copiedText === ord.buyerAddress ? (
+                                          <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                                        ) : (
+                                          <Copy className="w-3 h-3 shrink-0" />
+                                        )}
+                                      </button>
+                                    ) : (
+                                      <span className="font-mono text-[10px] text-slate-500">(Menunggu Join)</span>
+                                    )}
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span>Penjual: <strong className="text-slate-200">{ord.sellerName}</strong></span>
+                                    {ord.sellerAddress && ord.sellerAddress !== 'OPEN_INVITE' ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleCopyUserAddress(ord.sellerAddress, 'Alamat Penjual', `Alamat lengkap Penjual (${ord.sellerAddress}) disalin ke clipboard.`)}
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#0e1622] hover:bg-[#182638] border border-amber-500/30 font-mono text-[10px] text-amber-300 hover:text-white transition-colors cursor-pointer"
+                                        title={`Salin alamat lengkap Penjual: ${ord.sellerAddress}`}
+                                      >
+                                        <span>{formatAddress(ord.sellerAddress)}</span>
+                                        {copiedText === ord.sellerAddress ? (
+                                          <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                                        ) : (
+                                          <Copy className="w-3 h-3 shrink-0" />
+                                        )}
+                                      </button>
+                                    ) : (
+                                      <span className="font-mono text-[10px] text-slate-500">(Menunggu Join)</span>
+                                    )}
+                                  </div>
                                 </div>
                               </div>
 
@@ -6462,9 +6494,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                                   </button>
 
                                   {isChatOpen && (
-                                    <div className="p-3 space-y-2.5 border-t border-[#1e2a3c]">
+                                    <div className="p-2.5 sm:p-3 space-y-2.5 border-t border-[#1e2a3c] min-w-0">
                                       {/* Message History */}
-                                      <div className="max-h-60 overflow-y-auto space-y-2 pr-1">
+                                      <div className="max-h-60 overflow-y-auto overflow-x-hidden space-y-2 pr-0.5 min-w-0">
                                         {messages.length === 0 ? (
                                           <div className="p-3 text-center text-[11px] text-slate-500 bg-[#0b1018] rounded-xl border border-dashed border-[#1e293b]">
                                             Belum ada pesan di room Rekber ini. Kirim pesan di bawah untuk konfirmasi deal ke Pembeli & Penjual.
@@ -6569,7 +6601,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                                               onClick={() =>
                                                 setRekberChatInputs((prev) => ({ ...prev, [ord.id]: tpl }))
                                               }
-                                              className="text-[10px] text-left px-2.5 py-1 rounded-lg bg-[#162130] hover:bg-[#1f2d42] text-cyan-300 border border-cyan-500/25 transition-colors cursor-pointer"
+                                              className="text-[10px] text-left px-2.5 py-1 rounded-lg bg-[#162130] hover:bg-[#1f2d42] text-cyan-300 border border-cyan-500/25 transition-colors cursor-pointer max-w-full break-words"
                                             >
                                               {tpl.length > 52 ? `${tpl.slice(0, 52)}...` : tpl}
                                             </button>
@@ -6578,10 +6610,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                                       </div>
 
                                       {/* Admin Reply Composer */}
-                                      <div className="flex items-center gap-2 pt-1">
+                                      <form
+                                        onSubmit={(e) => {
+                                          e.preventDefault();
+                                          handleAdminSendRekberChat(ord.id);
+                                        }}
+                                        className="flex items-center gap-1.5 sm:gap-2 pt-1 min-w-0 w-full"
+                                      >
                                         <label
                                           title="Lampirkan Gambar"
-                                          className="p-2 min-h-[38px] min-w-[38px] flex items-center justify-center bg-[#162130] hover:bg-[#1f2d42] border border-[#243247] text-slate-300 rounded-xl cursor-pointer shrink-0"
+                                          className="p-2 h-[38px] w-[38px] flex items-center justify-center bg-[#162130] hover:bg-[#1f2d42] border border-[#243247] text-slate-300 rounded-xl cursor-pointer shrink-0"
                                         >
                                           <ImageIcon className="w-4 h-4" />
                                           <input
@@ -6601,25 +6639,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                                               [ord.id]: e.target.value
                                             }))
                                           }
-                                          onKeyDown={(e) => {
-                                            if (e.key === 'Enter' && !e.shiftKey) {
-                                              e.preventDefault();
-                                              handleAdminSendRekberChat(ord.id);
-                                            }
-                                          }}
-                                          placeholder="Balas chat ke Pembeli & Penjual (konfirmasi deal/belum)..."
-                                          className="flex-1 min-h-[38px] bg-[#162130] border border-[#243247] rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-cyan-400"
+                                          placeholder="Balas ke Pembeli & Penjual..."
+                                          className="flex-1 min-w-0 w-full h-[38px] bg-[#162130] border border-[#243247] rounded-xl px-2.5 sm:px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-cyan-400"
                                         />
                                         <button
-                                          type="button"
+                                          type="submit"
                                           disabled={isSendingThis || !(rekberChatInputs[ord.id] || '').trim()}
-                                          onClick={() => handleAdminSendRekberChat(ord.id)}
-                                          className="px-3 min-h-[38px] bg-cyan-400 hover:bg-cyan-300 text-black text-xs font-extrabold rounded-xl flex items-center gap-1.5 transition-all active:scale-95 disabled:opacity-45 cursor-pointer shrink-0"
+                                          className="px-2.5 sm:px-3 h-[38px] bg-cyan-400 hover:bg-cyan-300 text-black text-xs font-extrabold rounded-xl flex items-center gap-1 transition-all active:scale-95 disabled:opacity-45 cursor-pointer shrink-0 whitespace-nowrap"
                                         >
-                                          <Send className="w-3.5 h-3.5" />
-                                          <span>{isSendingThis ? 'Mengirim...' : 'Kirim'}</span>
+                                          <Send className="w-3.5 h-3.5 shrink-0" />
+                                          <span>{isSendingThis ? '...' : 'Kirim'}</span>
                                         </button>
-                                      </div>
+                                      </form>
                                     </div>
                                   )}
                                 </div>

@@ -627,6 +627,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
   }, [currentCleanAddress, activeAccount?.name]);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const loadDataRef = useRef<() => void>(() => {});
 
   const loadData = () => {
     const isCryptoView = selectedCategoryFilter === 'crypto';
@@ -642,6 +643,8 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     setOffers(list);
     refreshOrders();
   };
+
+  loadDataRef.current = loadData;
 
   const refreshOrders = () => {
     const list = p2pService.getOrders(currentCleanAddress || undefined);
@@ -673,7 +676,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       }
       setLiveP2PConfigTick(t => t + 1);
     };
-    const handleOffersOrOrders = () => loadData();
+    const handleOffersOrOrders = () => loadDataRef.current();
 
     window.addEventListener('system-features-updated', handleUpdate);
     window.addEventListener('p2p-config-updated', handleP2PConfigUpdate);
@@ -684,13 +687,13 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     p2pService.startRealtimeSync(currentCleanAddress);
     p2pService.syncWithServer(currentCleanAddress).then(() => {
       setLiveP2PConfigTick(t => t + 1);
-      loadData();
+      loadDataRef.current();
     });
 
     const interval = setInterval(() => {
       p2pService.syncWithServer(currentCleanAddress).then(() => {
         setLiveP2PConfigTick(t => t + 1);
-        loadData();
+        loadDataRef.current();
       });
     }, 5000);
 
@@ -1978,7 +1981,16 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                 <div className="text-[11px] text-slate-400 flex items-center gap-1.5">
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
                   <span>
-                    {offers.length} {isId ? 'Toko & Penawaran Global Aktif' : 'Active Global Listings'}
+                    {offers.length}{' '}
+                    {selectedCategoryFilter === 'digital_goods'
+                      ? (isId ? 'Produk Digital Aktif' : 'Active Digital Listings')
+                      : selectedCategoryFilter === 'account'
+                      ? (isId ? 'Akun & Game Aktif' : 'Active Account Listings')
+                      : selectedCategoryFilter === 'service'
+                      ? (isId ? 'Jasa / Toko Aktif' : 'Active Service Listings')
+                      : selectedCategoryFilter === 'physical_goods'
+                      ? (isId ? 'Barang Aktif' : 'Active Goods Listings')
+                      : (isId ? 'Toko & Penawaran Global Aktif' : 'Active Global Listings')}
                   </span>
                 </div>
               )}

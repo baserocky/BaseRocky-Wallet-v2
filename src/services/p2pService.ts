@@ -590,7 +590,8 @@ class P2PService {
     let result = [...this.offers].filter(o => o.status === 'active' && o.isPublicGlobal !== false);
 
     if (filters?.listingCategory && filters.listingCategory !== 'ALL') {
-      result = result.filter(o => (o.listingCategory || 'crypto') === filters.listingCategory);
+      const targetCat = String(filters.listingCategory).trim().toLowerCase();
+      result = result.filter(o => String(o.listingCategory || 'crypto').trim().toLowerCase() === targetCat);
     }
 
     if (filters?.type) {

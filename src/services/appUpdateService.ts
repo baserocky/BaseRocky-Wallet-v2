@@ -23,14 +23,14 @@ export interface UpdateInfo {
 type UpdateListener = (info: UpdateInfo) => void;
 
 // Current bundled client build version
-export const CLIENT_VERSION = '6.4.0';
-export const CLIENT_BUILD_ID = 'v6.4.0-live-2026.09.11';
+export const CLIENT_VERSION = '6.4.1';
+export const CLIENT_BUILD_ID = 'v6.4.1-idr-wallet-2026.12.20';
 
 class AppUpdateService {
   private currentBuildId: string = CLIENT_BUILD_ID;
   private latestBuildId: string | null = null;
   private serverVersion: string = CLIENT_VERSION;
-  private serverBuildNumber: string = '2026.09.01.01';
+  private serverBuildNumber: string = '2026.12.20.01';
   private changelog: string[] = [];
   private hasUpdate: boolean = false;
   private isChecking: boolean = false;

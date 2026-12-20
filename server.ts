@@ -4967,8 +4967,8 @@ async function startServer() {
 
   // App version & OTA Live update endpoint
   const SERVER_START_TIME = Date.now();
-  const APP_VERSION = '6.4.0';
-  const BUILD_NUMBER = '2026.09.11.01';
+  const APP_VERSION = '6.4.1';
+  const BUILD_NUMBER = '2026.12.20.01';
 
   // Allow direct browser & PWA access to /wallet
   app.get('/wallet', (_req, _res, next) => {
@@ -5047,7 +5047,7 @@ async function startServer() {
       version: APP_VERSION,
       buildNumber: BUILD_NUMBER,
       buildTimestamp: SERVER_START_TIME,
-      releaseDate: '2026-09-11',
+      releaseDate: '2026-12-20',
       minRequiredApkVersion: '6.4.0',
       isLiveSyncActive: true,
       changelog: [

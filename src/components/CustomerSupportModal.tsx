@@ -354,10 +354,10 @@ export const CustomerSupportModal: React.FC<CustomerSupportModalProps> = ({
                     : (isId ? 'Antrean Prioritas' : 'Priority Queue')}
                 </span>
                 <span className="text-slate-600">•</span>
-                <span className="text-slate-400 truncate">
+                <span className={isStreamLive ? 'text-slate-400' : 'text-amber-300'}>
                   {isStreamLive
-                    ? (isId ? 'Sinkron Admin Panel' : 'Synced with Admin')
-                    : (isId ? 'Menyambung...' : 'Reconnecting...')}
+                    ? (isId ? 'Terhubung' : 'Connected')
+                    : (isId ? 'Menyambung' : 'Syncing')}
                 </span>
               </div>
             </div>

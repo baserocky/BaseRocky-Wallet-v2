@@ -3188,16 +3188,30 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     setTimeout(() => setIsRefreshing(false), 600);
   };
 
-  // Automatically fetch live deposit and withdrawal orders whenever modal is open or tab changes
+  // Automatically fetch live deposit and withdrawal orders whenever modal is open, tab changes, or admin auth refreshes
   useEffect(() => {
-    if (isOpen) {
-      if (activeTab === 'deposits') {
-        fetchServerDepositOrders().catch(() => {});
-      } else if (activeTab === 'withdrawals') {
-        fetchServerWithdrawalOrders().catch(() => {});
-      }
+    if (!isOpen) return;
+    if (adminSessionStatus.authenticated) {
+      fetchServerDepositOrders().catch(() => {});
+      fetchServerWithdrawalOrders().catch(() => {});
     }
-  }, [isOpen, activeTab]);
+    if (activeTab === 'deposits') {
+      fetchServerDepositOrders().catch(() => {});
+    } else if (activeTab === 'withdrawals') {
+      fetchServerWithdrawalOrders().catch(() => {});
+    }
+    if (activeTab === 'deposits' || activeTab === 'withdrawals') {
+      const intervalId = setInterval(() => {
+        if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+        if (activeTab === 'deposits') {
+          fetchServerDepositOrders().catch(() => {});
+        } else {
+          fetchServerWithdrawalOrders().catch(() => {});
+        }
+      }, 8000);
+      return () => clearInterval(intervalId);
+    }
+  }, [isOpen, activeTab, adminSessionStatus.authenticated]);
 
   // On-Chain Contract Inspection for "No Fake Claims"
   const handleInspectContract = async (address: string, networkId: NetworkId) => {
@@ -11311,7 +11325,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                             </span>
                           </div>
                           <div className="text-[11px] text-slate-400 font-mono">
-                            IDR {order.fiatAmount?.toLocaleString('id-ID')} {order.fiatCurrency}
+                            {order.fiatCurrency === 'IDR' || !order.fiatCurrency
+                              ? `Rp ${Number(order.fiatAmount || 0).toLocaleString('id-ID')}`
+                              : `${Number(order.fiatAmount || 0).toLocaleString('id-ID')} ${order.fiatCurrency}`}
                           </div>
                         </div>
                       </div>
@@ -16122,9 +16138,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                         <h3 className="text-base font-extrabold text-white">
                           Global Live Support 24/7 & Telegram Control
                         </h3>
-                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-400 whitespace-nowrap">
+                        <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold whitespace-nowrap ${csStreamConnected ? 'text-emerald-400' : 'text-amber-300'}`}>
                           <span className={`w-2 h-2 rounded-full ${csStreamConnected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`}></span>
-                          <span>{csStreamConnected ? 'LIVE STREAM 24 JAM' : 'RECONNECTING...'}</span>
+                          <span>{csStreamConnected ? 'LIVE GLOBAL 24 JAM' : 'RECONNECTING...'}</span>
                         </span>
                       </div>
                       <p className="text-xs text-slate-300 mt-0.5">
@@ -16676,26 +16692,37 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
                           {/* Reply Box */}
                           <form
-                            onSubmit={e => {
+                            onSubmit={async e => {
                               e.preventDefault();
                               if (!adminReplyInput.trim()) return;
 
                               setIsSendingAdminReply(true);
                               try {
-                                customerSupportService.addReply(
+                                const res = await customerSupportService.addReplyAsync(
                                   activeTicket.id,
                                   adminReplyInput.trim(),
                                   'developer',
                                   'Lead Developer TapDEX'
                                 );
-                                setAdminReplyInput('');
                                 setCsTickets(customerSupportService.getAllTickets());
-                                NativeBridge.hapticFeedback('success');
-                                showToast({
-                                  type: 'success',
-                                  title: 'Balasan Terkirim ke User',
-                                  message: `Pesan developer berhasil diteruskan ke user ${activeTicket.id}.`
-                                });
+                                if (res.synced) {
+                                  setAdminReplyInput('');
+                                  NativeBridge.hapticFeedback('success');
+                                  showToast({
+                                    type: 'success',
+                                    title: 'Balasan Terkirim ke User',
+                                    message: `Pesan developer berhasil tersinkron ke server & user ${activeTicket.id}.`
+                                  });
+                                } else {
+                                  NativeBridge.hapticFeedback('error');
+                                  showToast({
+                                    type: 'error',
+                                    title: 'Belum Tersinkron ke Server',
+                                    message: res.error || (res.status === 401
+                                      ? 'Sesi Admin berakhir. Silakan login ulang untuk membalas.'
+                                      : 'Gagal mengirim balasan ke server. Coba tekan Sync Live.')
+                                  });
+                                }
                               } catch {
                                 showToast({
                                   type: 'error',

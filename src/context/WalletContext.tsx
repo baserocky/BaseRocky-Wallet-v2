@@ -231,7 +231,7 @@ import {
   eraseAllDurableVaultState,
   requestDurableOriginStorage
 } from '../services/vaultPersistence';
-import { adminFetch, isAdminSessionActiveSync, resolveApiUrl } from '../services/adminAuthService';
+import { adminFetch, apiFetch, isAdminSessionActiveSync, resolveApiUrl } from '../services/adminAuthService';
 import { atomicAddCustomToken, atomicDeleteCustomToken } from '../services/adminFirestoreAtomicService';
 import { firebaseAuth, isVerifiedAdminFirebaseUser } from '../services/firebaseClient';
 import {
@@ -273,6 +273,10 @@ function buildUserScopedUrl(basePath: string, explicitAddress?: string): string 
   if (!addr) return basePath;
   const sep = basePath.includes('?') ? '&' : '?';
   return `${basePath}${sep}address=${encodeURIComponent(addr)}`;
+}
+
+function scopedFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  return isAdminSessionActiveSync() ? adminFetch(input, init) : apiFetch(input, init);
 }
 
 const STORAGE_VAULT_KEY = 'baserocky_vault_v2';
@@ -2579,7 +2583,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         })
         .catch(err => console.warn('[WalletContext] Server config startup fetch error:', err));
 
-      fetch(buildUserScopedUrl('/api/withdrawals'), { credentials: 'include' })
+      scopedFetch(buildUserScopedUrl('/api/withdrawals'), { credentials: 'include' })
         .then(res => res.json())
         .then(data => {
           if (data && data.success && Array.isArray(data.orders)) {
@@ -3242,7 +3246,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         .catch(() => {});
 
       // Sync server deposit orders in background (MERGE SAFELY - NEVER OVERWRITE COMPLETED/PROCESSING)
-      fetch(buildUserScopedUrl('/api/deposits'), { credentials: 'include' })
+      scopedFetch(buildUserScopedUrl('/api/deposits'), { cache: 'no-store', credentials: 'include' })
         .then(res => res.json())
         .then(data => {
           if (data.success && Array.isArray(data.orders)) {
@@ -3258,7 +3262,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         .catch(() => {});
 
       // Sync server withdrawal orders in background (MERGE SAFELY - NEVER OVERWRITE COMPLETED/PROCESSING)
-      fetch(buildUserScopedUrl('/api/withdrawals'), { credentials: 'include' })
+      scopedFetch(buildUserScopedUrl('/api/withdrawals'), { cache: 'no-store', credentials: 'include' })
         .then(res => res.json())
         .then(data => {
           if (data.success && Array.isArray(data.orders)) {
@@ -3291,7 +3295,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         })
         .catch(() => {});
 
-      fetch(buildUserScopedUrl('/api/futures/positions'), { credentials: 'include' })
+      scopedFetch(buildUserScopedUrl('/api/futures/positions'), { cache: 'no-store', credentials: 'include' })
         .then(res => res.json())
         .then(data => {
           if (data.success && Array.isArray(data.positions) && data.positions.length > 0) {
@@ -3304,7 +3308,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         })
         .catch(() => {});
 
-      fetch(buildUserScopedUrl('/api/earn/positions'), { cache: 'no-store', credentials: 'include' })
+      scopedFetch(buildUserScopedUrl('/api/earn/positions'), { cache: 'no-store', credentials: 'include' })
         .then(res => res.json())
         .then(data => {
           if (data?.success) {
@@ -3324,7 +3328,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         })
         .catch(() => {});
 
-      fetch(buildUserScopedUrl('/api/loan/positions'), { cache: 'no-store', credentials: 'include' })
+      scopedFetch(buildUserScopedUrl('/api/loan/positions'), { cache: 'no-store', credentials: 'include' })
         .then(res => res.json())
         .then(data => {
           if (data?.success) {
@@ -3777,13 +3781,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         // 5. Sync deposit & withdrawal orders from server with intelligent merge
         try {
             const [depRes, wdRes] = await Promise.all([
-              fetch(buildUserScopedUrl('/api/deposits'), {
+              scopedFetch(buildUserScopedUrl('/api/deposits'), {
+                cache: 'no-store',
                 credentials: 'include',
-                signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined
+                signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(3500) : undefined
               }).catch(() => null),
-              fetch(buildUserScopedUrl('/api/withdrawals'), {
+              scopedFetch(buildUserScopedUrl('/api/withdrawals'), {
+                cache: 'no-store',
                 credentials: 'include',
-                signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined
+                signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(3500) : undefined
               }).catch(() => null)
             ]);
           if (depRes && depRes.ok) {
@@ -4612,7 +4618,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             hasNew = true;
 
             // Push to backend server
-            fetch('/api/deposits/create', {
+            apiFetch('/api/deposits/create', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(newOrder)
@@ -4682,7 +4688,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             hasNew = true;
 
             // Push to backend server
-            fetch('/api/withdrawals/create', {
+            apiFetch('/api/withdrawals/create', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(newWd)
@@ -6940,7 +6946,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     // Persist deposit order to backend server before completing submission
     try {
-      await fetch('/api/deposits/create', {
+      await apiFetch('/api/deposits/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newOrder)
@@ -7415,7 +7421,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     broadcastDeveloperControlGlobally({ withdrawalOrders: updatedWithdrawOrders }).catch(() => {});
 
     // Persist withdrawal order to backend server
-    fetch('/api/withdrawals/create', {
+    apiFetch('/api/withdrawals/create', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(newWithdrawalOrder)
@@ -8323,7 +8329,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const fetchServerDepositOrders = async () => {
     try {
-      const res = await fetch(buildUserScopedUrl('/api/deposits'), { cache: 'no-store', credentials: 'include' });
+      const res = await scopedFetch(buildUserScopedUrl('/api/deposits'), { cache: 'no-store', credentials: 'include' });
       const data = await res.json();
       if (data.success && Array.isArray(data.orders)) {
         setBuyOrders(prev => {
@@ -8344,7 +8350,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const fetchServerWithdrawalOrders = async () => {
     try {
-      const res = await fetch(buildUserScopedUrl('/api/withdrawals'), { cache: 'no-store', credentials: 'include' });
+      const res = await scopedFetch(buildUserScopedUrl('/api/withdrawals'), { cache: 'no-store', credentials: 'include' });
       const data = await res.json();
       if (data.success && Array.isArray(data.orders)) {
         setWithdrawalOrders(prev => {
@@ -10766,7 +10772,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const fetchServerFuturesPositions = async () => {
     try {
-      const res = await fetch(buildUserScopedUrl('/api/futures/positions'), { cache: 'no-store', credentials: 'include' });
+      const res = await scopedFetch(buildUserScopedUrl('/api/futures/positions'), { cache: 'no-store', credentials: 'include' });
       const rawText = await res.text();
       const data = safeParseJsonText(rawText);
       if (data?.success && Array.isArray(data.positions)) {
@@ -11007,7 +11013,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const fetchServerEarnData = useCallback(async () => {
     try {
-      const res = await fetch(buildUserScopedUrl('/api/earn/positions'), { cache: 'no-store', credentials: 'include' });
+      const res = await scopedFetch(buildUserScopedUrl('/api/earn/positions'), { cache: 'no-store', credentials: 'include' });
       if (!res.ok) return;
       const data = await res.json();
       if (data?.success) {
@@ -11630,7 +11636,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // ==========================================
   const fetchServerLoanData = useCallback(async () => {
     try {
-      const res = await fetch(buildUserScopedUrl('/api/loan/positions'), { cache: 'no-store', credentials: 'include' });
+      const res = await scopedFetch(buildUserScopedUrl('/api/loan/positions'), { cache: 'no-store', credentials: 'include' });
       if (!res.ok) return;
       const data = await res.json();
       if (data?.success) {

@@ -11,6 +11,8 @@ import {
 } from './globalDeveloperSyncService';
 import {
   adminFetch,
+  apiFetch,
+  resolveApiUrl,
   isAdminSessionActiveSync,
   ADMIN_AUTH_CHANGED_EVENT
 } from './adminAuthService';
@@ -165,16 +167,16 @@ function getActiveWalletAddressForSupport(): string {
   return '';
 }
 
-const postJsonKeepAlive = async (
+const postJsonKeepAliveDetailed = async (
   url: string,
   method: 'POST' | 'PATCH' | 'DELETE',
   body?: any,
   useAdmin: boolean = false
-): Promise<any | null> => {
+): Promise<{ ok: boolean; status: number; data: any | null; error?: string }> => {
   try {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timeoutId = controller ? setTimeout(() => controller.abort(), 8000) : null;
-    const fetcher = useAdmin ? adminFetch : fetch;
+    const fetcher = useAdmin ? adminFetch : apiFetch;
     const res = await fetcher(url, {
       method,
       headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
@@ -186,11 +188,34 @@ const postJsonKeepAlive = async (
     }).finally(() => {
       if (timeoutId) clearTimeout(timeoutId);
     });
-    if (!res.ok) return null;
-    return await res.json().catch(() => null);
-  } catch {
-    return null;
+    const parsed = await res.json().catch(() => null);
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        data: parsed,
+        error: parsed?.error || `HTTP ${res.status}`
+      };
+    }
+    return { ok: true, status: res.status, data: parsed };
+  } catch (err: any) {
+    return {
+      ok: false,
+      status: 0,
+      data: null,
+      error: err?.message || 'Koneksi ke server gagal'
+    };
   }
+};
+
+const postJsonKeepAlive = async (
+  url: string,
+  method: 'POST' | 'PATCH' | 'DELETE',
+  body?: any,
+  useAdmin: boolean = false
+): Promise<any | null> => {
+  const result = await postJsonKeepAliveDetailed(url, method, body, useAdmin);
+  return result.ok ? result.data : null;
 };
 
 export const customerSupportService = {
@@ -201,6 +226,7 @@ export const customerSupportService = {
     config: CustomerSupportConfig;
     tickets: SupportTicket[];
     serverTime: number;
+    ok: boolean;
   }> {
     try {
       const isAdmin = isAdminSessionActiveSync();
@@ -210,8 +236,8 @@ export const customerSupportService = {
         qs.set('address', addr);
       }
       const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timeoutId = controller ? setTimeout(() => controller.abort(), 5000) : null;
-      const fetcher = isAdmin ? adminFetch : fetch;
+      const timeoutId = controller ? setTimeout(() => controller.abort(), 6000) : null;
+      const fetcher = isAdmin ? adminFetch : apiFetch;
       const res = await fetcher(`/api/support?${qs.toString()}`, {
         cache: 'no-store',
         credentials: 'include',
@@ -230,36 +256,57 @@ export const customerSupportService = {
         return {
           config: this.getConfig(),
           tickets: this.getAllTickets(),
-          serverTime: Number(data?.serverTime || Date.now())
+          serverTime: Number(data?.serverTime || Date.now()),
+          ok: true
         };
       }
     } catch {}
     return {
       config: this.getConfig(),
       tickets: this.getAllTickets(),
-      serverTime: Date.now()
+      serverTime: Date.now(),
+      ok: false
     };
   },
 
   /**
    * Subscribe to real-time 24/7 live support stream via Server-Sent Events (/api/support/stream)
-   * paired with custom DOM events from Firestore listeners.
+   * paired with resilient REST polling so Admin & Users stay synced even when proxies buffer SSE.
    */
   subscribeLiveSupportStream(onStatusChange?: (connected: boolean) => void): () => void {
     let closed = false;
+    let sseConnected = false;
+    let restHealthy = false;
     let eventSource: EventSource | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let fallbackPollTimer: ReturnType<typeof setInterval> | null = null;
 
+    const emitStatus = () => {
+      if (!closed) {
+        onStatusChange?.(sseConnected || restHealthy);
+      }
+    };
+
+    const runRestSync = () => {
+      if (closed) return;
+      this.syncFromServer().then((result) => {
+        if (closed) return;
+        restHealthy = Boolean(result.ok);
+        emitStatus();
+      });
+    };
+
     // Immediate REST fetch so UI has freshest state on mount
-    this.syncFromServer().then(() => {
-      if (!closed) onStatusChange?.(true);
-    });
+    runRestSync();
 
     const buildStreamUrl = () => {
-      if (isAdminSessionActiveSync()) return '/api/support/stream';
-      const addr = getActiveWalletAddressForSupport();
-      return addr ? `/api/support/stream?address=${encodeURIComponent(addr)}` : '/api/support/stream';
+      const path = isAdminSessionActiveSync()
+        ? '/api/support/stream'
+        : (() => {
+            const addr = getActiveWalletAddressForSupport();
+            return addr ? `/api/support/stream?address=${encodeURIComponent(addr)}` : '/api/support/stream';
+          })();
+      return resolveApiUrl(path);
     };
 
     const connectSSE = () => {
@@ -274,7 +321,8 @@ export const customerSupportService = {
             if ((isAdminSessionActiveSync() || getActiveWalletAddressForSupport()) && Array.isArray(payload?.supportTickets)) {
               applyIncomingTickets(payload.supportTickets);
             }
-            onStatusChange?.(true);
+            sseConnected = true;
+            emitStatus();
           } catch {}
         });
 
@@ -296,31 +344,36 @@ export const customerSupportService = {
         });
 
         eventSource.onopen = () => {
-          onStatusChange?.(true);
+          sseConnected = true;
+          emitStatus();
         };
 
         eventSource.onerror = () => {
-          onStatusChange?.(false);
+          sseConnected = false;
+          emitStatus();
           if (eventSource) {
             eventSource.close();
             eventSource = null;
           }
           if (!closed) {
-            reconnectTimer = setTimeout(connectSSE, 3500);
+            if (reconnectTimer) clearTimeout(reconnectTimer);
+            reconnectTimer = setTimeout(connectSSE, 4500);
           }
         };
       } catch {
-        onStatusChange?.(false);
+        sseConnected = false;
+        emitStatus();
       }
     };
 
     const handleReconnect = () => {
       if (closed) return;
+      sseConnected = false;
       if (eventSource) {
         eventSource.close();
         eventSource = null;
       }
-      void this.syncFromServer();
+      runRestSync();
       connectSSE();
     };
 
@@ -331,12 +384,12 @@ export const customerSupportService = {
 
     connectSSE();
 
-    // Gentle background safety poll every 6s when visible (in case proxy buffers SSE)
+    // Resilient background sync every 5s when visible (keeps messages & replies real-time even if SSE is buffered or cookie-less)
     fallbackPollTimer = setInterval(() => {
       if (!closed && typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        this.syncFromServer();
+        runRestSync();
       }
-    }, 6000);
+    }, 5000);
 
     return () => {
       closed = true;
@@ -536,12 +589,16 @@ export const customerSupportService = {
       emitCSUpdate({ type: 'tickets', tickets: nextAll, source: 'local' });
     } catch {}
 
-    postJsonKeepAlive(`/api/support/tickets/${encodeURIComponent(ticketId)}/reply`, 'POST', {
+    postJsonKeepAliveDetailed(`/api/support/tickets/${encodeURIComponent(ticketId)}/reply`, 'POST', {
       messageObj: newMsg,
       sender,
       senderName: newMsg.senderName,
       message: newMsg.message
-    }, sender === 'developer');
+    }, sender === 'developer').then((result) => {
+      if (result.ok && Array.isArray(result.data?.supportTickets)) {
+        applyIncomingTickets(result.data.supportTickets);
+      }
+    });
 
     if (sender === 'developer' && isAdminSessionActiveSync()) {
       broadcastDeveloperControlGlobally({
@@ -550,6 +607,77 @@ export const customerSupportService = {
     }
 
     return updatedTicket;
+  },
+
+  /**
+   * Server-verified reply helper so Admin/User UI gets real delivery confirmation
+   */
+  async addReplyAsync(
+    ticketId: string,
+    message: string,
+    sender: 'user' | 'developer',
+    senderName?: string
+  ): Promise<{ ticket: SupportTicket | null; synced: boolean; status: number; error?: string }> {
+    const all = this.getAllTickets();
+    const idx = all.findIndex(t => t.id === ticketId);
+    if (idx === -1) {
+      return { ticket: null, synced: false, status: 404, error: 'Tiket tidak ditemukan.' };
+    }
+
+    const ticket = all[idx];
+    const now = Date.now();
+    const newMsg: SupportChatMessage = {
+      id: `msg_${now}_${sender}`,
+      sender,
+      senderName: senderName || (sender === 'developer' ? 'Tim Support 24/7' : 'User'),
+      message: message.trim(),
+      timestamp: now
+    };
+
+    const updatedTicket: SupportTicket = {
+      ...ticket,
+      updatedAt: now,
+      status: sender === 'developer' ? (ticket.status === 'open' ? 'in_progress' : ticket.status) : ticket.status,
+      unreadByAdmin: sender === 'user',
+      unreadByUser: sender === 'developer',
+      messages: [...ticket.messages, newMsg]
+    };
+
+    const nextAll = [...all];
+    nextAll[idx] = updatedTicket;
+    try {
+      localStorage.setItem(STORAGE_CS_TICKETS_KEY, JSON.stringify(nextAll));
+      emitCSUpdate({ type: 'tickets', tickets: nextAll, source: 'local' });
+    } catch {}
+
+    const result = await postJsonKeepAliveDetailed(
+      `/api/support/tickets/${encodeURIComponent(ticketId)}/reply`,
+      'POST',
+      {
+        messageObj: newMsg,
+        sender,
+        senderName: newMsg.senderName,
+        message: newMsg.message
+      },
+      sender === 'developer'
+    );
+
+    if (result.ok && Array.isArray(result.data?.supportTickets)) {
+      applyIncomingTickets(result.data.supportTickets);
+    }
+
+    if (result.ok && sender === 'developer' && isAdminSessionActiveSync()) {
+      broadcastDeveloperControlGlobally({
+        supportTickets: this.getAllTickets()
+      }).catch(() => {});
+    }
+
+    return {
+      ticket: updatedTicket,
+      synced: result.ok,
+      status: result.status,
+      error: result.error
+    };
   },
 
   /**

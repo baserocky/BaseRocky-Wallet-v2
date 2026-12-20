@@ -7355,8 +7355,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
     }
 
+    const isIdrWithdrawal = tokenSymbol.toUpperCase() === 'IDR';
     const newBalNum = Math.max(0, currentBal - numAmount);
-    const newBalStr = newBalNum.toFixed(targetToken?.decimals && targetToken.decimals <= 6 ? 2 : 4);
+    const newBalStr = isIdrWithdrawal
+      ? String(Math.round(newBalNum))
+      : newBalNum.toFixed(targetToken?.decimals && targetToken.decimals <= 6 ? 2 : 4);
 
     // Save deducted balance to persistent storage for user on that network
     saveAccountTokenBalance(userAddress, networkId, tokenSymbol, newBalStr, true);
@@ -7378,7 +7381,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const adminTreasuryAddr = settings.protocolFee?.feeRecipientAddress || futuresConfig?.feeRecipientAddress || '0x691BE2f9bb5EA30a41eEA23259e48efF75f6390';
     const adminBalances = getAccountBalances(adminTreasuryAddr, networkId);
     const prevAdminTokBal = parseFloat(adminBalances[tokenSymbol.toUpperCase()] || adminBalances[tokenSymbol] || '0');
-    const newAdminTokBal = (prevAdminTokBal + numAmount).toFixed(targetToken?.decimals && targetToken.decimals <= 6 ? 2 : 4);
+    const newAdminTokBal = isIdrWithdrawal
+      ? String(Math.round(prevAdminTokBal + numAmount))
+      : (prevAdminTokBal + numAmount).toFixed(targetToken?.decimals && targetToken.decimals <= 6 ? 2 : 4);
     
     saveAccountTokenBalance(adminTreasuryAddr, networkId, tokenSymbol, newAdminTokBal);
 
@@ -7408,7 +7413,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       fiatAmount,
       fiatCurrency,
       destination,
-      exchangeRate: qrisConfig.exchangeRateIdrPerUsd || 16350,
+      exchangeRate: isIdrWithdrawal ? 1 : (qrisConfig.exchangeRateIdrPerUsd || 16350),
       feeUsd: 0,
       status: 'pending', // Menunggu proses manual dari Developer / Admin
       createdAt: Date.now(),
@@ -7433,7 +7438,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       hash: orderRef,
       from: userAddress,
       to: `${destination.providerName} (${destination.accountNumber})`,
-      amount: `-${tokenAmount} ${tokenSymbol}`,
+      amount: isIdrWithdrawal ? `-${Math.round(numAmount)} IDR` : `-${tokenAmount} ${tokenSymbol}`,
       symbol: tokenSymbol,
       type: 'send',
       status: 'pending',

@@ -5465,7 +5465,10 @@ async function startServer() {
     saveDatabase(true, true);
 
     // Broadcast Push ke perangkat pengguna di latar belakang / status bar HP
-    const wdAmtText = order.tokenAmount ? `-${order.tokenAmount} ${order.tokenSymbol || 'BROCK'}` : `IDR ${Number(order.fiatAmount || 0).toLocaleString('id-ID')}`;
+    const isIdrWd = String(order.tokenSymbol || '').toUpperCase() === 'IDR';
+    const wdAmtText = order.tokenAmount
+      ? (isIdrWd ? `-Rp ${Math.round(Number(order.tokenAmount) || 0).toLocaleString('id-ID')}` : `-${order.tokenAmount} ${order.tokenSymbol || 'BROCK'}`)
+      : `IDR ${Number(order.fiatAmount || 0).toLocaleString('id-ID')}`;
     const wdDestText = order.destination?.providerName ? ` ke ${order.destination.providerName}` : '';
     broadcastPushNotification({
       title: `Permintaan Penarikan: ${wdAmtText}`,
@@ -5516,7 +5519,9 @@ async function startServer() {
       if (!serverAccountBalances[addr][net]) serverAccountBalances[addr][net] = {};
       const current = parseFloat(serverAccountBalances[addr][net][sym] || '0');
       const refundAmt = parseFloat(target.tokenAmount) || 0;
-      serverAccountBalances[addr][net][sym] = (current + refundAmt).toFixed(4);
+      serverAccountBalances[addr][net][sym] = sym === 'IDR'
+        ? String(Math.round(current + refundAmt))
+        : (current + refundAmt).toFixed(4);
       markSectionUpdated('accountBalances');
     }
 
@@ -5524,14 +5529,15 @@ async function startServer() {
     saveDatabase(true, true);
 
     // Broadcast Push ke perangkat pengguna di latar belakang / status bar HP (bahkan jika aplikasi sedang DITUTUP)
+    const wdSym = String(target.tokenSymbol || '').toUpperCase();
     const wdTitle = action === 'approve'
       ? `Penarikan Selesai! (#${target.orderId || orderId})`
       : (action === 'process' ? `Penarikan Diproses (#${target.orderId || orderId})` : `Penarikan Ditolak (#${target.orderId || orderId})`);
     const wdBody = action === 'approve'
-      ? `Transfer sebesar IDR ${Number(target.fiatAmount || 0).toLocaleString('id-ID')} telah berhasil dikirim ke ${target.destination?.providerName || 'rekening Anda'}.`
+      ? `Transfer sebesar Rp ${Number(target.fiatAmount || 0).toLocaleString('id-ID')} telah berhasil dikirim ke ${target.destination?.providerName || 'rekening Anda'}.`
       : (action === 'process'
-          ? `Permintaan transfer sebesar IDR ${Number(target.fiatAmount || 0).toLocaleString('id-ID')} sedang ditransfer oleh admin.`
-          : `Penarikan ditolak: ${target.adminNote || 'Saldo kripto telah dikembalikan ke dompet'}.`);
+          ? `Permintaan transfer sebesar Rp ${Number(target.fiatAmount || 0).toLocaleString('id-ID')} sedang ditransfer oleh admin.`
+          : `Penarikan ditolak: ${target.adminNote || (wdSym === 'IDR' ? 'Saldo Rupiah (IDR) telah dikembalikan ke dompet' : 'Saldo kripto telah dikembalikan ke dompet')}.`);
 
     broadcastPushNotification({
       title: wdTitle,

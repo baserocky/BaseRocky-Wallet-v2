@@ -10836,11 +10836,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                         <div className="text-right shrink-0">
                           <div className="text-sm font-extrabold text-rose-400 font-mono flex items-center justify-end gap-1.5">
                             <CryptoIcon symbol={order.tokenSymbol} size={18} />
-                            <span>-{order.tokenAmount} {order.tokenSymbol}</span>
+                            <span>
+                              {String(order.tokenSymbol || '').toUpperCase() === 'IDR'
+                                ? `-Rp ${Math.round(Number(order.tokenAmount) || Number(order.fiatAmount) || 0).toLocaleString('id-ID')}`
+                                : `-${order.tokenAmount} ${order.tokenSymbol}`}
+                            </span>
                           </div>
                           <div className="text-xs font-black text-white font-mono">
-                            {order.fiatCurrency === 'IDR'
-                              ? `IDR ${order.fiatAmount.toLocaleString('id-ID')}`
+                            {String(order.tokenSymbol || '').toUpperCase() === 'IDR'
+                              ? 'Saldo Rupiah (1:1)'
+                              : order.fiatCurrency === 'IDR'
+                              ? `Rp ${Number(order.fiatAmount || 0).toLocaleString('id-ID')}`
                               : `$${order.fiatAmount} USD`}
                           </div>
                         </div>

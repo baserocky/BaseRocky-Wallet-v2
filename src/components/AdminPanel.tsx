@@ -11278,25 +11278,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                       className="p-4 bg-[#141b26] border border-[#222c3c] rounded-2xl space-y-3"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-mono font-extrabold text-white">
-                              #{order.orderId}
-                            </span>
-                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                              order.status === 'completed'
-                                ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
-                                : order.status === 'rejected'
-                                ? 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
-                                : 'bg-amber-500/10 text-amber-400 border border-amber-500/30 animate-pulse'
-                            }`}>
-                              {order.status}
-                            </span>
-                            <span className="text-[10px] text-slate-500 font-mono">
-                              {new Date(order.createdAt).toLocaleString()}
-                            </span>
-                          </div>
-
+                        <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-xs font-mono font-extrabold text-white">
                               #{order.orderId}
@@ -11319,13 +11301,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                           </div>
                         </div>
 
-                        <div className="text-right">
+                        <div className="text-right shrink-0">
                           <div className="text-sm font-extrabold text-white font-mono flex items-center justify-end gap-1.5">
                             <CryptoIcon symbol={order.targetCrypto} size={18} />
-                            <span>{order.cryptoAmount} {order.targetCrypto}</span>
+                            <span>
+                              {String(order.targetCrypto || '').toUpperCase() === 'IDR'
+                                ? `Rp ${Math.round(Number(order.cryptoAmount) || Number(order.fiatAmount) || 0).toLocaleString('id-ID')}`
+                                : `${order.cryptoAmount} ${order.targetCrypto}`}
+                            </span>
                           </div>
                           <div className="text-[11px] text-slate-400 font-mono">
-                            IDR {order.fiatAmount?.toLocaleString()} {order.fiatCurrency}
+                            IDR {order.fiatAmount?.toLocaleString('id-ID')} {order.fiatCurrency}
                           </div>
                         </div>
                       </div>

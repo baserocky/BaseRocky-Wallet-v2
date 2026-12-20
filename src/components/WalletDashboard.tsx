@@ -393,7 +393,7 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
       <div className="bg-gradient-to-br from-[#191521] via-[#141a24] to-[#10151e] border border-rose-500/25 rounded-2xl p-3.5 space-y-2.5 shadow-md">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
-            <CryptoIcon symbol="IDR" size={34} chainBadge="FIAT" />
+            <CryptoIcon symbol="IDR" size={34} />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <span className="text-xs font-extrabold text-white truncate">

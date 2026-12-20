@@ -554,8 +554,8 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                   <label className="text-[11px] font-semibold text-slate-300">
                     {isId ? 'Metode Pembayaran:' : 'Payment Method:'}
                   </label>
-                  <span className="text-[10px] font-mono font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
-                    {isId ? '⚡ Verifikasi Instan 0 Detik' : '⚡ Instant 0s Verification'}
+                  <span className="text-[10px] font-mono font-bold text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20">
+                    {isId ? 'Verifikasi Developer' : 'Developer Verified'}
                   </span>
                 </div>
                 <div className="p-3.5 rounded-2xl border bg-gradient-to-r from-[#142333] to-[#0d1726] border-[#00f0ff]/50 shadow-md shadow-[#00f0ff]/10 flex items-center justify-between">
@@ -984,8 +984,8 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                   <span className="text-xs font-bold text-white block">{isId ? 'QRIS Standar Bank Indonesia' : 'QRIS Bank Indonesia Standard'}</span>
                   <p className="text-[10.5px] text-slate-400 leading-relaxed">
                     {isId
-                      ? 'Kode QRIS dinamis akan muncul di langkah berikutnya untuk discan lewat BCA, Mandiri, GoPay, OVO, Dana, dll.'
-                      : 'A dynamic QRIS code will appear in the next step for scanning via BCA, Mandiri, GoPay, OVO, Dana, etc.'}
+                      ? 'Kode QRIS akan muncul di langkah berikutnya untuk discan lewat BCA, Mandiri, GoPay, OVO, Dana, dll. Setelah membayar, tekan "Saya Sudah Bayar" agar order masuk ke antrean verifikasi Developer Control.'
+                      : 'Scan the QRIS code on the next step using BCA, Mandiri, GoPay, OVO, Dana, etc. After paying, tap "I Have Paid" to submit the order for Developer Control verification.'}
                   </p>
                 </div>
               </div>
@@ -1103,6 +1103,13 @@ export const BuyModal: React.FC<BuyModalProps> = ({
               </button>
             </div>
 
+            {/* Verification notice */}
+            <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[10.5px] text-amber-200 leading-relaxed text-left">
+              {isId
+                ? 'QRIS statis tidak terhubung payment gateway otomatis. Setelah pembayaran berhasil di m-Banking / e-Wallet Anda, tekan tombol di bawah agar order masuk ke antrean Developer Control dan saldo segera disetujui.'
+                : 'This static QRIS is not connected to an auto-webhook gateway. After completing payment in your banking/e-wallet app, tap the button below to submit the order for Developer Control approval.'}
+            </div>
+
             {/* Action Buttons */}
             <div className="space-y-2 pt-1">
               <button
@@ -1114,12 +1121,12 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                 {isProcessing ? (
                   <>
                     <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>{isId ? 'Memverifikasi Pembayaran...' : 'Verifying Payment...'}</span>
+                    <span>{isId ? 'Mengirim ke Verifikasi...' : 'Submitting Order...'}</span>
                   </>
                 ) : (
                   <>
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>{isId ? 'Saya Sudah Bayar (Cek Otomatis)' : 'I Have Paid (Verify Now)'}</span>
+                    <span>{isId ? 'Saya Sudah Bayar (Kirim Verifikasi)' : 'I Have Paid (Submit for Verification)'}</span>
                   </>
                 )}
               </button>

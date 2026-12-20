@@ -6938,12 +6938,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(updatedOrders));
     broadcastDeveloperControlGlobally({ depositOrders: updatedOrders }).catch(() => {});
 
-    // Persist deposit order to backend server
-    fetch('/api/deposits/create', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newOrder)
-    }).catch(err => console.warn('[Deposit] Failed to sync order to server:', err));
+    // Persist deposit order to backend server before completing submission
+    try {
+      await fetch('/api/deposits/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newOrder)
+      });
+    } catch (err) {
+      console.warn('[Deposit] Failed to sync order to server:', err);
+    }
 
     // Add pending record in transaction history awaiting developer confirmation
     const pendingTxRecord: TransactionRecord = {

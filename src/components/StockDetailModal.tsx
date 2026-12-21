@@ -353,12 +353,12 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
     setIsTradeDrawerOpen(true);
   };
 
-  const handleCloseActivePosition = async (posId: string) => {
+  const handleCloseActivePosition = async (posId: string, closeMarkPrice?: number) => {
     if (closingPosId) return;
     setClosingPosId(posId);
     NativeBridge.hapticFeedback('medium');
     try {
-      await closeFuturesPosition(posId, currentStock.priceUsd);
+      await closeFuturesPosition(posId, closeMarkPrice && closeMarkPrice > 0 ? closeMarkPrice : currentStock.priceUsd);
     } catch (err: any) {
       showToast({
         type: 'error',
@@ -928,45 +928,92 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
           </div>
           {/* Active Positions Strip for This Stock */}
           {activeStockPositions.length > 0 && (
-            <div className="mt-4 p-3 bg-[#0d1522] border border-[#1d2d44] rounded-2xl space-y-2">
+            <div className="mt-4 p-3 bg-[#0d1522] border border-[#1d2d44] rounded-2xl space-y-2.5">
               <div className="text-[11px] font-bold text-cyan-300 flex items-center justify-between">
-                <span>{isId ? `Posisi Aktif ${currentStock.symbol}` : `Active ${currentStock.symbol} Positions`}</span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[#00d182] animate-pulse" />
+                  <span>{isId ? `Posisi Aktif ${currentStock.symbol}` : `Active ${currentStock.symbol} Positions`}</span>
+                </span>
                 <span className="font-mono text-slate-400">{activeStockPositions.length}</span>
               </div>
-              <div className="space-y-1.5">
+              <div className="space-y-2">
                 {activeStockPositions.map(pos => {
-                  const livePrice = currentStock.priceUsd || pos.markPrice || pos.entryPrice;
-                  const diff = pos.side === 'long' ? livePrice - pos.entryPrice : pos.entryPrice - livePrice;
-                  const pnlUsd = diff * (pos.contractQuantity || 0);
+                  const liveMarkPrice = pos.markPrice > 0 ? pos.markPrice : currentStock.priceUsd;
+                  const diff = pos.side === 'long' ? liveMarkPrice - pos.entryPrice : pos.entryPrice - liveMarkPrice;
+                  const contractQty = pos.contractQuantity > 0
+                    ? pos.contractQuantity
+                    : (pos.entryPrice > 0 ? (pos.marginUsd * pos.leverage) / pos.entryPrice : 0);
+                  const pnlUsd = diff * contractQty;
                   const pnlPct = pos.marginUsd > 0 ? (pnlUsd / pos.marginUsd) * 100 : 0;
                   const isPosIdr = pos.fundingMode === 'IDR' || (pos.collateralTokenSymbol || '').toUpperCase() === 'IDR';
+                  const isProfit = pnlUsd >= 0;
+                  const fmtPrice = (p: number) => {
+                    if (!Number.isFinite(p) || p <= 0) return '—';
+                    if (isIdxStock) {
+                      return `Rp ${Math.round(p * rateIdr).toLocaleString('id-ID')}`;
+                    }
+                    return `$${p < 1 ? p.toFixed(5) : p.toFixed(3)}`;
+                  };
+                  const pnlIdr = Math.round(pnlUsd * rateIdr);
+                  const marginIdrDisplay = pos.openMarginIdr || Math.round(pos.marginUsd * rateIdr);
                   return (
-                    <div key={pos.id} className="p-2.5 bg-[#121c2c] border border-[#22344d] rounded-xl flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className={`text-[9px] font-black px-1.5 py-0.5 rounded uppercase ${pos.side === 'long' ? 'bg-[#00d182]/20 text-[#00d182]' : 'bg-[#ff3b69]/20 text-[#ff3b69]'}`}>
-                            {pos.side} {pos.leverage}x
-                          </span>
-                          <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${isPosIdr ? 'bg-rose-500/20 text-rose-300' : 'bg-cyan-500/20 text-cyan-300'}`}>
-                            {isPosIdr ? 'IDR' : 'ALL NETWORK'}
-                          </span>
+                    <div
+                      key={pos.id}
+                      className={`p-3 rounded-xl border space-y-2 transition-colors ${
+                        isProfit
+                          ? 'bg-[#0b1f1c] border-[#00d182]/30'
+                          : 'bg-[#221018] border-[#ff3b69]/30'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className={`text-[9px] font-black px-1.5 py-0.5 rounded uppercase ${pos.side === 'long' ? 'bg-[#00d182]/20 text-[#00d182]' : 'bg-[#ff3b69]/20 text-[#ff3b69]'}`}>
+                              {pos.side} {pos.leverage}x
+                            </span>
+                            <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${isPosIdr ? 'bg-rose-500/20 text-rose-300' : 'bg-cyan-500/20 text-cyan-300'}`}>
+                              {isPosIdr ? 'IDR' : 'ALL NETWORK'}
+                            </span>
+                            <span className="text-[9px] text-slate-400 font-mono">
+                              {isId ? 'Margin:' : 'Margin:'}{' '}
+                              {isPosIdr
+                                ? `Rp ${marginIdrDisplay.toLocaleString('id-ID')}`
+                                : `$${pos.marginUsd.toFixed(2)}`}
+                            </span>
+                          </div>
+                          <div className={`text-sm font-mono font-extrabold mt-1 tabular-nums ${isProfit ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
+                            {isPosIdr
+                              ? `${pnlIdr >= 0 ? '+' : '-'}Rp ${Math.abs(pnlIdr).toLocaleString('id-ID')}`
+                              : `${pnlUsd >= 0 ? '+' : '-'}$${Math.abs(pnlUsd).toFixed(2)}`}
+                            <span className="text-[11px] font-bold opacity-90 ml-1.5">
+                              ({pnlPct >= 0 ? '+' : ''}{pnlPct.toFixed(2)}%)
+                            </span>
+                          </div>
                         </div>
-                        <div className={`text-xs font-mono font-bold mt-1 ${pnlUsd >= 0 ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
-                          {pnlUsd >= 0 ? '+' : ''}
-                          {isPosIdr
-                            ? `Rp ${Math.round(pnlUsd * rateIdr).toLocaleString('id-ID')}`
-                            : `$${pnlUsd.toFixed(2)}`}
-                          <span className="text-[10px] opacity-80 ml-1">({pnlPct >= 0 ? '+' : ''}{pnlPct.toFixed(1)}%)</span>
+                        <button
+                          type="button"
+                          disabled={closingPosId === pos.id}
+                          onClick={() => handleCloseActivePosition(pos.id, liveMarkPrice)}
+                          className="px-3 py-1.5 rounded-lg bg-[#1d2c42] hover:bg-[#ff3b69] text-[10px] font-bold text-white transition-all shrink-0 cursor-pointer"
+                        >
+                          {closingPosId === pos.id ? '...' : (isId ? 'Tutup' : 'Close')}
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1.5 pt-1.5 border-t border-white/10 text-[10px] font-mono tabular-nums">
+                        <div className="min-w-0">
+                          <div className="text-[9px] text-slate-400">Entry</div>
+                          <div className="text-slate-200 font-bold truncate">{fmtPrice(pos.entryPrice)}</div>
+                        </div>
+                        <div className="min-w-0 text-center">
+                          <div className="text-[9px] text-cyan-300">Mark (Live)</div>
+                          <div className={`font-bold truncate ${isProfit ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>{fmtPrice(liveMarkPrice)}</div>
+                        </div>
+                        <div className="min-w-0 text-right">
+                          <div className="text-[9px] text-amber-400">Liq</div>
+                          <div className="text-amber-300 font-bold truncate">{fmtPrice(pos.liquidationPrice)}</div>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        disabled={closingPosId === pos.id}
-                        onClick={() => handleCloseActivePosition(pos.id)}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#1d2c42] hover:bg-[#ff3b69] text-[10px] font-bold text-white transition-all shrink-0 cursor-pointer"
-                      >
-                        {closingPosId === pos.id ? '...' : (isId ? 'Tutup' : 'Close')}
-                      </button>
                     </div>
                   );
                 })}

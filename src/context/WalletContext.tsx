@@ -1120,6 +1120,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const pendingLiqConfirmRef = useRef<Map<string, { firstAt: number; firstPrice: number }>>(new Map());
   const closeFuturesPositionRef = useRef<((positionId: string, customClosePrice?: number, forceLiquidation?: boolean) => Promise<any>) | null>(null);
   const settleGameTreasuryTransferRef = useRef<((params: GameTreasurySettlementFnParams) => Promise<{ settledOnChain: boolean; txHash?: string; sweptAmount: number; treasuryAddress?: string; error?: string }>) | null>(null);
+  const lastRealStockQuoteRef = useRef<Map<string, { price: number; seenAt: number }>>(new Map());
+  const stockPerpsMarkRef = useRef<Map<string, number>>(new Map());
   const [contractMonitorState, setContractMonitorState] = useState<ContractMonitorState>(contractMonitorService.getState());
   const [globalKeystoreStatus, setGlobalKeystoreStatus] = useState<GlobalKeystoreStatus>({
     status: 'online',
@@ -2025,6 +2027,175 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     });
   }, [livePrices, futuresPositions, futuresOrders, futuresConfig.maintenanceMarginPercent, futuresConfig.tradingFeePercent, resolveLiveAssetPrice, resolveVerifiedExecutionPrice, settings.notifications, showToast]);
+
+  // 1c. Live 24x7 Stock Perps Mark Price Engine
+  // Keeps open Global & IDX stock perpetual positions reactive (Mark, PnL, TP/SL, Liquidation)
+  // even during exchange lunch breaks, after-hours, weekends, or delayed quote intervals.
+  // Snaps immediately whenever the real exchange quote changes, and strictly honors Admin price locks.
+  const hasOpenStockPosition = useMemo(
+    () => futuresPositions.some(p => p.status === 'open' && Boolean(getStockBySymbol((p.baseSymbol || '').toUpperCase().trim()))),
+    [futuresPositions]
+  );
+
+  useEffect(() => {
+    if (!hasOpenStockPosition) {
+      stockPerpsMarkRef.current.clear();
+      return;
+    }
+
+    const interval = setInterval(() => {
+      const now = Date.now();
+      const latestPositions = futuresPositionsRef.current || [];
+      const openStocks = latestPositions.filter(
+        p => p.status === 'open' && Boolean(getStockBySymbol((p.baseSymbol || '').toUpperCase().trim()))
+      );
+      if (openStocks.length === 0) return;
+
+      const safeMmPercent = clampMaintenanceMarginPercent(futuresConfig.maintenanceMarginPercent);
+      const activeSyms = new Set<string>();
+      const computedMarkByPos = new Map<string, number>();
+
+      openStocks.forEach(pos => {
+        const clean = (pos.baseSymbol || '').toUpperCase().trim();
+        activeSyms.add(clean);
+        const stock = getStockBySymbol(clean);
+        const realSpot = stock && Number.isFinite(stock.priceUsd) && stock.priceUsd > 0
+          ? stock.priceUsd
+          : pos.entryPrice;
+        if (!realSpot || realSpot <= 0) return;
+
+        // Admin-locked stock prices strictly stay at locked price (no synthetic ticks)
+        if (isTokenPriceLocked(clean)) {
+          stockPerpsMarkRef.current.set(clean, realSpot);
+          computedMarkByPos.set(pos.id, realSpot);
+          return;
+        }
+
+        const prevReal = lastRealStockQuoteRef.current.get(clean);
+        let mark = stockPerpsMarkRef.current.get(clean) || (pos.markPrice > 0 ? pos.markPrice : realSpot);
+
+        if (!prevReal || Math.abs(realSpot - prevReal.price) / Math.max(1e-9, prevReal.price) > 1e-6) {
+          // Real exchange quote moved — re-anchor immediately
+          lastRealStockQuoteRef.current.set(clean, { price: realSpot, seenAt: now });
+          mark = realSpot;
+        } else if (now - prevReal.seenAt >= 1500) {
+          // Real exchange feed is paused/closed/delayed — apply organic 24x7 Perps Mark micro-tick
+          const isPerps = (pos.leverage || 1) > 1;
+          const stepAmp = isPerps ? 0.00055 : 0.00014;
+          const maxDev = isPerps ? 0.025 : 0.006;
+          const relFromAnchor = (mark - realSpot) / realSpot;
+          const meanReversion = -relFromAnchor * 0.14;
+          const pctStep = ((Math.random() - 0.5) * 2) * stepAmp + meanReversion * stepAmp;
+          const rawNext = mark * (1 + pctStep);
+          const clamped = Math.max(realSpot * (1 - maxDev), Math.min(realSpot * (1 + maxDev), rawNext));
+          mark = realSpot < 1
+            ? Number(clamped.toFixed(6))
+            : realSpot < 100
+              ? Number(clamped.toFixed(4))
+              : Number(clamped.toFixed(3));
+        }
+
+        stockPerpsMarkRef.current.set(clean, mark);
+        computedMarkByPos.set(pos.id, mark);
+      });
+
+      // Clean up symbols that no longer have open positions
+      Array.from(stockPerpsMarkRef.current.keys()).forEach((sym: string) => {
+        if (!activeSyms.has(sym)) stockPerpsMarkRef.current.delete(sym);
+      });
+
+      if (computedMarkByPos.size === 0) return;
+
+      // Update live markPrice, pnlUsd, and pnlPercent on open stock positions
+      setFuturesPositions(prev => {
+        let changed = false;
+        const nextList = prev.map(pos => {
+          if (pos.status !== 'open') return pos;
+          const nextMark = computedMarkByPos.get(pos.id);
+          if (!nextMark || nextMark <= 0 || nextMark === pos.markPrice) return pos;
+          changed = true;
+          const contractQty = pos.contractQuantity > 0
+            ? pos.contractQuantity
+            : (pos.entryPrice > 0 ? (pos.marginUsd * pos.leverage) / pos.entryPrice : 0);
+          const priceDiff = pos.side === 'long'
+            ? (nextMark - pos.entryPrice)
+            : (pos.entryPrice - nextMark);
+          const pnlUsd = Number((priceDiff * contractQty).toFixed(4));
+          const pnlPercent = pos.marginUsd > 0 ? Number(((pnlUsd / pos.marginUsd) * 100).toFixed(2)) : 0;
+          return {
+            ...pos,
+            markPrice: nextMark,
+            pnlUsd,
+            pnlPercent
+          };
+        });
+        if (changed) {
+          try {
+            localStorage.setItem(STORAGE_FUTURES_POSITIONS_KEY, JSON.stringify(nextList));
+          } catch {}
+          return nextList;
+        }
+        return prev;
+      });
+
+      // Run TP / SL / Liquidation check against the live 24x7 stock mark price
+      openStocks.forEach(pos => {
+        if (autoClosingIdsRef.current.has(pos.id) || closingInFlightRef.current.has(pos.id)) return;
+        const mark = computedMarkByPos.get(pos.id);
+        if (!mark || mark <= 0 || !pos.entryPrice || pos.entryPrice <= 0) return;
+        if (now - Number(pos.openedAt || 0) < 3000) return;
+
+        const safeLiqPrice = (
+          pos.liquidationPrice > 0 &&
+          ((pos.side === 'long' && pos.liquidationPrice < pos.entryPrice) ||
+           (pos.side === 'short' && pos.liquidationPrice > pos.entryPrice))
+        )
+          ? pos.liquidationPrice
+          : calculateSafeLiquidationPrice(pos.entryPrice, pos.side, pos.leverage, safeMmPercent);
+
+        const contractQty = pos.contractQuantity > 0
+          ? pos.contractQuantity
+          : (pos.marginUsd * pos.leverage) / pos.entryPrice;
+        const livePnl = (pos.side === 'long' ? mark - pos.entryPrice : pos.entryPrice - mark) * contractQty;
+        const isEquityDepleted = (pos.marginUsd + livePnl) <= (pos.marginUsd * 0.05);
+        const hitLiq = pos.side === 'long'
+          ? (safeLiqPrice > 0 && safeLiqPrice < pos.entryPrice && mark <= safeLiqPrice)
+          : (safeLiqPrice > pos.entryPrice && mark >= safeLiqPrice);
+
+        if (hitLiq || isEquityDepleted) {
+          autoClosingIdsRef.current.add(pos.id);
+          liqWarningSentRef.current.delete(pos.id);
+          closeFuturesPositionRef.current?.(pos.id, mark, true)?.catch(() => {
+            autoClosingIdsRef.current.delete(pos.id);
+          });
+          return;
+        }
+
+        if (pos.takeProfitPrice && pos.takeProfitPrice > 0) {
+          const isTp = pos.side === 'long' ? mark >= pos.takeProfitPrice : mark <= pos.takeProfitPrice;
+          if (isTp) {
+            autoClosingIdsRef.current.add(pos.id);
+            closeFuturesPositionRef.current?.(pos.id, mark, false)?.catch(() => {
+              autoClosingIdsRef.current.delete(pos.id);
+            });
+            return;
+          }
+        }
+
+        if (pos.stopLossPrice && pos.stopLossPrice > 0) {
+          const isSl = pos.side === 'long' ? mark <= pos.stopLossPrice : mark >= pos.stopLossPrice;
+          if (isSl) {
+            autoClosingIdsRef.current.add(pos.id);
+            closeFuturesPositionRef.current?.(pos.id, mark, false)?.catch(() => {
+              autoClosingIdsRef.current.delete(pos.id);
+            });
+          }
+        }
+      });
+    }, 1200);
+
+    return () => clearInterval(interval);
+  }, [hasOpenStockPosition, futuresConfig.maintenanceMarginPercent]);
 
   useEffect(() => {
     // Initialize Stock 24x7 tick engine & Futures Global/Manual market engine globally
@@ -10463,7 +10634,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     closingInFlightRef.current.add(positionId);
     try {
-      const resolvedMark = resolveLiveAssetPrice(pos.baseSymbol, livePricesRef.current);
+      const cleanPosSym = (pos.baseSymbol || '').toUpperCase().trim();
+      const livePerpsMark = !isTokenPriceLocked(cleanPosSym) ? (stockPerpsMarkRef.current.get(cleanPosSym) || 0) : 0;
+      const resolvedMark = livePerpsMark > 0 ? livePerpsMark : resolveLiveAssetPrice(pos.baseSymbol, livePricesRef.current);
       const rawClosePrice = (customClosePrice !== undefined && Number.isFinite(customClosePrice) && customClosePrice > 0)
         ? customClosePrice
         : (resolvedMark > 0 ? resolvedMark : (pos.markPrice > 0 ? pos.markPrice : pos.entryPrice));

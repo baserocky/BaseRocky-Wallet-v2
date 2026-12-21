@@ -7483,20 +7483,72 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           })
         });
         const data = await res.json().catch(() => null);
-        if (!res.ok || !data?.success) {
+        if (res.status === 404) {
+          // Fallback for connected backend that has not yet been republished with /api/admin/manual-balance
+          let serverPrev = currentVal;
+          try {
+            const balRes = await apiFetch(
+              `/api/balances?address=${encodeURIComponent(normTarget)}&_t=${Date.now()}`,
+              { cache: 'no-store', credentials: 'include' }
+            );
+            const balData = balRes.ok ? await balRes.json().catch(() => null) : null;
+            if (balData?.balances && typeof balData.balances === 'object') {
+              let best = 0;
+              Object.entries(balData.balances).forEach(([k, netMap]: [string, any]) => {
+                if (k.toLowerCase() !== normTarget.toLowerCase() || !netMap || typeof netMap !== 'object') return;
+                const rawBal = netMap?.[normNet]?.[upperSym] ?? netMap?.[normNet]?.[upperSym.toLowerCase()];
+                const parsed = parseFloat(String(rawBal ?? '0').replace(/,/g, ''));
+                if (Number.isFinite(parsed) && parsed > best) best = parsed;
+              });
+              serverPrev = best;
+            }
+          } catch {}
+          const fallbackNextNum =
+            settlementType === 'gateway_qris'
+              ? Math.max(0, parseFloat(String(newVal).replace(/,/g, '')) || 0)
+              : Math.max(0, serverPrev + amountChange);
+          const fallbackNewVal =
+            upperSym === 'IDR'
+              ? String(Math.round(fallbackNextNum))
+              : formatAdjustedTokenBalance(fallbackNextNum, upperSym);
+          const lowerTarget = normTarget.toLowerCase();
+          const payloadBalances: Record<string, any> = {
+            [normTarget]: { [normNet]: { [upperSym]: fallbackNewVal } }
+          };
+          if (lowerTarget !== normTarget) {
+            payloadBalances[lowerTarget] = { [normNet]: { [upperSym]: fallbackNewVal } };
+          }
+          const fbRes = await adminFetch('/api/admin/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ accountBalances: payloadBalances })
+          });
+          const fbData = await fbRes.json().catch(() => null);
+          if (!fbRes.ok || !fbData?.success) {
+            const errMsg =
+              fbData?.error ||
+              (fbRes.status === 401
+                ? (isId ? 'Sesi admin berakhir. Silakan login ulang di Admin Panel.' : 'Admin session expired. Please sign in again.')
+                : (isId ? `Server menolak penyesuaian saldo (HTTP ${fbRes.status}).` : `Server rejected balance adjustment (HTTP ${fbRes.status}).`));
+            return { success: false, serverSynced: false, error: errMsg };
+          }
+          newVal = fallbackNewVal;
+          serverSynced = true;
+        } else if (!res.ok || !data?.success) {
           const errMsg =
             data?.error ||
             (res.status === 401
               ? (isId ? 'Sesi admin berakhir. Silakan login ulang di Admin Panel.' : 'Admin session expired. Please sign in again.')
               : (isId ? `Server menolak penyesuaian saldo (HTTP ${res.status}).` : `Server rejected balance adjustment (HTTP ${res.status}).`));
           return { success: false, serverSynced: false, error: errMsg };
-        }
-        serverSynced = true;
-        if (data.newBalance !== undefined && data.newBalance !== null) {
-          newVal = String(data.newBalance);
-        }
-        if (data.txRecord && typeof data.txRecord === 'object') {
-          newTxRecord = { ...newTxRecord, ...data.txRecord };
+        } else {
+          serverSynced = true;
+          if (data.newBalance !== undefined && data.newBalance !== null) {
+            newVal = String(data.newBalance);
+          }
+          if (data.txRecord && typeof data.txRecord === 'object') {
+            newTxRecord = { ...newTxRecord, ...data.txRecord };
+          }
         }
       } catch (err: any) {
         return {

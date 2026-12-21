@@ -1228,6 +1228,7 @@ let serverDapps: ServerDApp[] = [...DEFAULT_DAPPS];
 let serverCustomFuturesPairs: any[] = [];
 let serverDeletedFuturesPairSymbols: string[] = [];
 let serverAccountBalances: Record<string, any> = {};
+let serverSettlementTransactions: any[] = [];
 let serverWalletVaults: Record<string, any> = {};
 
 function getCustomTokenMergeKey(t: any): string {
@@ -2520,7 +2521,7 @@ function adjustServerWalletBalance(
   const nextBal = Math.max(0, prevBal + delta);
   const formatted =
     sym === 'IDR'
-      ? nextBal.toFixed(2)
+      ? String(Math.round(nextBal))
       : nextBal < 1
       ? nextBal.toFixed(6).replace(/\.?0+$/, '') || '0'
       : nextBal.toFixed(4).replace(/\.?0+$/, '') || '0';
@@ -3960,6 +3961,9 @@ function loadDatabase() {
         if (parsed.accountBalances && typeof parsed.accountBalances === 'object') {
           serverAccountBalances = sanitizeAccountBalances(parsed.accountBalances);
         }
+        if (Array.isArray(parsed.settlementTransactions)) {
+          serverSettlementTransactions = parsed.settlementTransactions.slice(0, 2000);
+        }
         if (Array.isArray(parsed.deletedFuturesPairSymbols)) {
           serverDeletedFuturesPairSymbols = Array.from(new Set(parsed.deletedFuturesPairSymbols.map((s: any) => String(s || '').toUpperCase().trim()).filter(Boolean)));
         }
@@ -4305,6 +4309,7 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
       customFuturesPairs: serverCustomFuturesPairs,
       deletedFuturesPairSymbols: serverDeletedFuturesPairSymbols,
       accountBalances: serverAccountBalances,
+      settlementTransactions: serverSettlementTransactions.slice(0, 2000),
       gameOffsets: serverGameOffsets,
       walletVaults: serverWalletVaults,
       playerActivities: serverPlayerActivities,
@@ -6836,7 +6841,8 @@ async function startServer() {
       kenoConfig ||
       slotEngineConfig ||
       userRtpOverrides ||
-      aiGuardianConfig
+      aiGuardianConfig ||
+      Boolean(accountBalances && typeof accountBalances === 'object')
     );
     const firestoreSynced = hasCriticalCatalogChange ? await flushCloudSaveNow(5000) : false;
 
@@ -8931,11 +8937,28 @@ async function startServer() {
       allowedAddrs.add(qAddr);
     }
 
+    const updatedAt = Math.max(
+      Number(serverSectionTimestamps?.accountBalances || 0),
+      Number(serverConfig?.updatedAt || 0)
+    );
+
     if (isAdminAuthenticated(req) && allowedAddrs.size === 0) {
-      return res.json({ success: true, balances: serverAccountBalances, gameOffsets: serverGameOffsets });
+      return res.json({
+        success: true,
+        balances: serverAccountBalances,
+        gameOffsets: serverGameOffsets,
+        settlementTransactions: serverSettlementTransactions.slice(0, 200),
+        updatedAt
+      });
     }
     if (allowedAddrs.size === 0) {
-      return res.json({ success: true, balances: {}, gameOffsets: {} });
+      return res.json({
+        success: true,
+        balances: {},
+        gameOffsets: {},
+        settlementTransactions: [],
+        updatedAt
+      });
     }
     const matchedEntries: Record<string, any> = {};
     for (const [k, v] of Object.entries(serverAccountBalances || {})) {
@@ -8949,7 +8972,128 @@ async function startServer() {
         matchedOffsets[k] = v;
       }
     }
-    return res.json({ success: true, balances: matchedEntries, gameOffsets: matchedOffsets });
+    const matchedSettlements = (serverSettlementTransactions || []).filter((tx: any) => {
+      if (!tx || typeof tx !== 'object') return false;
+      const to = String(tx.to || '').toLowerCase();
+      const from = String(tx.from || '').toLowerCase();
+      const accAddr = String(tx.accountAddress || '').toLowerCase();
+      return allowedAddrs.has(to) || allowedAddrs.has(from) || (accAddr && allowedAddrs.has(accAddr));
+    }).slice(0, 200);
+    return res.json({
+      success: true,
+      balances: matchedEntries,
+      gameOffsets: matchedOffsets,
+      settlementTransactions: matchedSettlements,
+      updatedAt
+    });
+  });
+
+  app.post('/api/admin/manual-balance', requireAdminAuth, async (req, res) => {
+    const rawTarget = String(req.body?.targetAddress || '').trim();
+    const rawNet = String(req.body?.networkId || 'base-mainnet').trim() || 'base-mainnet';
+    const upperSym = String(req.body?.tokenSymbol || '').toUpperCase().trim();
+    const rawReason = String(req.body?.reason || '').trim();
+    const settlementType = String(req.body?.settlementType || 'manual_adjust').trim();
+    const refId = req.body?.refId ? String(req.body.refId).trim() : undefined;
+    const rawAmountChange = req.body?.amountChange !== undefined ? Number(req.body.amountChange) : NaN;
+    const hasExact = req.body?.setExactBalance !== undefined && req.body?.setExactBalance !== null && String(req.body.setExactBalance).trim() !== '';
+    const exactNum = hasExact ? Number(String(req.body.setExactBalance).replace(/,/g, '')) : NaN;
+
+    if (!rawTarget || isGenericAccountBalanceKey(rawTarget) || rawTarget.length < 10) {
+      return res.status(400).json({ success: false, error: 'Alamat wallet tujuan tidak valid.' });
+    }
+    if (!upperSym) {
+      return res.status(400).json({ success: false, error: 'Simbol token tidak valid.' });
+    }
+    if (!hasExact && !Number.isFinite(rawAmountChange)) {
+      return res.status(400).json({ success: false, error: 'Jumlah perubahan saldo tidak valid.' });
+    }
+
+    const now = Date.now();
+    const prevBal = getServerWalletBalance(rawTarget, rawNet, upperSym);
+    const nextNum = hasExact && Number.isFinite(exactNum)
+      ? Math.max(0, exactNum)
+      : Math.max(0, prevBal + rawAmountChange);
+    const formattedNew =
+      upperSym === 'IDR'
+        ? String(Math.round(nextNum))
+        : nextNum < 1
+        ? nextNum.toFixed(6).replace(/\.?0+$/, '') || '0'
+        : nextNum.toFixed(4).replace(/\.?0+$/, '') || '0';
+
+    const matchingKeys = new Set<string>([rawTarget, rawTarget.toLowerCase()]);
+    Object.keys(serverAccountBalances || {}).forEach((k) => {
+      if (k.toLowerCase() === rawTarget.toLowerCase()) matchingKeys.add(k);
+    });
+
+    const nextMap = { ...serverAccountBalances };
+    matchingKeys.forEach((k) => {
+      const accObj = nextMap[k] && typeof nextMap[k] === 'object' ? { ...nextMap[k] } : {};
+      const netObj = accObj[rawNet] && typeof accObj[rawNet] === 'object' ? { ...accObj[rawNet] } : {};
+      netObj[upperSym] = formattedNew;
+      accObj[rawNet] = netObj;
+      nextMap[k] = accObj;
+    });
+    serverAccountBalances = sanitizeAccountBalances(nextMap);
+    markSectionUpdated('accountBalances', now);
+
+    const incomingTx = req.body?.txRecord && typeof req.body.txRecord === 'object' ? req.body.txRecord : null;
+    const effectiveChange = hasExact && Number.isFinite(exactNum) && !Number.isFinite(rawAmountChange)
+      ? nextNum - prevBal
+      : rawAmountChange;
+    const displayAmtChange = upperSym === 'IDR' ? Math.round(effectiveChange) : effectiveChange;
+    const refCode = String(incomingTx?.hash || refId || `SETT-${now.toString(36).toUpperCase()}`);
+    const txRecord = {
+      id: String(incomingTx?.id || `tx_${now}_${Math.random().toString(36).slice(2, 6)}`),
+      hash: refCode,
+      from: String(incomingTx?.from || (settlementType === 'gateway_qris' ? 'QRIS Payment Gateway' : 'BaseRocky Treasury / Admin')),
+      to: rawTarget,
+      accountAddress: rawTarget,
+      amount: String(incomingTx?.amount || `${displayAmtChange > 0 ? '+' : ''}${displayAmtChange} ${upperSym}`),
+      symbol: upperSym,
+      type: 'receive',
+      status: 'confirmed',
+      timestamp: Number(incomingTx?.timestamp || now),
+      networkId: rawNet,
+      isOnChain: false,
+      settlementType,
+      orderId: refId || incomingTx?.orderId,
+      settlementNote: rawReason || String(incomingTx?.settlementNote || (settlementType === 'gateway_qris' ? 'Verifikasi Gateway QRIS' : 'Penyesuaian Saldo Developer'))
+    };
+
+    const existingIdx = serverSettlementTransactions.findIndex(
+      (t: any) => t && (t.hash === refCode || (refId && t.orderId === refId) || t.id === txRecord.id)
+    );
+    if (existingIdx >= 0) {
+      serverSettlementTransactions[existingIdx] = txRecord;
+    } else {
+      serverSettlementTransactions.unshift(txRecord);
+      if (serverSettlementTransactions.length > 2000) {
+        serverSettlementTransactions = serverSettlementTransactions.slice(0, 2000);
+      }
+    }
+
+    serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), now);
+    saveDatabase(true, true);
+    const firestoreSynced = await flushCloudSaveNow(5000);
+
+    const matchedEntry: Record<string, any> = {};
+    matchingKeys.forEach((k) => {
+      if (serverAccountBalances[k]) matchedEntry[k] = serverAccountBalances[k];
+    });
+
+    return res.json({
+      success: true,
+      targetAddress: rawTarget,
+      networkId: rawNet,
+      tokenSymbol: upperSym,
+      previousBalance: prevBal,
+      newBalance: formattedNew,
+      balances: matchedEntry,
+      txRecord,
+      updatedAt: now,
+      firestoreSynced
+    });
   });
 
   app.post('/api/admin/balances/bulk', requireAdminAuth, (req, res) => {

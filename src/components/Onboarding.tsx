@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
+import { firebaseAuth } from '../services/firebaseClient';
 import { BaseRockyLogo } from './BaseRockyLogo';
 import { BaseRockyMascot } from './BaseRockyMascot';
 import {
@@ -133,7 +134,9 @@ export const Onboarding: React.FC = () => {
   const handleStartSocialAuth = (provider: 'google' | 'email') => {
     NativeBridge.hapticFeedback('medium');
     setSocialProvider(provider);
-    setSocialEmailInput(provider === 'google' ? 'defibonk@gmail.com' : '');
+    const activeDeviceGoogleEmail =
+      provider === 'google' ? (firebaseAuth?.currentUser?.email || '').trim() : '';
+    setSocialEmailInput(activeDeviceGoogleEmail);
     setError('');
     setActiveSheet('social_auth');
   };
@@ -553,34 +556,42 @@ export const Onboarding: React.FC = () => {
               </p>
             </div>
 
-            {/* Google Quick Pick or Email Input */}
+            {/* Google Quick Pick (only when a real signed-in Google account exists on THIS device) or Email Input */}
             <div className="space-y-3">
-              {socialProvider === 'google' && (
-                <div
-                  onClick={() => {
-                    setSocialEmailInput('defibonk@gmail.com');
-                  }}
-                  className="p-3.5 bg-[#1c2430] hover:bg-[#222c3b] border border-[#00f0ff]/30 rounded-2xl flex items-center justify-between cursor-pointer transition-all"
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-full bg-[#4285F4] flex items-center justify-center font-bold text-white text-xs">
-                      D
-                    </div>
-                    <div>
-                      <div className="text-xs font-bold text-white">defibonk@gmail.com</div>
-                      <div className="text-[10px] text-emerald-400">
-                        {isId ? 'Akun Google Aktif Terdeteksi' : 'Active Google Account Detected'}
+              {(() => {
+                const detectedGoogleEmail =
+                  socialProvider === 'google' ? (firebaseAuth?.currentUser?.email || '').trim() : '';
+                if (!detectedGoogleEmail) return null;
+                return (
+                  <div
+                    onClick={() => {
+                      setSocialEmailInput(detectedGoogleEmail);
+                      setError('');
+                    }}
+                    className="p-3.5 bg-[#1c2430] hover:bg-[#222c3b] border border-[#00f0ff]/30 rounded-2xl flex items-center justify-between cursor-pointer transition-all"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-8 h-8 rounded-full bg-[#4285F4] flex items-center justify-center font-bold text-white text-xs shrink-0">
+                        {detectedGoogleEmail.charAt(0).toUpperCase()}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-white truncate">{detectedGoogleEmail}</div>
+                        <div className="text-[10px] text-emerald-400">
+                          {isId ? 'Akun Google Aktif Terdeteksi' : 'Active Google Account Detected'}
+                        </div>
                       </div>
                     </div>
+                    <CheckCircle2 className="w-4 h-4 text-[#00f0ff] shrink-0" />
                   </div>
-                  <CheckCircle2 className="w-4 h-4 text-[#00f0ff]" />
-                </div>
-              )}
+                );
+              })()}
 
               <div className="space-y-1">
                 <label className="text-xs font-medium text-slate-400">
                   {socialProvider === 'google'
-                    ? (isId ? 'Atau gunakan email Google lain:' : 'Or use another Google email:')
+                    ? (firebaseAuth?.currentUser?.email
+                        ? (isId ? 'Atau gunakan email Google lain:' : 'Or use another Google email:')
+                        : (isId ? 'Masukkan Email Google Anda:' : 'Enter Your Google Email:'))
                     : (isId ? 'Alamat Email:' : 'Email Address:')}
                 </label>
                 <div className="relative">

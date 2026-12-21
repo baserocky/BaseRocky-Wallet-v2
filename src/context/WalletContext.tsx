@@ -839,8 +839,10 @@ interface WalletContextType {
     networkId: NetworkId,
     tokenSymbol: string,
     amountChange: number,
-    reason?: string
-  ) => Promise<void>;
+    reason?: string,
+    settlementType?: SettlementType,
+    refId?: string
+  ) => Promise<{ success: boolean; error?: string; newBalance?: string; serverSynced?: boolean }>;
   exportMnemonic: (pin: string) => Promise<string | null>;
   exportPrivateKey: (accountId: string, pin: string) => Promise<string>;
   updateSettings: (newSettings: Partial<WalletSettings>) => void;
@@ -4709,6 +4711,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         refreshBalances(true);
         return;
       }
+      if (detail.source === 'server_sync') {
+        return;
+      }
       const vaultAccounts = encryptedVault?.accounts || [];
       const activeAcc = vaultAccounts.find(a => a.id === activeAccountId) || vaultAccounts[0];
       const currentAddr = activeAcc?.address?.toLowerCase();
@@ -7403,9 +7408,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     reason?: string,
     settlementType: SettlementType = 'manual_adjust',
     refId?: string
-  ) => {
+  ): Promise<{ success: boolean; error?: string; newBalance?: string; serverSynced?: boolean }> => {
+    const isId = getStoredAppLanguage() === 'id';
     balanceMutationEpochRef.current += 1;
-    const normTarget = ethers.isAddress(targetAddress) ? ethers.getAddress(targetAddress) : targetAddress;
+    const normTarget = ethers.isAddress(targetAddress) ? ethers.getAddress(targetAddress) : String(targetAddress || '').trim();
     const normNet = normalizeNetworkId(networkId);
     const upperSym = tokenSymbol.toUpperCase();
     invalidateBalanceCache(normTarget);
@@ -7424,12 +7430,85 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ? tokMatchVal
         : 0;
     const rawNext = Math.max(0, currentVal + amountChange);
-    const newVal =
+    let newVal =
       upperSym === 'IDR'
         ? String(Math.round(rawNext))
         : formatAdjustedTokenBalance(rawNext, upperSym);
 
-    saveAccountTokenBalance(normTarget, networkId, tokenSymbol, newVal, true);
+    // Build honest off-chain settlement transaction record (no fake on-chain claims)
+    const nowTs = Date.now();
+    const displayAmtChange = upperSym === 'IDR' ? Math.round(amountChange) : amountChange;
+    const refCode = refId || `SETT-${nowTs.toString(36).toUpperCase()}`;
+    const defaultNote = isId
+      ? (settlementType === 'gateway_qris' ? 'Verifikasi Gateway QRIS' : 'Penyesuaian Saldo Developer')
+      : (settlementType === 'gateway_qris' ? 'QRIS Gateway Verification' : 'Developer Balance Adjustment');
+    let newTxRecord: TransactionRecord = {
+      id: `tx_${nowTs}_${Math.random().toString(36).slice(2, 6)}`,
+      hash: refCode,
+      from: settlementType === 'gateway_qris' ? 'QRIS Payment Gateway' : 'BaseRocky Treasury / Admin',
+      to: normTarget || (activeAccount?.address || '0xd6192B73428905206981248900800bB435'),
+      accountAddress: normTarget || activeAccount?.address,
+      amount: `${displayAmtChange > 0 ? '+' : ''}${displayAmtChange} ${upperSym}`,
+      symbol: upperSym,
+      type: 'receive',
+      status: 'confirmed',
+      timestamp: nowTs,
+      networkId: normNet,
+      isOnChain: false,
+      settlementType,
+      orderId: refId,
+      settlementNote: reason || defaultNote
+    };
+
+    let serverSynced = false;
+    const shouldSyncViaAdminEndpoint =
+      isAdminSessionActiveSync() && (settlementType === 'manual_adjust' || settlementType === 'gateway_qris');
+
+    if (shouldSyncViaAdminEndpoint) {
+      try {
+        const res = await adminFetch('/api/admin/manual-balance', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            targetAddress: normTarget,
+            networkId: normNet,
+            tokenSymbol: upperSym,
+            ...(settlementType === 'gateway_qris'
+              ? { setExactBalance: newVal, amountChange }
+              : { amountChange }),
+            reason: reason || defaultNote,
+            settlementType,
+            refId,
+            txRecord: newTxRecord
+          })
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.success) {
+          const errMsg =
+            data?.error ||
+            (res.status === 401
+              ? (isId ? 'Sesi admin berakhir. Silakan login ulang di Admin Panel.' : 'Admin session expired. Please sign in again.')
+              : (isId ? `Server menolak penyesuaian saldo (HTTP ${res.status}).` : `Server rejected balance adjustment (HTTP ${res.status}).`));
+          return { success: false, serverSynced: false, error: errMsg };
+        }
+        serverSynced = true;
+        if (data.newBalance !== undefined && data.newBalance !== null) {
+          newVal = String(data.newBalance);
+        }
+        if (data.txRecord && typeof data.txRecord === 'object') {
+          newTxRecord = { ...newTxRecord, ...data.txRecord };
+        }
+      } catch (err: any) {
+        return {
+          success: false,
+          serverSynced: false,
+          error: err?.message || (isId ? 'Gagal terhubung ke server untuk menyimpan saldo.' : 'Failed to reach server to save balance.')
+        };
+      }
+    }
+
+    // Save locally without triggering a redundant /api/admin/config overwrite if server already confirmed
+    saveAccountTokenBalance(normTarget, normNet, upperSym, newVal, !serverSynced);
 
     // Update tokens state immediately whenever active account matches target (across ALL networks)
     const vaultAccs = encryptedVault?.accounts || memoryVaultRef.current?.accounts || [];
@@ -7456,45 +7535,25 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }));
     } catch {}
 
-    // Create honest deposit transaction record (No fake on-chain claims!)
-    const displayAmtChange = upperSym === 'IDR' ? Math.round(amountChange) : amountChange;
-    const refCode = refId || `SETT-${Date.now().toString(36).toUpperCase()}`;
-    const newTxRecord: TransactionRecord = {
-      id: `tx_${Date.now()}`,
-      hash: refCode,
-      from: settlementType === 'gateway_qris' ? 'QRIS Payment Gateway' : 'BaseRocky Treasury / Admin',
-      to: targetAddress || (activeAccount?.address || '0xd6192B73428905206981248900800bB435'),
-      amount: `${displayAmtChange > 0 ? '+' : ''}${displayAmtChange} ${tokenSymbol}`,
-      symbol: tokenSymbol,
-      type: 'receive',
-      status: 'confirmed',
-      timestamp: Date.now(),
-      networkId,
-      isOnChain: false,
-      settlementType,
-      orderId: refId,
-      settlementNote: reason || (getStoredAppLanguage() === 'id'
-        ? (settlementType === 'gateway_qris' ? 'Verifikasi Gateway QRIS' : 'Penyesuaian Saldo Developer')
-        : (settlementType === 'gateway_qris' ? 'QRIS Gateway Verification' : 'Developer Balance Adjustment'))
-    };
-
     // Replace pending record if it exists with the same hash/orderId, else prepend
     setTransactions(prev => {
-      const existingIdx = prev.findIndex(t => t.hash === refCode || (refId && t.orderId === refId));
+      const existingIdx = prev.findIndex(t => t.hash === newTxRecord.hash || (refId && t.orderId === refId));
       if (existingIdx >= 0) {
         const copy = [...prev];
         copy[existingIdx] = newTxRecord;
-        localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(copy));
+        try { localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(copy)); } catch {}
         return copy;
       }
       const updated = [newTxRecord, ...prev];
-      localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(updated));
+      try { localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(updated)); } catch {}
       return updated;
     });
+    try { window.dispatchEvent(new CustomEvent('baserocky_transactions_updated')); } catch {}
 
-    if (amountChange > 0) {
-      notifyIncomingBalance(tokenSymbol, amountChange, networkId, activeAcc?.name);
+    if (amountChange > 0 && isCurrentActiveTarget) {
+      notifyIncomingBalance(upperSym, amountChange, normNet, activeAcc?.name);
     }
+    return { success: true, serverSynced, newBalance: newVal };
   };
 
   const executeWithdrawal = async (params: {
@@ -13191,11 +13250,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const startMutationEpoch = balanceMutationEpochRef.current;
 
     try {
-      // Parallel fetch: Live market price feed + on-chain balances + server game offsets (across linked EVM + Solana addresses)
+      // Parallel fetch: Live market price feed + on-chain balances + server balances/offsets/settlement history (across linked EVM, Solana & TRON addresses)
       const queryAddrs = new Set<string>([accKey, currentAddress].filter(Boolean));
       try {
         const derivedSol = deriveSolanaAddress(currentAddress);
         if (derivedSol) queryAddrs.add(derivedSol);
+      } catch {}
+      try {
+        const derivedTron = deriveTronAddress(currentAddress);
+        if (derivedTron) queryAddrs.add(derivedTron);
       } catch {}
       const serverBalUrl = `/api/balances?address=${encodeURIComponent(accKey)}&addresses=${encodeURIComponent(Array.from(queryAddrs).join(','))}&_t=${Date.now()}`;
       const [livePriceMap, balanceResponse, serverBalRes] = await Promise.all([
@@ -13206,7 +13269,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           customTokens,
           forceRefresh
         ).catch(() => null),
-        fetch(serverBalUrl, { credentials: 'include', cache: 'no-store' })
+        apiFetch(serverBalUrl, { credentials: 'include', cache: 'no-store' })
           .then(r => (r.ok ? r.json() : null))
           .catch(() => null)
       ]);
@@ -13221,6 +13284,53 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       if (serverBalRes?.success) {
+        // Merge server-authoritative balances (including Admin manual IDR/token injections & QRIS credits) into local storage
+        if (serverBalRes.balances && typeof serverBalRes.balances === 'object' && Object.keys(serverBalRes.balances).length > 0) {
+          try {
+            const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
+            let currentParsed: any = {};
+            if (currentRaw) {
+              try { currentParsed = JSON.parse(currentRaw); } catch {}
+            }
+            const serverBalTs = Number(serverBalRes.updatedAt || 0);
+            const mergedBalances = sanitizeAndMergeBalancesMap(currentParsed, serverBalRes.balances, serverBalTs);
+            const mergedStr = JSON.stringify(mergedBalances);
+            if (mergedStr !== currentRaw) {
+              localStorage.setItem(STORAGE_BALANCES_KEY, mergedStr);
+              window.dispatchEvent(new CustomEvent('baserocky_balances_updated', {
+                detail: { source: 'server_sync', account: accKey }
+              }));
+            }
+          } catch {}
+        }
+
+        // Merge server-authoritative settlement/manual-balance transaction history for this wallet
+        if (Array.isArray(serverBalRes.settlementTransactions) && serverBalRes.settlementTransactions.length > 0) {
+          setTransactions(prev => {
+            const txMap = new Map<string, TransactionRecord>();
+            const getKey = (t: TransactionRecord) => t.hash || t.orderId || t.id;
+            prev.forEach(t => { if (t) txMap.set(getKey(t), t); });
+            let changed = false;
+            serverBalRes.settlementTransactions.forEach((incoming: TransactionRecord) => {
+              if (!incoming || typeof incoming !== 'object') return;
+              const k = getKey(incoming);
+              if (!k) return;
+              const existing = txMap.get(k);
+              if (!existing || existing.status !== incoming.status || existing.amount !== incoming.amount || existing.settlementNote !== incoming.settlementNote) {
+                txMap.set(k, incoming);
+                changed = true;
+              }
+            });
+            if (!changed) return prev;
+            const merged = Array.from(txMap.values()).sort((a, b) => Number(b.timestamp || 0) - Number(a.timestamp || 0));
+            try {
+              localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(merged));
+              window.dispatchEvent(new CustomEvent('baserocky_transactions_updated'));
+            } catch {}
+            return merged;
+          });
+        }
+
         if (serverBalRes.gameOffsets && typeof serverBalRes.gameOffsets === 'object') {
           const derivedSolLower = (() => {
             try { return deriveSolanaAddress(accKey).toLowerCase(); } catch { return ''; }

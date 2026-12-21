@@ -4595,8 +4595,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         ? `${baseNote} (Auto-convert ${injectNumericAmount} ${normalizedInjectSym} → Rp ${injectConvertedIdr.toLocaleString('id-ID')}, kurs Rp ${injectIdrRate.toLocaleString('id-ID')}/USD)`
         : baseNote;
 
-    NativeBridge.hapticFeedback('success');
-    await manualAdjustUserBalance(
+    const result = await manualAdjustUserBalance(
       target.trim(),
       targetNet,
       targetSym,
@@ -4604,10 +4603,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       finalNote
     );
 
+    if (result && !result.success) {
+      NativeBridge.hapticFeedback('error');
+      showToast({
+        type: 'error',
+        title: 'Gagal Menyimpan ke Server',
+        message: result.error || 'Saldo gagal disinkronkan ke server global. Periksa koneksi & sesi admin.'
+      });
+      return;
+    }
+
     if (!willConvertInjectToIdr) {
       await refreshBalances(true, target.trim(), targetNet);
     }
 
+    NativeBridge.hapticFeedback('success');
     setInjectSuccess(true);
     confetti({ particleCount: 70, spread: 80, origin: { y: 0.5 } });
     showToast({
@@ -4660,23 +4670,39 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         ? `${baseNote} (Auto-convert ${injectNumericAmount} ${normalizedInjectSym} → Rp ${injectConvertedIdr.toLocaleString('id-ID')}, kurs Rp ${injectIdrRate.toLocaleString('id-ID')}/USD)`
         : baseNote;
 
-    NativeBridge.hapticFeedback('success');
+    let failedCount = 0;
+    let firstError = '';
     for (const acc of walletList) {
       if (acc.address) {
-        await manualAdjustUserBalance(
+        const res = await manualAdjustUserBalance(
           acc.address,
           targetNet,
           targetSym,
           targetAmt,
           finalNote
         );
+        if (res && !res.success) {
+          failedCount += 1;
+          if (!firstError) firstError = res.error || '';
+        }
       }
+    }
+
+    if (failedCount > 0) {
+      NativeBridge.hapticFeedback('error');
+      showToast({
+        type: 'error',
+        title: failedCount === walletList.length ? 'Gagal Menyimpan ke Server' : 'Sebagian Gagal Disinkronkan',
+        message: firstError || `${failedCount} akun gagal disinkronkan ke server global.`
+      });
+      if (failedCount === walletList.length) return;
     }
 
     if (!willConvertInjectToIdr) {
       await refreshBalances(true, undefined, targetNet);
     }
 
+    NativeBridge.hapticFeedback('success');
     setInjectSuccess(true);
     confetti({ particleCount: 80, spread: 90, origin: { y: 0.5 } });
     showToast({

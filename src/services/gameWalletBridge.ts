@@ -1628,7 +1628,7 @@ export async function applyMultiChainGameDelta(params: {
     tokenSymbol: string,
     amountChange: number,
     reason?: string
-  ) => Promise<void> | void;
+  ) => Promise<unknown> | void;
   refreshBalances?: () => void;
   note: string;
   preferredCreditTarget?: AppliedAssetTarget | null;

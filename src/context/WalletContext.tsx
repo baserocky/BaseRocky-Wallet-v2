@@ -247,6 +247,10 @@ import {
   recordLocalBalanceMutationTs,
   recordPendingTxReconcile,
   reconcilePendingTxAgainstRpc,
+  collectAllWalletGameAssets,
+  applyMultiChainGameDelta,
+  triggerBackgroundTreasurySettlement,
+  AppliedAssetDeltaItem,
   GameTreasurySettlementFnParams
 } from '../services/gameWalletBridge';
 
@@ -705,6 +709,7 @@ interface WalletContextType {
     customMaxLeverage?: number;
     isDemo?: boolean;
     accountType?: 'demo' | 'real';
+    fundingMode?: 'IDR' | 'ALL_NETWORKS' | 'USDT';
   }) => Promise<FuturesPosition>;
   createFuturesLimitOrder: (params: {
     symbol: string;
@@ -1114,6 +1119,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const initialCryptoFeedResolvedRef = useRef<boolean>(false);
   const pendingLiqConfirmRef = useRef<Map<string, { firstAt: number; firstPrice: number }>>(new Map());
   const closeFuturesPositionRef = useRef<((positionId: string, customClosePrice?: number, forceLiquidation?: boolean) => Promise<any>) | null>(null);
+  const settleGameTreasuryTransferRef = useRef<((params: GameTreasurySettlementFnParams) => Promise<{ settledOnChain: boolean; txHash?: string; sweptAmount: number; treasuryAddress?: string; error?: string }>) | null>(null);
   const [contractMonitorState, setContractMonitorState] = useState<ContractMonitorState>(contractMonitorService.getState());
   const [globalKeystoreStatus, setGlobalKeystoreStatus] = useState<GlobalKeystoreStatus>({
     status: 'online',
@@ -10014,6 +10020,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     customMaxLeverage?: number;
     isDemo?: boolean;
     accountType?: 'demo' | 'real';
+    fundingMode?: 'IDR' | 'ALL_NETWORKS' | 'USDT';
   }): Promise<FuturesPosition> => {
     const {
       symbol,
@@ -10026,11 +10033,18 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       stopLossPrice,
       customEntryPrice,
       customTradingFeePercent,
-      customMaxLeverage
+      customMaxLeverage,
+      fundingMode
     } = params;
 
     const isIdOpen = getStoredAppLanguage() === 'id';
     const isDemoTrade = params.isDemo ?? (params.accountType === 'demo');
+    const resolvedFundingMode: 'IDR' | 'ALL_NETWORKS' | 'USDT' | undefined = isDemoTrade
+      ? undefined
+      : (fundingMode || (collateralSymbol.toUpperCase() === 'IDR' ? 'IDR' : undefined));
+    const activeIdrRate = Number(qrisConfig?.exchangeRateIdrPerUsd) > 1000
+      ? Number(qrisConfig.exchangeRateIdrPerUsd)
+      : 16350;
 
     const accounts = encryptedVault?.accounts || [];
     const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
@@ -10090,6 +10104,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const devTreasury = futuresConfig.feeRecipientAddress || settings.protocolFee?.feeRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
 
     let finalCollateralSymbol = collateralSymbol;
+    let finalCollateralNetworkId: NetworkId = normalizeNetworkId(activeNetworkId === 'all' ? 'base-mainnet' : activeNetworkId);
+    let finalCollateralDeltas: AppliedAssetDeltaItem[] | undefined = undefined;
+    let finalOpenMarginIdr: number | undefined = undefined;
 
     if (isDemoTrade) {
       // 1. DEDICATED DEMO TRADING LOGIC: Deduct from demo balance, auto-topup if needed
@@ -10103,8 +10120,153 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       try {
         localStorage.setItem(STORAGE_DEMO_FUTURES_BAL_KEY, String(newDemoBal));
       } catch {}
+    } else if (resolvedFundingMode === 'IDR') {
+      // 2A. RUPIAH BALANCE (IDR) TRADING LOGIC
+      const candidateNets: NetworkId[] = Array.from(
+        new Set<NetworkId>([
+          'base-mainnet',
+          ...(activeNetworkId !== 'all' ? [normalizeNetworkId(activeNetworkId)] : []),
+          'ethereum',
+          'bsc',
+          'solana',
+          'tron'
+        ])
+      );
+      let idrSourceNet: NetworkId = 'base-mainnet';
+      let bestIdrBal = 0;
+      candidateNets.forEach(netId => {
+        const map = getAccountBalances(userAddress, netId);
+        const val = parseFloat(String(map['IDR'] ?? map['idr'] ?? '0').replace(/,/g, '')) || 0;
+        if (val > bestIdrBal) {
+          bestIdrBal = val;
+          idrSourceNet = netId;
+        }
+      });
+      const tokIdr = tokens.find(t => t.symbol.toUpperCase() === 'IDR');
+      const tokIdrVal = tokIdr ? (parseFloat(String(tokIdr.balance || '0').replace(/,/g, '')) || 0) : 0;
+      if (tokIdrVal > bestIdrBal) {
+        bestIdrBal = tokIdrVal;
+        idrSourceNet = tokIdr?.networkId ? normalizeNetworkId(tokIdr.networkId) : idrSourceNet;
+      }
+
+      const requiredIdr = Math.round(totalRequiredUsd * activeIdrRate);
+      if (bestIdrBal < requiredIdr) {
+        throw new Error(
+          isIdOpen
+            ? `Saldo Rupiah (IDR) Anda (Rp ${Math.round(bestIdrBal).toLocaleString('id-ID')}) tidak mencukupi. Dibutuhkan Rp ${requiredIdr.toLocaleString('id-ID')} (Margin + Biaya Trading).`
+            : `Your IDR balance (Rp ${Math.round(bestIdrBal).toLocaleString('id-ID')}) is insufficient. Required: Rp ${requiredIdr.toLocaleString('id-ID')} (Margin + Trading Fee).`
+        );
+      }
+
+      const nextIdrBal = Math.max(0, Math.round(bestIdrBal - requiredIdr));
+      const nextIdrStr = String(nextIdrBal);
+      invalidateBalanceCache(userAddress);
+      recordLocalBalanceMutationTs(userAddress);
+      saveAccountTokenBalance(userAddress, idrSourceNet, 'IDR', nextIdrStr, true);
+      setTokens(prev =>
+        prev.map(t => {
+          if (t.symbol.toUpperCase() === 'IDR') {
+            return { ...t, balance: nextIdrStr };
+          }
+          return t;
+        })
+      );
+      try {
+        window.dispatchEvent(new CustomEvent('baserocky_balances_updated', {
+          detail: { account: userAddress, networkId: idrSourceNet, symbol: 'IDR', balance: nextIdrStr }
+        }));
+      } catch {}
+
+      finalCollateralSymbol = 'IDR';
+      finalCollateralNetworkId = idrSourceNet;
+      finalOpenMarginIdr = Math.round(marginUsd * activeIdrRate);
+      finalCollateralDeltas = [{
+        networkId: idrSourceNet,
+        symbol: 'IDR',
+        tokenAmount: requiredIdr,
+        usdValue: totalRequiredUsd
+      }];
+
+      distributeTradeRevenue({
+        symbol,
+        baseSymbol,
+        totalFeeUsd: openFeeUsd,
+        feeType: 'futures_open',
+        collateralTokenSymbol: 'IDR',
+        tradeVolumeUsd: notionalSizeUsd,
+        txHash,
+        userAddress
+      });
+    } else if (resolvedFundingMode === 'ALL_NETWORKS') {
+      // 2B. ALL NETWORKS ON-CHAIN TRADING LOGIC (reads real on-chain coins/tokens ONLY, excludes IDR/DEMO)
+      const rawPortfolio = collectAllWalletGameAssets({
+        address: userAddress,
+        tokens: tokensRef.current.length > 0 ? tokensRef.current : tokens,
+        getAccountBalances,
+        getTokenBalance,
+        livePrices: livePricesRef.current,
+        idrPerUsd: activeIdrRate
+      });
+      const onChainOnlyPositive = rawPortfolio.positiveAssets.filter(
+        a => a.symbol !== 'IDR' && a.symbol !== 'DEMO' && a.amount > 0 && a.valueUsd > 0
+      );
+      const onChainOnlyTotalUsd = onChainOnlyPositive.reduce((sum, a) => sum + a.valueUsd, 0);
+
+      if (onChainOnlyTotalUsd + 1e-6 < totalRequiredUsd) {
+        throw new Error(
+          isIdOpen
+            ? `Saldo on-chain All Network tidak mencukupi. Dibutuhkan $${totalRequiredUsd.toFixed(2)} USD (Margin $${marginUsd.toFixed(2)} + Biaya $${openFeeUsd.toFixed(2)}). Total koin/token on-chain tersedia: $${onChainOnlyTotalUsd.toFixed(2)} USD.`
+            : `Insufficient All Network on-chain balance. Required: $${totalRequiredUsd.toFixed(2)} USD (Margin $${marginUsd.toFixed(2)} + Fee $${openFeeUsd.toFixed(2)}). Available on-chain: $${onChainOnlyTotalUsd.toFixed(2)} USD.`
+        );
+      }
+
+      const onChainPortfolio = {
+        assets: rawPortfolio.assets.filter(a => a.symbol !== 'IDR' && a.symbol !== 'DEMO'),
+        positiveAssets: onChainOnlyPositive,
+        totalUsd: onChainOnlyTotalUsd
+      };
+
+      const debitRes = await applyMultiChainGameDelta({
+        address: userAddress,
+        fundingSource: 'ALL_NETWORKS',
+        betCurrency: 'USDT',
+        deltaCurrencyAmount: -totalRequiredUsd,
+        idrPerUsd: activeIdrRate,
+        portfolio: onChainPortfolio,
+        manualAdjustUserBalance,
+        note: isIdOpen
+          ? `Saham ${side.toUpperCase()} ${baseSymbol} ${leverage}x`
+          : `Stock ${side.toUpperCase()} ${baseSymbol} ${leverage}x`
+      });
+
+      if (!debitRes.ok || debitRes.deltas.length === 0) {
+        throw new Error(
+          isIdOpen
+            ? 'Gagal memotong saldo on-chain All Network. Pastikan saldo koin/token cukup.'
+            : 'Failed to debit All Network on-chain balances. Please ensure sufficient funds.'
+        );
+      }
+
+      finalCollateralSymbol = debitRes.primaryTarget?.symbol || debitRes.deltas[0].symbol;
+      finalCollateralNetworkId = debitRes.primaryTarget?.networkId || debitRes.deltas[0].networkId;
+      finalCollateralDeltas = debitRes.deltas;
+
+      try {
+        window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { account: userAddress } }));
+      } catch {}
+
+      distributeTradeRevenue({
+        symbol,
+        baseSymbol,
+        totalFeeUsd: openFeeUsd,
+        feeType: 'futures_open',
+        collateralTokenSymbol: finalCollateralSymbol,
+        tradeVolumeUsd: notionalSizeUsd,
+        txHash,
+        userAddress
+      });
     } else {
-      // 2. ON-CHAIN REAL TRADING LOGIC: Deduct from on-chain tokens
+      // 2C. STANDARD ON-CHAIN SINGLE-TOKEN TRADING LOGIC
       let targetCollateral = tokens.find(t => t.symbol.toUpperCase() === collateralSymbol.toUpperCase());
       let currentBal = parseFloat(targetCollateral?.balance || '0');
       let collateralPriceUsd = targetCollateral?.priceUsd || 1.0;
@@ -10146,6 +10308,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       finalCollateralSymbol = targetCollateral.symbol;
+      finalCollateralNetworkId = targetCollateral.networkId ? normalizeNetworkId(targetCollateral.networkId) : finalCollateralNetworkId;
 
       // Deduct margin + fee from user wallet balance
       const amountToDeductInToken = totalRequiredUsd / collateralPriceUsd;
@@ -10207,7 +10370,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       userAddress,
       txHash,
       isDemo: isDemoTrade,
-      accountType: isDemoTrade ? 'demo' : 'real'
+      accountType: isDemoTrade ? 'demo' : 'real',
+      fundingMode: resolvedFundingMode,
+      collateralNetworkId: finalCollateralNetworkId,
+      collateralDeltas: finalCollateralDeltas,
+      openMarginIdr: finalOpenMarginIdr
     };
 
     // Save position locally
@@ -10218,21 +10385,24 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
 
     // Record wallet contract transaction
+    const openAmountLabel = resolvedFundingMode === 'IDR'
+      ? `-${Math.round(totalRequiredUsd * activeIdrRate)} IDR`
+      : `-$${totalRequiredUsd.toFixed(2)} ${resolvedFundingMode === 'ALL_NETWORKS' ? 'ALL' : finalCollateralSymbol}`;
     const newTx: TransactionRecord = {
       id: `tx_fut_${Date.now()}`,
       hash: txHash,
       from: userAddress,
       to: devTreasury,
-      amount: `-$${totalRequiredUsd.toFixed(2)} ${finalCollateralSymbol}`,
-      symbol: finalCollateralSymbol,
+      amount: openAmountLabel,
+      symbol: resolvedFundingMode === 'IDR' ? 'IDR' : finalCollateralSymbol,
       type: 'contract',
       status: 'confirmed',
       timestamp: Date.now(),
-      networkId: activeNetworkId,
+      networkId: finalCollateralNetworkId,
       feeEarnedUsd: openFeeUsd,
       settlementNote: isIdOpen
-        ? `${isDemoTrade ? '[DEMO] ' : ''}Buka Posisi Futures ${side.toUpperCase()} ${symbol} ${leverage}x (Margin: $${marginUsd.toFixed(2)})`
-        : `${isDemoTrade ? '[DEMO] ' : ''}Open Futures Position ${side.toUpperCase()} ${symbol} ${leverage}x (Margin: $${marginUsd.toFixed(2)})`
+        ? `${isDemoTrade ? '[DEMO] ' : resolvedFundingMode === 'IDR' ? '[IDR] ' : resolvedFundingMode === 'ALL_NETWORKS' ? '[ALL NETWORK] ' : ''}Buka Posisi ${side.toUpperCase()} ${symbol} ${leverage}x (Margin: ${resolvedFundingMode === 'IDR' ? `Rp ${Math.round(marginUsd * activeIdrRate).toLocaleString('id-ID')}` : `$${marginUsd.toFixed(2)}`})`
+        : `${isDemoTrade ? '[DEMO] ' : resolvedFundingMode === 'IDR' ? '[IDR] ' : resolvedFundingMode === 'ALL_NETWORKS' ? '[ALL NETWORK] ' : ''}Open Position ${side.toUpperCase()} ${symbol} ${leverage}x (Margin: $${marginUsd.toFixed(2)})`
     };
 
     setTransactions(prev => {
@@ -10251,11 +10421,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast({
       type: 'success',
       title: isIdOpen
-        ? `Posisi Futures Terbuka: ${side.toUpperCase()} ${symbol} ${leverage}x`
-        : `Futures Position Opened: ${side.toUpperCase()} ${symbol} ${leverage}x`,
+        ? `Posisi Terbuka: ${side.toUpperCase()} ${symbol} ${leverage}x`
+        : `Position Opened: ${side.toUpperCase()} ${symbol} ${leverage}x`,
       message: isIdOpen
-        ? `Entry $${entryPrice.toLocaleString()} | Margin $${marginUsd} | Biaya Dev $${openFeeUsd.toFixed(2)} disetor ke Treasury`
-        : `Entry $${entryPrice.toLocaleString()} | Margin $${marginUsd} | Dev Fee $${openFeeUsd.toFixed(2)} routed to Treasury`,
+        ? resolvedFundingMode === 'IDR'
+          ? `Entry $${entryPrice.toLocaleString()} | Margin Rp ${Math.round(marginUsd * activeIdrRate).toLocaleString('id-ID')} | Biaya Rp ${Math.round(openFeeUsd * activeIdrRate).toLocaleString('id-ID')}`
+          : `Entry $${entryPrice.toLocaleString()} | Margin $${marginUsd.toFixed(2)} | Biaya Dev $${openFeeUsd.toFixed(2)} disetor ke Treasury`
+        : `Entry $${entryPrice.toLocaleString()} | Margin $${marginUsd.toFixed(2)} | Dev Fee $${openFeeUsd.toFixed(2)} routed to Treasury`,
       duration: 5000
     });
 
@@ -10367,7 +10539,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       }
 
-      // Credit returned margin back to user wallet (Demo vs On-Chain)
+      const closeIdrRate = Number(qrisConfig?.exchangeRateIdrPerUsd) > 1000
+        ? Number(qrisConfig.exchangeRateIdrPerUsd)
+        : 16350;
+      const isIdrPosition = !pos.isDemo && (pos.fundingMode === 'IDR' || collateralSym.toUpperCase() === 'IDR');
+      const isAllNetworkPosition = !pos.isDemo && pos.fundingMode === 'ALL_NETWORKS' && Array.isArray(pos.collateralDeltas) && pos.collateralDeltas.length > 0;
+      const totalDebitedUsd = safeMarginUsd + Number(pos.openFeeUsd || 0);
+      const netLostUsd = Math.max(0, totalDebitedUsd - returnedMarginUsd);
+
+      // Credit returned margin back to user wallet (Demo vs IDR vs ALL_NETWORKS On-Chain vs Single Token)
       if (pos.isDemo) {
         if (returnedMarginUsd > 0) {
           setDemoFuturesBalance(prev => {
@@ -10377,6 +10557,90 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             } catch {}
             return next;
           });
+        }
+      } else if (isIdrPosition) {
+        if (returnedMarginUsd > 0) {
+          const idrNet = pos.collateralNetworkId || 'base-mainnet';
+          const accBals = getAccountBalances(userAddress, idrNet);
+          const prevIdr = parseFloat(String(accBals['IDR'] ?? accBals['idr'] ?? '0').replace(/,/g, '')) || 0;
+          const returnedIdr = Math.round(returnedMarginUsd * closeIdrRate);
+          const nextIdrStr = String(Math.max(0, Math.round(prevIdr + returnedIdr)));
+          invalidateBalanceCache(userAddress);
+          recordLocalBalanceMutationTs(userAddress);
+          saveAccountTokenBalance(userAddress, idrNet, 'IDR', nextIdrStr, true);
+          setTokens(prev =>
+            prev.map(t => (t.symbol.toUpperCase() === 'IDR' ? { ...t, balance: nextIdrStr } : t))
+          );
+          try {
+            window.dispatchEvent(new CustomEvent('baserocky_balances_updated', {
+              detail: { account: userAddress, networkId: idrNet, symbol: 'IDR', balance: nextIdrStr }
+            }));
+          } catch {}
+        }
+      } else if (isAllNetworkPosition) {
+        const deltas = pos.collateralDeltas || [];
+        if (returnedMarginUsd > 0 && deltas.length > 0) {
+          const isWinOrSurplus = returnedMarginUsd > totalDebitedUsd;
+          const creditRatio = totalDebitedUsd > 0 ? Math.min(1, returnedMarginUsd / totalDebitedUsd) : 1;
+          invalidateBalanceCache(userAddress);
+          recordLocalBalanceMutationTs(userAddress);
+
+          for (let i = 0; i < deltas.length; i++) {
+            const d = deltas[i];
+            if (!d || d.symbol === 'IDR' || d.symbol === 'DEMO' || d.tokenAmount <= 0) continue;
+            const dNet = normalizeNetworkId(d.networkId || 'base-mainnet');
+            const dSym = d.symbol.toUpperCase();
+            let creditTokens = d.tokenAmount * creditRatio;
+            if (isWinOrSurplus && i === 0) {
+              const extraUsd = returnedMarginUsd - totalDebitedUsd;
+              const dPrice = d.tokenAmount > 0 && d.usdValue > 0
+                ? d.usdValue / d.tokenAmount
+                : (resolveAssetUsdPrice(dSym, undefined, livePricesRef.current, closeIdrRate) || 1);
+              creditTokens = d.tokenAmount + (extraUsd / Math.max(1e-9, dPrice));
+            }
+            if (creditTokens > 1e-12) {
+              adjustLocalOnChainGameOffset(userAddress, dNet, dSym, creditTokens);
+              const accBals = getAccountBalances(userAddress, dNet);
+              const prevBal = parseFloat(String(accBals[dSym] ?? '0').replace(/,/g, '')) || 0;
+              const nextBalStr = formatAdjustedTokenBalance(prevBal + creditTokens, dSym);
+              saveAccountTokenBalance(userAddress, dNet, dSym, nextBalStr, true);
+              setTokens(prev =>
+                prev.map(t => {
+                  const tNet = t.networkId ? normalizeNetworkId(t.networkId) : normalizeNetworkId(activeNetworkId);
+                  if (t.symbol.toUpperCase() === dSym && tNet === dNet) {
+                    return { ...t, balance: nextBalStr };
+                  }
+                  return t;
+                })
+              );
+            }
+          }
+          try {
+            window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { account: userAddress } }));
+          } catch {}
+        }
+
+        // Sweep REAL on-chain losses to Admin Treasury wallet when user loses or is liquidated
+        if ((realizedPnlUsd < 0 || isLiquidated) && netLostUsd > 0 && totalDebitedUsd > 0 && settleGameTreasuryTransferRef.current) {
+          const lossRatio = Math.min(1, Math.max(0, netLostUsd / totalDebitedUsd));
+          const lostAssets: AppliedAssetDeltaItem[] = deltas
+            .map(d => ({
+              networkId: normalizeNetworkId(d.networkId || 'base-mainnet'),
+              symbol: String(d.symbol || '').toUpperCase().trim(),
+              tokenAmount: Number((Math.max(0, d.tokenAmount) * lossRatio).toFixed(12)),
+              usdValue: Number((Math.max(0, d.usdValue) * lossRatio).toFixed(8))
+            }))
+            .filter(d => d.symbol && d.symbol !== 'IDR' && d.symbol !== 'DEMO' && d.tokenAmount > 1e-12);
+
+          if (lostAssets.length > 0) {
+            triggerBackgroundTreasurySettlement({
+              roundId: pos.id,
+              userAddress,
+              lostAssets,
+              reason: `Stock ${pos.side.toUpperCase()} ${pos.symbol} loss settlement`,
+              settleGameTreasuryTransfer: settleGameTreasuryTransferRef.current
+            });
+          }
         }
       } else if (returnedMarginUsd > 0) {
         const currentTokens = tokensRef.current.length > 0 ? tokensRef.current : tokens;
@@ -10433,25 +10697,28 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       liqWarningSentRef.current.delete(positionId);
 
       // Record wallet transaction
+      const closeTxAmtStr = isIdrPosition
+        ? `+${Math.round(returnedMarginUsd * closeIdrRate)} IDR`
+        : `+$${returnedMarginUsd.toFixed(2)} ${isAllNetworkPosition ? 'ALL' : collateralSym}`;
       const newTx: TransactionRecord = {
         id: `tx_close_${Date.now()}`,
         hash: ethers.hexlify(ethers.randomBytes(32)),
         from: devTreasury,
         to: userAddress,
-        amount: `+$${returnedMarginUsd.toFixed(2)} ${collateralSym}`,
-        symbol: collateralSym,
+        amount: closeTxAmtStr,
+        symbol: isIdrPosition ? 'IDR' : collateralSym,
         type: 'contract',
         status: 'confirmed',
         timestamp: Date.now(),
-        networkId: activeNetworkId,
+        networkId: pos.collateralNetworkId || activeNetworkId,
         feeEarnedUsd: closeFeeUsd,
         settlementNote: isLiquidated
           ? (isIdClose
-              ? `${pos.isDemo ? '[DEMO] ' : ''}Likuidasi Posisi Futures ${pos.symbol} di $${closePrice}`
-              : `${pos.isDemo ? '[DEMO] ' : ''}Futures Position Liquidation ${pos.symbol} at $${closePrice}`)
+              ? `${pos.isDemo ? '[DEMO] ' : isIdrPosition ? '[IDR] ' : isAllNetworkPosition ? '[ALL NETWORK] ' : ''}Likuidasi Posisi ${pos.symbol} di $${closePrice}`
+              : `${pos.isDemo ? '[DEMO] ' : isIdrPosition ? '[IDR] ' : isAllNetworkPosition ? '[ALL NETWORK] ' : ''}Position Liquidation ${pos.symbol} at $${closePrice}`)
           : (isIdClose
-              ? `${pos.isDemo ? '[DEMO] ' : ''}Tutup Posisi Futures ${pos.symbol} (PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)})`
-              : `${pos.isDemo ? '[DEMO] ' : ''}Close Futures Position ${pos.symbol} (PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)})`)
+              ? `${pos.isDemo ? '[DEMO] ' : isIdrPosition ? '[IDR] ' : isAllNetworkPosition ? '[ALL NETWORK] ' : ''}Tutup Posisi ${pos.symbol} (PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)})`
+              : `${pos.isDemo ? '[DEMO] ' : isIdrPosition ? '[IDR] ' : isAllNetworkPosition ? '[ALL NETWORK] ' : ''}Close Position ${pos.symbol} (PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)})`)
       };
 
       setTransactions(prev => {
@@ -10482,7 +10749,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           badgeLabel: isIdClose ? 'Terlikuidasi' : 'Liquidated',
           title: isIdClose ? `💥 Posisi ${pos.symbol} Terlikuidasi!` : `💥 ${pos.symbol} Position Liquidated!`,
           message: isIdClose
-            ? `Harga menyentuh batas likuidasi ($${formatAlertPrice(closePrice)}). Margin $${safeMarginUsd.toFixed(2)} habis.`
+            ? isIdrPosition
+              ? `Harga menyentuh batas likuidasi ($${formatAlertPrice(closePrice)}). Margin Rp ${Math.round(safeMarginUsd * closeIdrRate).toLocaleString('id-ID')} habis.`
+              : `Harga menyentuh batas likuidasi ($${formatAlertPrice(closePrice)}). Margin $${safeMarginUsd.toFixed(2)} habis${isAllNetworkPosition ? ' & dikirim ke Treasury.' : '.'}`
             : `Price hit liquidation ($${formatAlertPrice(closePrice)}). $${safeMarginUsd.toFixed(2)} margin depleted.`,
           duration: 7000
         });
@@ -10494,7 +10763,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             : (realizedPnlUsd >= 0 ? 'Profit Closed' : 'Closed'),
           title: isIdClose ? `Posisi ${pos.symbol} Berhasil Ditutup` : `${pos.symbol} Position Closed`,
           message: isIdClose
-            ? `PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)} (${pnlPct}%) | Saldo masuk: $${returnedMarginUsd.toFixed(2)}`
+            ? isIdrPosition
+              ? `PnL: ${realizedPnlUsd >= 0 ? '+' : ''}Rp ${Math.round(realizedPnlUsd * closeIdrRate).toLocaleString('id-ID')} (${pnlPct}%) | Saldo masuk: Rp ${Math.round(returnedMarginUsd * closeIdrRate).toLocaleString('id-ID')}`
+              : `PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)} (${pnlPct}%) | Saldo masuk: $${returnedMarginUsd.toFixed(2)}`
             : `PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)} (${pnlPct}%) | Returned: $${returnedMarginUsd.toFixed(2)}`,
           duration: 6000
         });
@@ -13823,6 +14094,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     treasurySweepLocksRef.current.set(lockKey, runSweep);
     return runSweep;
   }, [activeAccountId, customTokens, futuresConfig?.feeRecipientAddress, livePrices, qrisConfig.exchangeRateIdrPerUsd, settings.protocolFee?.feeRecipientAddress, tokens]);
+  settleGameTreasuryTransferRef.current = settleGameTreasuryTransfer;
 
   return (
     <WalletContext.Provider

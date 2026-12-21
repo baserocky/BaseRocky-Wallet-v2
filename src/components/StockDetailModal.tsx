@@ -20,9 +20,11 @@ import {
   AlertCircle,
   BellRing,
   RefreshCw,
-  Activity
+  Activity,
+  Wallet,
+  Globe
 } from 'lucide-react';
-import { StockAsset } from '../types';
+import { StockAsset, NetworkId } from '../types';
 import { StockLogo } from './StockLogo';
 import { PriceChart } from './PriceChart';
 import { StockOrderBook } from './StockOrderBook';
@@ -40,6 +42,7 @@ import { NativeBridge } from '../services/nativeBridge';
 import { PriceAlertModal } from './PriceAlertModal';
 import { getActiveAlertsCount, PRICE_ALERTS_UPDATED_EVENT } from '../services/priceAlertService';
 import { formatCompactCurrencyValue } from '../services/currency';
+import { collectAllWalletGameAssets } from '../services/gameWalletBridge';
 
 interface StockDetailModalProps {
   stock: StockAsset;
@@ -66,8 +69,14 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
 }) => {
   const {
     tokens,
-    setTokens,
+    activeAccount,
+    activeAccountId,
+    getAccountBalances,
+    getTokenBalance,
+    livePrices,
+    futuresPositions,
     openFuturesPosition,
+    closeFuturesPosition,
     formatCurrency,
     qrisConfig,
     showToast,
@@ -87,9 +96,16 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
   const [isTradeDrawerOpen, setIsTradeDrawerOpen] = useState(false);
   const [tradeSide, setTradeSide] = useState<'buy' | 'sell'>('buy');
   const [tradeMode, setTradeMode] = useState<'spot' | 'perps'>('perps');
-  const [tradeAmountUsd, setTradeAmountUsd] = useState<string>('100');
+  const [fundingMode, setFundingMode] = useState<'IDR' | 'ALL_NETWORKS'>(() =>
+    initialStock.region === 'indonesia' || initialStock.exchange === 'IDX' ? 'IDR' : 'ALL_NETWORKS'
+  );
+  const [tradeAmountUsd, setTradeAmountUsd] = useState<string>(() =>
+    initialStock.region === 'indonesia' || initialStock.exchange === 'IDX' ? '100000' : '50'
+  );
   const [leverage, setLeverage] = useState<number>(10);
   const [isSubmittingTrade, setIsSubmittingTrade] = useState(false);
+  const [closingPosId, setClosingPosId] = useState<string | null>(null);
+  const [balTick, setBalTick] = useState(0);
   const [isPriceAlertOpen, setIsPriceAlertOpen] = useState(false);
   const [stockAdminCfg, setStockAdminCfg] = useState(() => getStockMarketAdminConfig());
   const [stockAlertCount, setStockAlertCount] = useState<number>(() => getActiveAlertsCount(initialStock.symbol, 'stock'));
@@ -97,6 +113,70 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
   const [isRefreshingQuote, setIsRefreshingQuote] = useState(false);
   const [priceFlash, setPriceFlash] = useState<'up' | 'down' | null>(null);
   const prevPriceRef = React.useRef<number>(initialStock.priceUsd);
+
+  useEffect(() => {
+    const onBal = () => setBalTick(v => v + 1);
+    window.addEventListener('baserocky_balances_updated', onBal);
+    window.addEventListener('storage', onBal);
+    return () => {
+      window.removeEventListener('baserocky_balances_updated', onBal);
+      window.removeEventListener('storage', onBal);
+    };
+  }, []);
+
+  const walletAddressKey = activeAccount?.address || activeAccountId || '';
+  const liveRateIdr = qrisConfig?.exchangeRateIdrPerUsd || getStockMarketUsdIdrRate() || 16250;
+
+  const idrWalletBalance = useMemo(() => {
+    if (!walletAddressKey) return 0;
+    const candidates: NetworkId[] = Array.from(
+      new Set<NetworkId>([
+        'base-mainnet',
+        ...(settings?.activeNetworkId && settings.activeNetworkId !== 'all' ? [settings.activeNetworkId] : []),
+        'ethereum',
+        'bsc',
+        'solana',
+        'tron'
+      ])
+    );
+    let best = 0;
+    candidates.forEach(netId => {
+      const map = getAccountBalances(walletAddressKey, netId);
+      const raw = map['IDR'] ?? map['idr'];
+      const parsed = parseFloat(String(raw || '0').replace(/,/g, ''));
+      if (Number.isFinite(parsed) && parsed > best) best = parsed;
+    });
+    const tokMatch = (tokens || []).find(tok => tok?.symbol?.toUpperCase() === 'IDR');
+    if (tokMatch) {
+      const parsedTok = parseFloat(String(tokMatch.balance || '0').replace(/,/g, ''));
+      if (Number.isFinite(parsedTok) && parsedTok > best) best = parsedTok;
+    }
+    return best;
+  }, [walletAddressKey, settings?.activeNetworkId, getAccountBalances, tokens, balTick]);
+
+  const allNetworkOnChainAssets = useMemo(() => {
+    if (!walletAddressKey) return { assets: [], totalUsd: 0 };
+    const portfolio = collectAllWalletGameAssets({
+      address: walletAddressKey,
+      tokens,
+      getAccountBalances,
+      getTokenBalance,
+      livePrices,
+      idrPerUsd: liveRateIdr
+    });
+    const onChainOnly = portfolio.positiveAssets.filter(
+      a => a.symbol !== 'IDR' && a.symbol !== 'DEMO' && a.amount > 0 && a.valueUsd > 0
+    );
+    const totalUsd = onChainOnly.reduce((sum, a) => sum + a.valueUsd, 0);
+    return { assets: onChainOnly, totalUsd };
+  }, [walletAddressKey, tokens, getAccountBalances, getTokenBalance, livePrices, liveRateIdr, balTick]);
+
+  const activeStockPositions = useMemo(() => {
+    const sym = currentStock.symbol.toUpperCase();
+    return (futuresPositions || []).filter(
+      p => p.status === 'open' && !p.isDemo && (p.baseSymbol || '').toUpperCase() === sym
+    );
+  }, [futuresPositions, currentStock.symbol]);
 
   useEffect(() => {
     const onCfgUpdate = (e: any) => {
@@ -223,9 +303,30 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
     : 50;
   const syncedTimeStr = lastSyncedAt.toTimeString().slice(0, 8);
 
-  // Available USDT or USD collateral in user wallet
-  const usdtToken = tokens.find(t => t.symbol.toUpperCase() === 'USDT') || tokens[0];
-  const userUsdtBalance = parseFloat(usdtToken?.balance || '0');
+  const effLeverage = tradeMode === 'perps' ? Math.min(leverage, stockAdminCfg.maxLeverage || 50) : 1;
+  const effFeeRate = (stockAdminCfg.tradingFeePercent ?? 0.08) / 100;
+  const feeMultiplier = 1 + effLeverage * effFeeRate;
+  const parsedInputAmount = parseFloat(tradeAmountUsd || '0');
+  const safeInputAmount = Number.isFinite(parsedInputAmount) && parsedInputAmount > 0 ? parsedInputAmount : 0;
+  const orderMarginUsd = fundingMode === 'IDR' ? safeInputAmount / rateIdr : safeInputAmount;
+  const orderNotionalUsd = orderMarginUsd * effLeverage;
+  const orderFeeUsd = orderNotionalUsd * effFeeRate;
+  const orderTotalUsd = orderMarginUsd + orderFeeUsd;
+  const orderFeeIdr = Math.round(orderFeeUsd * rateIdr);
+  const orderNotionalIdr = Math.round(orderNotionalUsd * rateIdr);
+
+  const switchFundingMode = (nextMode: 'IDR' | 'ALL_NETWORKS') => {
+    if (nextMode === fundingMode) return;
+    NativeBridge.hapticFeedback('selection');
+    setFundingMode(nextMode);
+    if (nextMode === 'IDR') {
+      const est = safeInputAmount > 0 ? Math.max(10000, Math.round(safeInputAmount * rateIdr)) : 100000;
+      setTradeAmountUsd(String(est));
+    } else {
+      const est = safeInputAmount >= 1000 ? Math.max(1, Number((safeInputAmount / rateIdr).toFixed(2))) : (safeInputAmount > 0 ? safeInputAmount : 50);
+      setTradeAmountUsd(String(est));
+    }
+  };
 
   const handleToggleFav = () => {
     NativeBridge.hapticFeedback('medium');
@@ -238,6 +339,37 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
     });
   };
 
+  const handleOpenTradeDrawer = (side: 'buy' | 'sell') => {
+    NativeBridge.hapticFeedback('medium');
+    setTradeSide(side);
+    // Smart default: pick whichever balance source actually has funds if current is empty
+    if (fundingMode === 'IDR' && idrWalletBalance <= 0 && allNetworkOnChainAssets.totalUsd > 0) {
+      setFundingMode('ALL_NETWORKS');
+      setTradeAmountUsd(String(Math.max(1, Math.min(50, Math.floor((allNetworkOnChainAssets.totalUsd / feeMultiplier) * 100) / 100))));
+    } else if (fundingMode === 'ALL_NETWORKS' && allNetworkOnChainAssets.totalUsd <= 0 && idrWalletBalance > 0) {
+      setFundingMode('IDR');
+      setTradeAmountUsd(String(Math.min(100000, Math.floor(idrWalletBalance / feeMultiplier))));
+    }
+    setIsTradeDrawerOpen(true);
+  };
+
+  const handleCloseActivePosition = async (posId: string) => {
+    if (closingPosId) return;
+    setClosingPosId(posId);
+    NativeBridge.hapticFeedback('medium');
+    try {
+      await closeFuturesPosition(posId, currentStock.priceUsd);
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: isId ? 'Gagal Menutup Posisi' : 'Close Failed',
+        message: err?.message || String(err)
+      });
+    } finally {
+      setClosingPosId(null);
+    }
+  };
+
   const handleExecuteTrade = async () => {
     const amountNum = parseFloat(tradeAmountUsd);
     if (isNaN(amountNum) || amountNum <= 0) {
@@ -245,29 +377,46 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
       return;
     }
 
-    if (userUsdtBalance < amountNum) {
-      showToast({
-        type: 'error',
-        title: isId ? 'Saldo Tidak Cukup' : 'Insufficient Balance',
-        message: isId
-          ? `Saldo USDT Anda (${userUsdtBalance.toFixed(2)} USDT) tidak mencukupi untuk membuka posisi $${amountNum}.`
-          : `Your USDT balance (${userUsdtBalance.toFixed(2)} USDT) is insufficient for $${amountNum}.`
-      });
-      return;
+    if (fundingMode === 'IDR') {
+      const requiredIdr = Math.round(amountNum * feeMultiplier);
+      if (idrWalletBalance < requiredIdr) {
+        showToast({
+          type: 'error',
+          title: isId ? 'Saldo Rupiah Tidak Cukup' : 'Insufficient IDR Balance',
+          message: isId
+            ? `Saldo IDR Anda (Rp ${Math.round(idrWalletBalance).toLocaleString('id-ID')}) tidak mencukupi. Dibutuhkan Rp ${requiredIdr.toLocaleString('id-ID')} (termasuk biaya trading).`
+            : `Your IDR balance (Rp ${Math.round(idrWalletBalance).toLocaleString('id-ID')}) is insufficient. Required: Rp ${requiredIdr.toLocaleString('id-ID')}.`
+        });
+        return;
+      }
+    } else {
+      const requiredUsd = amountNum * feeMultiplier;
+      if (allNetworkOnChainAssets.totalUsd + 1e-6 < requiredUsd) {
+        showToast({
+          type: 'error',
+          title: isId ? 'Saldo On-Chain Tidak Cukup' : 'Insufficient On-Chain Balance',
+          message: isId
+            ? `Saldo on-chain All Network ($${allNetworkOnChainAssets.totalUsd.toFixed(2)}) tidak mencukupi. Dibutuhkan $${requiredUsd.toFixed(2)} USD (termasuk biaya trading).`
+            : `Your All Network on-chain balance ($${allNetworkOnChainAssets.totalUsd.toFixed(2)}) is insufficient. Required: $${requiredUsd.toFixed(2)} USD.`
+        });
+        return;
+      }
     }
+
+    const marginUsdFinal = fundingMode === 'IDR' ? amountNum / rateIdr : amountNum;
 
     setIsSubmittingTrade(true);
     NativeBridge.hapticFeedback('medium');
 
     try {
-      // Execute through the real futures perpetual trading engine using Admin Stock Market fee/leverage settings
       await openFuturesPosition({
         symbol: `${currentStock.symbol}/USDT`,
         baseSymbol: currentStock.symbol,
         side: tradeSide === 'buy' ? 'long' : 'short',
-        leverage: tradeMode === 'perps' ? Math.min(leverage, stockAdminCfg.maxLeverage || 50) : 1,
-        marginUsd: amountNum,
-        collateralSymbol: 'USDT',
+        leverage: effLeverage,
+        marginUsd: marginUsdFinal,
+        collateralSymbol: fundingMode === 'IDR' ? 'IDR' : 'USDT',
+        fundingMode,
         customEntryPrice: currentStock.priceUsd,
         customTradingFeePercent: stockAdminCfg.tradingFeePercent,
         customMaxLeverage: stockAdminCfg.maxLeverage
@@ -275,13 +424,6 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
 
       NativeBridge.hapticFeedback('success');
       setIsTradeDrawerOpen(false);
-      showToast({
-        type: 'success',
-        title: isId ? '🎉 Order Saham Berhasil!' : '🎉 Stock Order Executed!',
-        message: isId
-          ? `Berhasil membuka ${tradeSide === 'buy' ? 'Beli / Long' : 'Jual / Short'} ${currentStock.symbol} senilai $${amountNum} (${tradeMode === 'perps' ? `${leverage}x Leverage` : 'Spot'}).`
-          : `Successfully opened ${tradeSide.toUpperCase()} ${currentStock.symbol} position ($${amountNum}).`
-      });
     } catch (err: any) {
       showToast({
         type: 'error',
@@ -784,6 +926,53 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
               </div>
             </div>
           </div>
+          {/* Active Positions Strip for This Stock */}
+          {activeStockPositions.length > 0 && (
+            <div className="mt-4 p-3 bg-[#0d1522] border border-[#1d2d44] rounded-2xl space-y-2">
+              <div className="text-[11px] font-bold text-cyan-300 flex items-center justify-between">
+                <span>{isId ? `Posisi Aktif ${currentStock.symbol}` : `Active ${currentStock.symbol} Positions`}</span>
+                <span className="font-mono text-slate-400">{activeStockPositions.length}</span>
+              </div>
+              <div className="space-y-1.5">
+                {activeStockPositions.map(pos => {
+                  const livePrice = currentStock.priceUsd || pos.markPrice || pos.entryPrice;
+                  const diff = pos.side === 'long' ? livePrice - pos.entryPrice : pos.entryPrice - livePrice;
+                  const pnlUsd = diff * (pos.contractQuantity || 0);
+                  const pnlPct = pos.marginUsd > 0 ? (pnlUsd / pos.marginUsd) * 100 : 0;
+                  const isPosIdr = pos.fundingMode === 'IDR' || (pos.collateralTokenSymbol || '').toUpperCase() === 'IDR';
+                  return (
+                    <div key={pos.id} className="p-2.5 bg-[#121c2c] border border-[#22344d] rounded-xl flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className={`text-[9px] font-black px-1.5 py-0.5 rounded uppercase ${pos.side === 'long' ? 'bg-[#00d182]/20 text-[#00d182]' : 'bg-[#ff3b69]/20 text-[#ff3b69]'}`}>
+                            {pos.side} {pos.leverage}x
+                          </span>
+                          <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${isPosIdr ? 'bg-rose-500/20 text-rose-300' : 'bg-cyan-500/20 text-cyan-300'}`}>
+                            {isPosIdr ? 'IDR' : 'ALL NETWORK'}
+                          </span>
+                        </div>
+                        <div className={`text-xs font-mono font-bold mt-1 ${pnlUsd >= 0 ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
+                          {pnlUsd >= 0 ? '+' : ''}
+                          {isPosIdr
+                            ? `Rp ${Math.round(pnlUsd * rateIdr).toLocaleString('id-ID')}`
+                            : `$${pnlUsd.toFixed(2)}`}
+                          <span className="text-[10px] opacity-80 ml-1">({pnlPct >= 0 ? '+' : ''}{pnlPct.toFixed(1)}%)</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={closingPosId === pos.id}
+                        onClick={() => handleCloseActivePosition(pos.id)}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#1d2c42] hover:bg-[#ff3b69] text-[10px] font-bold text-white transition-all shrink-0 cursor-pointer"
+                      >
+                        {closingPosId === pos.id ? '...' : (isId ? 'Tutup' : 'Close')}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -792,11 +981,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
         <div className="max-w-md mx-auto grid grid-cols-2 gap-3">
           <button
             type="button"
-            onClick={() => {
-              NativeBridge.hapticFeedback('medium');
-              setTradeSide('buy');
-              setIsTradeDrawerOpen(true);
-            }}
+            onClick={() => handleOpenTradeDrawer('buy')}
             className="py-3 px-4 bg-[#00d182] hover:bg-[#00ba74] active:scale-95 text-black font-extrabold text-sm rounded-2xl shadow-lg shadow-[#00d182]/20 flex items-center justify-center gap-1.5 transition-all cursor-pointer"
           >
             <TrendingUp className="w-4 h-4" />
@@ -805,11 +990,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
 
           <button
             type="button"
-            onClick={() => {
-              NativeBridge.hapticFeedback('medium');
-              setTradeSide('sell');
-              setIsTradeDrawerOpen(true);
-            }}
+            onClick={() => handleOpenTradeDrawer('sell')}
             className="py-3 px-4 bg-[#ff3b69] hover:bg-[#e62b58] active:scale-95 text-white font-extrabold text-sm rounded-2xl shadow-lg shadow-[#ff3b69]/20 flex items-center justify-center gap-1.5 transition-all cursor-pointer"
           >
             <TrendingDown className="w-4 h-4" />
@@ -898,12 +1079,96 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
               </div>
             )}
 
+            {/* Funding Source Selector: ALL NETWORKS (On-Chain) vs IDR (Rupiah Balance) */}
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold text-slate-300">
+                {isId ? 'Sumber Saldo Trading' : 'Trading Funding Source'}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => switchFundingMode('ALL_NETWORKS')}
+                  className={`p-2.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                    fundingMode === 'ALL_NETWORKS'
+                      ? 'bg-[#00f0ff]/12 border-[#00f0ff]/60 text-white'
+                      : 'bg-[#121c29] border-[#1e2f44] text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                    <Globe className={`w-3.5 h-3.5 shrink-0 ${fundingMode === 'ALL_NETWORKS' ? 'text-[#00f0ff]' : 'text-slate-400'}`} />
+                    <span className="truncate">{isId ? 'All Network' : 'All Networks'}</span>
+                  </div>
+                  <div className="text-[10px] font-mono text-slate-300 mt-0.5 truncate">
+                    ${allNetworkOnChainAssets.totalUsd.toFixed(2)} On-Chain
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => switchFundingMode('IDR')}
+                  className={`p-2.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                    fundingMode === 'IDR'
+                      ? 'bg-rose-500/15 border-rose-500/60 text-white'
+                      : 'bg-[#121c29] border-[#1e2f44] text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                    <Wallet className={`w-3.5 h-3.5 shrink-0 ${fundingMode === 'IDR' ? 'text-rose-400' : 'text-slate-400'}`} />
+                    <span className="truncate">{isId ? 'Saldo IDR' : 'IDR Balance'}</span>
+                  </div>
+                  <div className="text-[10px] font-mono text-slate-300 mt-0.5 truncate">
+                    Rp {Math.round(idrWalletBalance).toLocaleString('id-ID')}
+                  </div>
+                </button>
+              </div>
+
+              {fundingMode === 'ALL_NETWORKS' && (
+                <div className="px-2.5 py-2 bg-[#0f1826] border border-[#1d2e45] rounded-xl space-y-1.5">
+                  {allNetworkOnChainAssets.assets.length > 0 ? (
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {allNetworkOnChainAssets.assets.slice(0, 4).map(a => (
+                        <span
+                          key={a.key}
+                          className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-[#18263a] text-cyan-300 border border-cyan-500/20"
+                        >
+                          {a.symbol} · {a.networkName} (${a.valueUsd.toFixed(2)})
+                        </span>
+                      ))}
+                      {allNetworkOnChainAssets.assets.length > 4 && (
+                        <span className="text-[9px] font-mono text-slate-400">
+                          +{allNetworkOnChainAssets.assets.length - 4}
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="text-[10px] text-amber-300">
+                      {isId
+                        ? 'Belum ada koin/token on-chain terdeteksi di dompet.'
+                        : 'No on-chain coins/tokens detected in wallet.'}
+                    </div>
+                  )}
+                  <div className="text-[9px] text-slate-400 leading-tight">
+                    {isId
+                      ? 'Membaca saldo koin/token on-chain lintas jaringan. Jika rugi/terlikuidasi, nominal rugi diselesaikan ke wallet Treasury Admin.'
+                      : 'Reads real on-chain coins/tokens across networks. Losses settle to the Admin Treasury wallet.'}
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Amount Input */}
             <div className="space-y-1.5">
-              <div className="flex justify-between text-xs text-slate-300">
-                <span>{isId ? 'Nominal Transaksi (USDT)' : 'Order Value (USDT)'}</span>
-                <span className="font-mono text-slate-400">
-                  {isId ? 'Saldo:' : 'Balance:'} {userUsdtBalance.toFixed(2)} USDT
+              <div className="flex justify-between items-center text-xs text-slate-300 gap-2">
+                <span>
+                  {fundingMode === 'IDR'
+                    ? (isId ? 'Nominal Transaksi (IDR)' : 'Order Value (IDR)')
+                    : (isId ? 'Nominal Transaksi (USD)' : 'Order Value (USD)')}
+                </span>
+                <span className="font-mono text-slate-400 text-[11px] truncate">
+                  {isId ? 'Saldo:' : 'Bal:'}{' '}
+                  {fundingMode === 'IDR'
+                    ? `Rp ${Math.round(idrWalletBalance).toLocaleString('id-ID')}`
+                    : `$${allNetworkOnChainAssets.totalUsd.toFixed(2)}`}
                 </span>
               </div>
 
@@ -912,25 +1177,34 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
                   type="number"
                   value={tradeAmountUsd}
                   onChange={e => setTradeAmountUsd(e.target.value)}
-                  placeholder="100"
-                  className="w-full bg-[#131d2a] border border-[#1f2e42] rounded-2xl py-3 px-3.5 pr-16 text-white font-mono text-sm focus:outline-none focus:border-[#00f0ff]"
+                  placeholder={fundingMode === 'IDR' ? '100000' : '50'}
+                  className={`w-full bg-[#131d2a] border border-[#1f2e42] rounded-2xl py-3 px-3.5 pr-16 text-white font-mono text-sm focus:outline-none ${
+                    fundingMode === 'IDR' ? 'focus:border-rose-400' : 'focus:border-[#00f0ff]'
+                  }`}
                 />
-                <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 font-mono">
-                  USDT
+                <span className={`absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold font-mono ${
+                  fundingMode === 'IDR' ? 'text-rose-400' : 'text-cyan-400'
+                }`}>
+                  {fundingMode === 'IDR' ? 'IDR' : 'USD'}
                 </span>
               </div>
 
-              {/* Quick % Pills */}
+              {/* Quick % Pills (fee-aware so 100% succeeds cleanly) */}
               <div className="grid grid-cols-4 gap-1.5 pt-1">
                 {[0.25, 0.50, 0.75, 1.0].map(pct => (
                   <button
                     key={pct}
                     type="button"
                     onClick={() => {
-                      const val = Math.max(10, Math.floor(userUsdtBalance * pct));
-                      setTradeAmountUsd(val.toString());
+                      if (fundingMode === 'IDR') {
+                        const maxMargin = Math.max(0, Math.floor((idrWalletBalance / feeMultiplier) * pct));
+                        setTradeAmountUsd(String(maxMargin));
+                      } else {
+                        const maxMargin = Math.max(0, Math.floor(((allNetworkOnChainAssets.totalUsd / feeMultiplier) * pct) * 100) / 100);
+                        setTradeAmountUsd(String(maxMargin));
+                      }
                     }}
-                    className="py-1 rounded-xl bg-[#141f2d] hover:bg-[#1a293c] text-[10px] font-mono text-slate-300 font-bold border border-[#1d2c40]"
+                    className="py-1 rounded-xl bg-[#141f2d] hover:bg-[#1a293c] text-[10px] font-mono text-slate-300 font-bold border border-[#1d2c40] cursor-pointer"
                   >
                     {pct * 100}%
                   </button>
@@ -943,13 +1217,15 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
               <div className="flex justify-between text-slate-400 text-[11px]">
                 <span>{isId ? 'Estimasi Saham Didapat' : 'Est. Shares'}</span>
                 <span className="text-white font-bold">
-                  {((parseFloat(tradeAmountUsd) * (tradeMode === 'perps' ? leverage : 1)) / currentStock.priceUsd).toFixed(4)} {currentStock.symbol}
+                  {(currentStock.priceUsd > 0 ? orderNotionalUsd / currentStock.priceUsd : 0).toFixed(4)} {currentStock.symbol}
                 </span>
               </div>
               <div className="flex justify-between text-slate-400 text-[11px]">
                 <span>{isId ? 'Total Notional Posisi' : 'Total Position Size'}</span>
                 <span className="text-[#00f0ff] font-bold">
-                  ${(parseFloat(tradeAmountUsd || '0') * (tradeMode === 'perps' ? leverage : 1)).toLocaleString()}
+                  {fundingMode === 'IDR'
+                    ? `Rp ${orderNotionalIdr.toLocaleString('id-ID')} ($${orderNotionalUsd.toFixed(2)})`
+                    : `$${orderNotionalUsd.toLocaleString('en-US', { maximumFractionDigits: 2 })}`}
                 </span>
               </div>
               <div className="flex justify-between text-slate-400 text-[11px]">
@@ -959,11 +1235,17 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
                     : `Trading Fee (${(stockAdminCfg.tradingFeePercent ?? 0.08).toFixed(2)}%)`}
                 </span>
                 <span className="text-slate-300">
-                  ${(
-                    parseFloat(tradeAmountUsd || '0') *
-                    (tradeMode === 'perps' ? Math.min(leverage, stockAdminCfg.maxLeverage || 50) : 1) *
-                    ((stockAdminCfg.tradingFeePercent ?? 0.08) / 100)
-                  ).toFixed(2)}
+                  {fundingMode === 'IDR'
+                    ? `Rp ${orderFeeIdr.toLocaleString('id-ID')}`
+                    : `$${orderFeeUsd.toFixed(2)}`}
+                </span>
+              </div>
+              <div className="flex justify-between text-slate-300 text-[11px] pt-1 border-t border-[#1e2d42]">
+                <span>{isId ? 'Total Dipotong' : 'Total Debit'}</span>
+                <span className={`font-bold ${fundingMode === 'IDR' ? 'text-rose-300' : 'text-cyan-300'}`}>
+                  {fundingMode === 'IDR'
+                    ? `Rp ${Math.round(orderTotalUsd * rateIdr).toLocaleString('id-ID')}`
+                    : `$${orderTotalUsd.toFixed(2)}`}
                 </span>
               </div>
             </div>

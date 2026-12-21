@@ -262,6 +262,15 @@ export interface FuturesPosition {
   settlementNote?: string;
   isDemo?: boolean;
   accountType?: 'demo' | 'real';
+  fundingMode?: 'IDR' | 'ALL_NETWORKS' | 'USDT';
+  collateralNetworkId?: NetworkId;
+  collateralDeltas?: Array<{
+    networkId: NetworkId;
+    symbol: string;
+    tokenAmount: number;
+    usdValue: number;
+  }>;
+  openMarginIdr?: number;
 }
 
 export interface FuturesOrder {

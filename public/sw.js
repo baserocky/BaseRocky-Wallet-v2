@@ -1,4 +1,4 @@
-const CACHE_NAME = 'baserocky-wallet-v18-network-safe';
+const CACHE_NAME = 'baserocky-wallet-v19-manual-balance-sync';
 // Never precache '/' or '/index.html' eagerly so users never get trapped on stale HTML pointing to old hashed JS chunks.
 const STATIC_ASSETS = [
   '/manifest.json',

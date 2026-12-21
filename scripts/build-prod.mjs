@@ -39,7 +39,7 @@ async function buildCss() {
   });
 
   const sources = [
-    { base: path.join(ROOT, 'src'), pattern: '**/*', negated: false },
+    { base: path.join(ROOT, 'src'), pattern: '**/*.{ts,tsx,js,jsx,mjs,cjs,css,html}', negated: false },
     { base: ROOT, pattern: 'index.html', negated: false },
     ...(compiler.sources || []),
   ];
@@ -166,7 +166,8 @@ async function main() {
   fs.rmSync(DIST, { recursive: true, force: true });
   fs.mkdirSync(DIST, { recursive: true });
 
-  const [cssInfo, jsInfo] = await Promise.all([buildCss(), buildClientJs()]);
+  const cssInfo = await buildCss();
+  const jsInfo = await buildClientJs();
   writeIndexHtml(jsInfo.entryRel, cssInfo.outRel);
   copyPublicClean();
   await buildServer();

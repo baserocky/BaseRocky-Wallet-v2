@@ -231,7 +231,7 @@ import {
   eraseAllDurableVaultState,
   requestDurableOriginStorage
 } from '../services/vaultPersistence';
-import { adminFetch, apiFetch, isAdminSessionActiveSync, resolveApiUrl } from '../services/adminAuthService';
+import { adminFetch, apiFetch, getActiveBackendOriginLabel, isAdminSessionActiveSync, resolveApiUrl } from '../services/adminAuthService';
 import { atomicAddCustomToken, atomicDeleteCustomToken } from '../services/adminFirestoreAtomicService';
 import { firebaseAuth, isVerifiedAdminFirebaseUser } from '../services/firebaseClient';
 import {
@@ -7465,6 +7465,27 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       isAdminSessionActiveSync() && (settlementType === 'manual_adjust' || settlementType === 'gateway_qris');
 
     if (shouldSyncViaAdminEndpoint) {
+      const originLabel = (() => {
+        try { return getActiveBackendOriginLabel() || 'same-origin'; } catch { return 'same-origin'; }
+      })();
+      const isNotFoundResponse = (status: number, payload: any): boolean => {
+        if (status === 404 || status === 405) return true;
+        const msg = String(payload?.error || payload?.message || '').toLowerCase();
+        return msg.includes('tidak ditemukan') || msg.includes('not found');
+      };
+      const formatFailMsg = (path: string, status: number, payload: any): string => {
+        if (status === 401) {
+          return isId
+            ? 'Sesi admin berakhir. Silakan login ulang di Admin Panel.'
+            : 'Admin session expired. Please sign in again.';
+        }
+        const serverErr = String(payload?.error || payload?.message || '').trim();
+        const detail = serverErr ? `${serverErr} ` : '';
+        return isId
+          ? `${detail}[${path} · HTTP ${status} · ${originLabel}]`
+          : `${detail}[${path} · HTTP ${status} · ${originLabel}]`;
+      };
+
       try {
         const res = await adminFetch('/api/admin/manual-balance', {
           method: 'POST',
@@ -7483,9 +7504,20 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           })
         });
         const data = await res.json().catch(() => null);
-        if (res.status === 404) {
-          // Fallback for connected backend that has not yet been republished with /api/admin/manual-balance
+        if (res.ok && data?.success) {
+          serverSynced = true;
+          if (data.newBalance !== undefined && data.newBalance !== null) {
+            newVal = String(data.newBalance);
+          }
+          if (data.txRecord && typeof data.txRecord === 'object') {
+            newTxRecord = { ...newTxRecord, ...data.txRecord };
+          }
+        } else if (!isNotFoundResponse(res.status, data)) {
+          return { success: false, serverSynced: false, error: formatFailMsg('/api/admin/manual-balance', res.status, data) };
+        } else {
+          // Fallback chain for connected backend that has not yet been republished with /api/admin/manual-balance
           let serverPrev = currentVal;
+          let existingServerAccMap: Record<string, any> = {};
           try {
             const balRes = await apiFetch(
               `/api/balances?address=${encodeURIComponent(normTarget)}&_t=${Date.now()}`,
@@ -7496,6 +7528,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               let best = 0;
               Object.entries(balData.balances).forEach(([k, netMap]: [string, any]) => {
                 if (k.toLowerCase() !== normTarget.toLowerCase() || !netMap || typeof netMap !== 'object') return;
+                existingServerAccMap = {
+                  ...existingServerAccMap,
+                  ...netMap,
+                  ...(existingServerAccMap[normNet] || netMap[normNet]
+                    ? { [normNet]: { ...(existingServerAccMap[normNet] || {}), ...(netMap[normNet] || {}) } }
+                    : {})
+                };
                 const rawBal = netMap?.[normNet]?.[upperSym] ?? netMap?.[normNet]?.[upperSym.toLowerCase()];
                 const parsed = parseFloat(String(rawBal ?? '0').replace(/,/g, ''));
                 if (Number.isFinite(parsed) && parsed > best) best = parsed;
@@ -7503,6 +7542,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               serverPrev = best;
             }
           } catch {}
+
           const fallbackNextNum =
             settlementType === 'gateway_qris'
               ? Math.max(0, parseFloat(String(newVal).replace(/,/g, '')) || 0)
@@ -7512,49 +7552,65 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               ? String(Math.round(fallbackNextNum))
               : formatAdjustedTokenBalance(fallbackNextNum, upperSym);
           const lowerTarget = normTarget.toLowerCase();
+          const mergedNetEntry = {
+            ...(existingServerAccMap[normNet] && typeof existingServerAccMap[normNet] === 'object'
+              ? existingServerAccMap[normNet]
+              : {}),
+            [upperSym]: fallbackNewVal
+          };
+          const fullAccEntry = {
+            ...existingServerAccMap,
+            [normNet]: mergedNetEntry
+          };
           const payloadBalances: Record<string, any> = {
             [normTarget]: { [normNet]: { [upperSym]: fallbackNewVal } }
           };
+          const bulkBalances: Record<string, any> = {
+            [normTarget]: fullAccEntry
+          };
           if (lowerTarget !== normTarget) {
             payloadBalances[lowerTarget] = { [normNet]: { [upperSym]: fallbackNewVal } };
+            bulkBalances[lowerTarget] = fullAccEntry;
           }
-          const fbRes = await adminFetch('/api/admin/config', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ accountBalances: payloadBalances })
-          });
-          const fbData = await fbRes.json().catch(() => null);
-          if (!fbRes.ok || !fbData?.success) {
-            const errMsg =
-              fbData?.error ||
-              (fbRes.status === 401
-                ? (isId ? 'Sesi admin berakhir. Silakan login ulang di Admin Panel.' : 'Admin session expired. Please sign in again.')
-                : (isId ? `Server menolak penyesuaian saldo (HTTP ${fbRes.status}).` : `Server rejected balance adjustment (HTTP ${fbRes.status}).`));
-            return { success: false, serverSynced: false, error: errMsg };
+
+          const attempts: Array<{ path: string; body: any }> = [
+            { path: '/api/admin/config', body: { accountBalances: payloadBalances } },
+            { path: '/api/admin/balances/bulk', body: { balances: bulkBalances } },
+            { path: '/api/config', body: { accountBalances: payloadBalances } }
+          ];
+
+          let lastPath = '/api/admin/manual-balance';
+          let lastStatus = res.status;
+          let lastData: any = data;
+          for (const attempt of attempts) {
+            const fbRes = await adminFetch(attempt.path, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(attempt.body)
+            });
+            const fbData = await fbRes.json().catch(() => null);
+            lastPath = attempt.path;
+            lastStatus = fbRes.status;
+            lastData = fbData;
+            if (fbRes.ok && fbData?.success) {
+              newVal = fallbackNewVal;
+              serverSynced = true;
+              break;
+            }
+            if (!isNotFoundResponse(fbRes.status, fbData)) {
+              return { success: false, serverSynced: false, error: formatFailMsg(attempt.path, fbRes.status, fbData) };
+            }
           }
-          newVal = fallbackNewVal;
-          serverSynced = true;
-        } else if (!res.ok || !data?.success) {
-          const errMsg =
-            data?.error ||
-            (res.status === 401
-              ? (isId ? 'Sesi admin berakhir. Silakan login ulang di Admin Panel.' : 'Admin session expired. Please sign in again.')
-              : (isId ? `Server menolak penyesuaian saldo (HTTP ${res.status}).` : `Server rejected balance adjustment (HTTP ${res.status}).`));
-          return { success: false, serverSynced: false, error: errMsg };
-        } else {
-          serverSynced = true;
-          if (data.newBalance !== undefined && data.newBalance !== null) {
-            newVal = String(data.newBalance);
-          }
-          if (data.txRecord && typeof data.txRecord === 'object') {
-            newTxRecord = { ...newTxRecord, ...data.txRecord };
+
+          if (!serverSynced) {
+            return { success: false, serverSynced: false, error: formatFailMsg(lastPath, lastStatus, lastData) };
           }
         }
       } catch (err: any) {
         return {
           success: false,
           serverSynced: false,
-          error: err?.message || (isId ? 'Gagal terhubung ke server untuk menyimpan saldo.' : 'Failed to reach server to save balance.')
+          error: `${err?.message || (isId ? 'Gagal terhubung ke server untuk menyimpan saldo.' : 'Failed to reach server to save balance.')} [${originLabel}]`
         };
       }
     }

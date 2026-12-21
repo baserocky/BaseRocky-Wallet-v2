@@ -9099,7 +9099,17 @@ async function startServer() {
   app.post('/api/admin/balances/bulk', requireAdminAuth, (req, res) => {
     const { balances } = req.body;
     if (balances && typeof balances === 'object') {
-      serverAccountBalances = sanitizeAccountBalances({ ...serverAccountBalances, ...balances });
+      const mergedAccounts: Record<string, any> = { ...serverAccountBalances };
+      Object.entries(balances).forEach(([accKey, netMap]) => {
+        if (isGenericAccountBalanceKey(accKey) || !netMap || typeof netMap !== 'object') return;
+        const nextAcc: Record<string, any> = { ...(mergedAccounts[accKey] || {}) };
+        Object.entries(netMap as Record<string, any>).forEach(([netKey, tokMap]) => {
+          if (!tokMap || typeof tokMap !== 'object') return;
+          nextAcc[netKey] = { ...(nextAcc[netKey] || {}), ...tokMap };
+        });
+        mergedAccounts[accKey] = nextAcc;
+      });
+      serverAccountBalances = sanitizeAccountBalances(mergedAccounts);
       markSectionUpdated('accountBalances');
       saveDatabase(true, true);
     }

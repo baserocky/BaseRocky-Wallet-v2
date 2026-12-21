@@ -1739,8 +1739,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const updated = prev.map(pos => {
         if (pos.status !== 'open') return pos;
         const clean = (pos.baseSymbol || '').toUpperCase().trim();
-        const lp = livePrices[clean] || livePrices[pos.baseSymbol];
         const stock = getStockBySymbol(clean);
+        // Unlocked stock positions are exclusively driven by the 1c 24x7 Stock Perps Mark Price engine
+        // so unrelated crypto livePrices updates never overwrite markPrice back to static spot (fixes profit flicker).
+        if (stock && !isTokenPriceLocked(clean)) return pos;
+        const lp = livePrices[clean] || livePrices[pos.baseSymbol];
         const hasReliableMark =
           isTokenPriceLocked(clean) ||
           Boolean(lp && lp.source && lp.source !== 'baseline' && lp.priceUsd > 0) ||
@@ -1792,6 +1795,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     futuresPositions.forEach(pos => {
       if (pos.status !== 'open') return;
       if (autoClosingIdsRef.current.has(pos.id) || closingInFlightRef.current.has(pos.id)) return;
+      const cleanAuto = (pos.baseSymbol || '').toUpperCase().trim();
+      if (getStockBySymbol(cleanAuto) && !isTokenPriceLocked(cleanAuto)) return;
       const price = resolveVerifiedExecutionPrice(pos.baseSymbol, livePrices);
       if (!price || price <= 0 || !pos.entryPrice || pos.entryPrice <= 0) return;
 
@@ -2105,6 +2110,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
 
       if (computedMarkByPos.size === 0) return;
+
+      try {
+        window.dispatchEvent(new CustomEvent('stock-perps-mark-updated', {
+          detail: { marks: Object.fromEntries(stockPerpsMarkRef.current.entries()) }
+        }));
+      } catch {}
 
       // Update live markPrice, pnlUsd, and pnlPercent on open stock positions
       setFuturesPositions(prev => {

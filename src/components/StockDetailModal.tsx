@@ -178,6 +178,51 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
     );
   }, [futuresPositions, currentStock.symbol]);
 
+  const primaryOpenStockPos = activeStockPositions[0] || null;
+  const [previewPerpsMark, setPreviewPerpsMark] = useState<number>(initialStock.priceUsd);
+  const perpsAnchorRef = React.useRef<{ sym: string; price: number }>({
+    sym: initialStock.symbol.toUpperCase(),
+    price: initialStock.priceUsd
+  });
+  const perpsCurrentMarkRef = React.useRef<number>(initialStock.priceUsd);
+
+  // Sync local preview mark anchor whenever stock symbol or real exchange quote changes
+  useEffect(() => {
+    const sym = currentStock.symbol.toUpperCase();
+    const real = currentStock.priceUsd;
+    if (!Number.isFinite(real) || real <= 0) return;
+    if (perpsAnchorRef.current.sym !== sym || Math.abs(real - perpsAnchorRef.current.price) / Math.max(1e-9, perpsAnchorRef.current.price) > 1e-6) {
+      perpsAnchorRef.current = { sym, price: real };
+      perpsCurrentMarkRef.current = real;
+      setPreviewPerpsMark(real);
+    }
+  }, [currentStock.symbol, currentStock.priceUsd]);
+
+  // When in Futures 24x7 Perps mode with NO open position yet, keep chart & header alive with smooth perps mark ticks.
+  // Once a position IS open, WalletContext's 1c engine is the single authoritative source (zero conflict, zero flicker).
+  useEffect(() => {
+    if (!isOpen || tradeMode !== 'perps' || primaryOpenStockPos || currentStock.isPriceLocked) return;
+    const interval = setInterval(() => {
+      const anchor = perpsAnchorRef.current.price;
+      if (!Number.isFinite(anchor) || anchor <= 0) return;
+      const cur = perpsCurrentMarkRef.current > 0 ? perpsCurrentMarkRef.current : anchor;
+      const stepAmp = 0.0005;
+      const maxDev = 0.025;
+      const rel = (cur - anchor) / anchor;
+      const pctStep = ((Math.random() - 0.5) * 2) * stepAmp - rel * 0.14 * stepAmp;
+      const rawNext = cur * (1 + pctStep);
+      const clamped = Math.max(anchor * (1 - maxDev), Math.min(anchor * (1 + maxDev), rawNext));
+      const next = anchor < 1
+        ? Number(clamped.toFixed(6))
+        : anchor < 100
+          ? Number(clamped.toFixed(4))
+          : Number(clamped.toFixed(3));
+      perpsCurrentMarkRef.current = next;
+      setPreviewPerpsMark(next);
+    }, 1200);
+    return () => clearInterval(interval);
+  }, [isOpen, tradeMode, primaryOpenStockPos, currentStock.isPriceLocked, currentStock.symbol]);
+
   useEffect(() => {
     const onCfgUpdate = (e: any) => {
       const next = e?.detail || getStockMarketAdminConfig();
@@ -256,8 +301,14 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
   const isIdxStock = currentStock.region === 'indonesia' || currentStock.exchange === 'IDX';
   const selectedCurrency = (settings?.currency || 'USD').toUpperCase().trim();
   const rateIdr = qrisConfig?.exchangeRateIdrPerUsd || getStockMarketUsdIdrRate() || 16250;
-  const computedIdr = currentStock.priceIdr || (currentStock.priceUsd * rateIdr);
-  const effectivePriceUsd = isIdxStock && currentStock.priceIdr ? currentStock.priceIdr / rateIdr : currentStock.priceUsd;
+  const livePerpsMarkPrice =
+    primaryOpenStockPos && primaryOpenStockPos.markPrice > 0
+      ? primaryOpenStockPos.markPrice
+      : (previewPerpsMark > 0 ? previewPerpsMark : currentStock.priceUsd);
+  // Single authoritative price aligned with selected market mode (Futures 24x7 Perps vs Spot Saham)
+  const activeDisplayPriceUsd = tradeMode === 'perps' ? livePerpsMarkPrice : currentStock.priceUsd;
+  const effectivePriceUsd = activeDisplayPriceUsd;
+  const computedIdr = activeDisplayPriceUsd * rateIdr;
   const idrPrice = computedIdr.toLocaleString('id-ID', { maximumFractionDigits: computedIdr >= 100 ? 0 : 2 });
   const isPositive = currentStock.change24h >= 0;
   const rawChangeUsd = Math.abs(currentStock.changeUsd) > 0
@@ -342,6 +393,10 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
   const handleOpenTradeDrawer = (side: 'buy' | 'sell') => {
     NativeBridge.hapticFeedback('medium');
     setTradeSide(side);
+    // Shorting automatically switches to Futures 24x7 Perps market mode
+    if (side === 'sell' && tradeMode !== 'perps') {
+      setTradeMode('perps');
+    }
     // Smart default: pick whichever balance source actually has funds if current is empty
     if (fundingMode === 'IDR' && idrWalletBalance <= 0 && allNetworkOnChainAssets.totalUsd > 0) {
       setFundingMode('ALL_NETWORKS');
@@ -358,7 +413,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
     setClosingPosId(posId);
     NativeBridge.hapticFeedback('medium');
     try {
-      await closeFuturesPosition(posId, closeMarkPrice && closeMarkPrice > 0 ? closeMarkPrice : currentStock.priceUsd);
+      await closeFuturesPosition(posId, closeMarkPrice && closeMarkPrice > 0 ? closeMarkPrice : activeDisplayPriceUsd);
     } catch (err: any) {
       showToast({
         type: 'error',
@@ -417,7 +472,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
         marginUsd: marginUsdFinal,
         collateralSymbol: fundingMode === 'IDR' ? 'IDR' : 'USDT',
         fundingMode,
-        customEntryPrice: currentStock.priceUsd,
+        customEntryPrice: tradeMode === 'perps' ? livePerpsMarkPrice : currentStock.priceUsd,
         customTradingFeePercent: stockAdminCfg.tradingFeePercent,
         customMaxLeverage: stockAdminCfg.maxLeverage
       });
@@ -604,17 +659,55 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
               </div>
             </div>
 
-            {/* Session Badge */}
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#121c2a] border border-[#1f2e42] text-[11px] font-mono text-cyan-300">
-              <span className="w-2 h-2 rounded-full bg-[#00f0ff] animate-pulse" />
+            {/* Session / Market Mode Badge */}
+            <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-mono ${
+              tradeMode === 'perps'
+                ? 'bg-[#0c202a] border-[#00f0ff]/40 text-cyan-300'
+                : 'bg-[#0c211b] border-[#00d182]/40 text-emerald-300'
+            }`}>
+              <span className={`w-2 h-2 rounded-full ${tradeMode === 'perps' ? 'bg-[#00f0ff] animate-pulse' : 'bg-[#00d182]'}`} />
               <span>
-                {isIdxStock
-                  ? (isId ? 'IDX · BEI 24x7' : 'IDX · 24x7')
-                  : currentStock.is24x7
-                    ? (isId ? 'Buka 24x7' : '24x7 Market')
-                    : (isId ? 'Sesi Reguler' : 'Regular Session')}
+                {tradeMode === 'perps'
+                  ? (isId ? 'Perps 24x7 · Live Mark' : 'Perps 24x7 · Live Mark')
+                  : isIdxStock
+                    ? (isId ? 'IDX · Harga Spot' : 'IDX · Spot Price')
+                    : (isId ? 'Spot Bursa' : 'Spot Exchange')}
               </span>
             </div>
+          </div>
+
+          {/* Market Mode Switcher: Futures 24x7 Perps vs Spot Saham (Auto-syncs Header, Chart & Order) */}
+          <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#101824] rounded-2xl border border-[#1d2c40] mt-1">
+            <button
+              type="button"
+              onClick={() => {
+                NativeBridge.hapticFeedback('selection');
+                setTradeMode('perps');
+              }}
+              className={`py-1.5 px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                tradeMode === 'perps'
+                  ? 'bg-[#00f0ff] text-black shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Zap className="w-3 h-3" />
+              <span>Futures 24x7 Perps</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                NativeBridge.hapticFeedback('selection');
+                setTradeMode('spot');
+              }}
+              className={`py-1.5 px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                tradeMode === 'spot'
+                  ? 'bg-[#00d182] text-black shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Activity className="w-3 h-3" />
+              <span>{isId ? 'Spot Saham' : 'Spot Stocks'}</span>
+            </button>
           </div>
 
           {/* Daily High, Low & Volume Ribbon */}
@@ -690,13 +783,13 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
           </div>
         </div>
 
-        {/* 4. REAL-TIME CANDLESTICK / LINE CHART */}
+        {/* 4. REAL-TIME CANDLESTICK / LINE CHART (Auto-switches between Futures 24x7 Mark vs Spot Exchange Price) */}
         <div className="px-2 py-1">
           <PriceChart
-            key={`stock-chart-${currentStock.symbol}`}
+            key={`stock-chart-${currentStock.symbol}-${tradeMode}`}
             marketType="stock"
             symbol={currentStock.symbol}
-            currentPrice={currentStock.priceUsd}
+            currentPrice={activeDisplayPriceUsd}
             change24h={currentStock.change24h}
             height={270}
             timeframe={chartTimeframe}
@@ -706,6 +799,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
             compact={true}
             volume24hUsd={currentStock.volumeRawUsd}
             isPumpToken={false}
+            futuresLiquidationPrice={tradeMode === 'perps' ? (primaryOpenStockPos?.liquidationPrice ?? null) : null}
           />
         </div>
 
@@ -1065,7 +1159,8 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
                     </span>
                   </div>
                   <div className="text-[10px] text-slate-400 font-mono">
-                    {isId ? 'Harga:' : 'Price:'} ${formatStockUsd(currentStock.priceUsd)}{currentStock.region === 'indonesia' ? ` (Rp${idrPrice})` : ''}
+                    {tradeMode === 'perps' ? (isId ? 'Mark:' : 'Mark:') : (isId ? 'Spot:' : 'Spot:')}{' '}
+                    ${formatStockUsd(activeDisplayPriceUsd)}{currentStock.region === 'indonesia' ? ` (Rp${idrPrice})` : ''}
                   </div>
                 </div>
               </div>
@@ -1264,7 +1359,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
               <div className="flex justify-between text-slate-400 text-[11px]">
                 <span>{isId ? 'Estimasi Saham Didapat' : 'Est. Shares'}</span>
                 <span className="text-white font-bold">
-                  {(currentStock.priceUsd > 0 ? orderNotionalUsd / currentStock.priceUsd : 0).toFixed(4)} {currentStock.symbol}
+                  {(activeDisplayPriceUsd > 0 ? orderNotionalUsd / activeDisplayPriceUsd : 0).toFixed(4)} {currentStock.symbol}
                 </span>
               </div>
               <div className="flex justify-between text-slate-400 text-[11px]">

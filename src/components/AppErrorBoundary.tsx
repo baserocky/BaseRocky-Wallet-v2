@@ -138,6 +138,14 @@ export class AppErrorBoundary extends ReactComponentBase<
             </div>
           )}
 
+          {/removeChild|insertBefore|not a child|bukanlah anak/i.test(this.state.errorMessage || '') && (
+            <div className="bg-amber-500/10 border border-amber-500/25 rounded-2xl p-3 text-[11px] text-amber-200 leading-relaxed">
+              {isId
+                ? 'Tips: Matikan fitur Terjemahan Otomatis (Google Translate) di Chrome/browser HP untuk situs ini agar tampilan tidak terganggu.'
+                : 'Tip: Please disable browser Auto-Translate (Google Translate) for this site to prevent rendering conflicts.'}
+            </div>
+          )}
+
           <div className="space-y-2.5">
             <button
               onClick={this.handleReloadWithCacheClear}

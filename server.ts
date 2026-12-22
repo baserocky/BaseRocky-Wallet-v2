@@ -7475,7 +7475,7 @@ async function startServer() {
 
     const formatServerDeltaBal = (val: number, sym: string): string => {
       const clamped = Math.max(0, Number.isFinite(val) ? val : 0);
-      if (sym === 'IDR') return clamped.toFixed(2);
+      if (sym === 'IDR') return String(Math.round(clamped));
       if (clamped === 0) return '0';
       if (clamped < 0.0001) return clamped.toFixed(12).replace(/\.?0+$/, '') || '0';
       if (clamped < 1) return clamped.toFixed(8).replace(/\.?0+$/, '') || '0';

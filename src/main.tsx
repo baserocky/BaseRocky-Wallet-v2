@@ -4,6 +4,26 @@ import App from './App.tsx';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
 import './index.css';
 
+// Protect React reconciliation against DOM mutations by browser auto-translate (e.g. Chrome/Android Google Translate)
+// or extensions that wrap text nodes inside <font> tags, causing removeChild/insertBefore NotFoundError crashes.
+if (typeof window !== 'undefined' && typeof Node === 'function' && Node.prototype && !(window as any).__BASEROCKY_DOM_PATCHED__) {
+  (window as any).__BASEROCKY_DOM_PATCHED__ = true;
+  const originalRemoveChild = Node.prototype.removeChild;
+  Node.prototype.removeChild = function <T extends Node>(child: T): T {
+    if (child && child.parentNode !== this) {
+      return child;
+    }
+    return originalRemoveChild.call(this, child) as T;
+  };
+  const originalInsertBefore = Node.prototype.insertBefore;
+  Node.prototype.insertBefore = function <T extends Node>(newNode: T, referenceNode: Node | null): T {
+    if (referenceNode && referenceNode.parentNode !== this) {
+      return originalInsertBefore.call(this, newNode, null) as T;
+    }
+    return originalInsertBefore.call(this, newNode, referenceNode) as T;
+  };
+}
+
 // Handle dynamic chunk preload errors across deploys by flushing stale caches once
 if (typeof window !== 'undefined') {
   window.addEventListener('vite:preloadError', (event) => {

@@ -1,9 +1,10 @@
 import { ethers } from 'ethers';
-import { NetworkId, Token } from '../types';
+import { NetworkId, SettlementType, Token } from '../types';
 import { getAllNetworks, normalizeNetworkId } from './networks';
 import { DEFAULT_PRICES, getLivePricesSnapshot, LivePriceData } from './liveMarket';
 import { deriveSolanaAddress } from './solana';
 import { invalidateBalanceCache } from './balanceService';
+import { apiFetch } from './adminAuthService';
 
 export type GameBetCurrency =
   | 'IDR'
@@ -1453,7 +1454,7 @@ async function syncGameDeltaToServer(params: {
 }): Promise<void> {
   if (!params.address || !params.deltas.length) return;
   try {
-    const res = await fetch('/api/wallet/game-delta', {
+    const res = await apiFetch('/api/wallet/game-delta', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
@@ -1588,7 +1589,7 @@ export function triggerBackgroundTreasurySettlement(params: {
           roundId
         });
         if (res?.settledOnChain && res.txHash && res.sweptAmount > 0) {
-          await fetch('/api/games/treasury-settled', {
+          await apiFetch('/api/games/treasury-settled', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -1627,7 +1628,9 @@ export async function applyMultiChainGameDelta(params: {
     networkId: NetworkId,
     tokenSymbol: string,
     amountChange: number,
-    reason?: string
+    reason?: string,
+    settlementType?: SettlementType,
+    refId?: string
   ) => Promise<unknown> | void;
   refreshBalances?: () => void;
   note: string;
@@ -1704,10 +1707,26 @@ export async function applyMultiChainGameDelta(params: {
       }
 
       if (deductTokens > 0) {
+        const adjRes = await manualAdjustUserBalance(
+          address,
+          asset.networkId,
+          asset.symbol,
+          -deductTokens,
+          `${note} [${asset.symbol}]`,
+          'internal',
+          opId
+        );
+        const failedExplicitly =
+          Boolean(adjRes && typeof adjRes === 'object' && 'success' in adjRes && (adjRes as { success?: boolean }).success === false);
+        if (failedExplicitly) {
+          // Restore remainingUsd since this slice was not debited
+          remainingUsd += takenUsd;
+          continue;
+        }
         if (!primaryTarget) {
           primaryTarget = { networkId: asset.networkId, symbol: asset.symbol };
         }
-        // Record persistent offset & mutation timestamp synchronously BEFORE manualAdjustUserBalance
+        // Record persistent offset & mutation timestamp after confirmed local debit
         invalidateBalanceCache(address);
         recordLocalBalanceMutationTs(address);
         adjustLocalOnChainGameOffset(address, asset.networkId, asset.symbol, -deductTokens);
@@ -1722,14 +1741,6 @@ export async function applyMultiChainGameDelta(params: {
           symbol: asset.symbol,
           deltaAmount: -deductTokens
         });
-
-        await manualAdjustUserBalance(
-          address,
-          asset.networkId,
-          asset.symbol,
-          -deductTokens,
-          `${note} [${asset.symbol}]`
-        );
       }
     }
 
@@ -1783,17 +1794,28 @@ export async function applyMultiChainGameDelta(params: {
       ? deltaCurrencyAmount
       : deltaUsdAbs / Math.max(1e-9, targetPriceUsd);
 
-  invalidateBalanceCache(address);
-  recordLocalBalanceMutationTs(address);
-  adjustLocalOnChainGameOffset(address, targetNetworkId, targetSymbol, creditTokens);
-
-  await manualAdjustUserBalance(
+  const creditRes = await manualAdjustUserBalance(
     address,
     targetNetworkId,
     targetSymbol,
     creditTokens,
-    `${note} [${targetSymbol}]`
+    `${note} [${targetSymbol}]`,
+    'internal',
+    opId
   );
+  const creditFailed =
+    Boolean(creditRes && typeof creditRes === 'object' && 'success' in creditRes && (creditRes as { success?: boolean }).success === false);
+  if (creditFailed) {
+    return {
+      ok: false,
+      primaryTarget: { networkId: targetNetworkId, symbol: targetSymbol },
+      deltas: []
+    };
+  }
+
+  invalidateBalanceCache(address);
+  recordLocalBalanceMutationTs(address);
+  adjustLocalOnChainGameOffset(address, targetNetworkId, targetSymbol, creditTokens);
 
   await Promise.race([
     syncGameDeltaToServer({

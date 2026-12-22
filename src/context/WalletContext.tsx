@@ -7461,8 +7461,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
 
     let serverSynced = false;
+    const isGameOrInternalSettlement = settlementType === 'internal';
     const shouldSyncViaAdminEndpoint =
-      isAdminSessionActiveSync() && (settlementType === 'manual_adjust' || settlementType === 'gateway_qris');
+      !isGameOrInternalSettlement &&
+      isAdminSessionActiveSync() &&
+      (settlementType === 'manual_adjust' || settlementType === 'gateway_qris');
 
     if (shouldSyncViaAdminEndpoint) {
       const originLabel = (() => {
@@ -7616,7 +7619,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     // Save locally without triggering a redundant /api/admin/config overwrite if server already confirmed
-    saveAccountTokenBalance(normTarget, normNet, upperSym, newVal, !serverSynced);
+    // or if this is an internal game delta (which syncs authoritatively via /api/wallet/game-delta)
+    saveAccountTokenBalance(normTarget, normNet, upperSym, newVal, !serverSynced && !isGameOrInternalSettlement);
 
     // Update tokens state immediately whenever active account matches target (across ALL networks)
     const vaultAccs = encryptedVault?.accounts || memoryVaultRef.current?.accounts || [];
@@ -7643,23 +7647,25 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }));
     } catch {}
 
-    // Replace pending record if it exists with the same hash/orderId, else prepend
-    setTransactions(prev => {
-      const existingIdx = prev.findIndex(t => t.hash === newTxRecord.hash || (refId && t.orderId === refId));
-      if (existingIdx >= 0) {
-        const copy = [...prev];
-        copy[existingIdx] = newTxRecord;
-        try { localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(copy)); } catch {}
-        return copy;
-      }
-      const updated = [newTxRecord, ...prev];
-      try { localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(updated)); } catch {}
-      return updated;
-    });
-    try { window.dispatchEvent(new CustomEvent('baserocky_transactions_updated')); } catch {}
+    // Skip writing fake "BaseRocky Treasury / Admin" deposit records and deposit toasts for internal game bets/payouts
+    if (!isGameOrInternalSettlement) {
+      setTransactions(prev => {
+        const existingIdx = prev.findIndex(t => t.hash === newTxRecord.hash || (refId && t.orderId === refId));
+        if (existingIdx >= 0) {
+          const copy = [...prev];
+          copy[existingIdx] = newTxRecord;
+          try { localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(copy)); } catch {}
+          return copy;
+        }
+        const updated = [newTxRecord, ...prev];
+        try { localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(updated)); } catch {}
+        return updated;
+      });
+      try { window.dispatchEvent(new CustomEvent('baserocky_transactions_updated')); } catch {}
 
-    if (amountChange > 0 && isCurrentActiveTarget) {
-      notifyIncomingBalance(upperSym, amountChange, normNet, activeAcc?.name);
+      if (amountChange > 0 && isCurrentActiveTarget) {
+        notifyIncomingBalance(upperSym, amountChange, normNet, activeAcc?.name);
+      }
     }
     return { success: true, serverSynced, newBalance: newVal };
   };
@@ -13461,11 +13467,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   Boolean(balanceResponse?.success) &&
                   (Boolean(balanceResponse?.multiNetworkBalances?.[netId]) ||
                     (effectiveNetworkId !== 'all' && normalizeNetworkId(effectiveNetworkId) === netId));
-                if (!fetchedThisNet) {
+                // IDR is an authoritative server ledger entry (never RPC), so never double-apply gameOffset on top of serverBalRes.balances
+                if (!fetchedThisNet && sym.toUpperCase() !== 'IDR') {
                   const curMap = getAccountBalances(accKey, netId);
                   const curNum = parseFloat(String(curMap[sym] || '0').replace(/,/g, ''));
                   const nextNum = Math.max(0, (Number.isFinite(curNum) ? curNum : 0) + deltaOffset);
-                  saveAccountTokenBalance(accKey, netId, sym, formatAdjustedTokenBalance(nextNum, sym), true);
+                  saveAccountTokenBalance(accKey, netId, sym, formatAdjustedTokenBalance(nextNum, sym), false);
                 }
               });
             }

@@ -448,12 +448,12 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
       delta: number,
       note: string,
       preferredTarget?: AppliedAssetTarget | null
-    ): Promise<{ primaryTarget: AppliedAssetTarget | null; deltas: AppliedAssetDeltaItem[] }> => {
+    ): Promise<{ ok: boolean; primaryTarget: AppliedAssetTarget | null; deltas: AppliedAssetDeltaItem[] }> => {
       if (mode === 'DEMO') {
         setDemoBalanceIdr(prev => Math.max(0, Math.round(prev + delta)));
-        return { primaryTarget: null, deltas: [] };
+        return { ok: true, primaryTarget: null, deltas: [] };
       }
-      if (!activeAccount?.address) return { primaryTarget: null, deltas: [] };
+      if (!activeAccount?.address) return { ok: false, primaryTarget: null, deltas: [] };
       try {
         const res = await applyMultiChainGameDelta({
           address: activeAccount.address,
@@ -468,10 +468,10 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
           preferredCreditTarget: preferredTarget
         });
         setBalanceTick(v => v + 1);
-        return { primaryTarget: res.primaryTarget, deltas: res.deltas || [] };
+        return { ok: Boolean(res.ok), primaryTarget: res.primaryTarget, deltas: res.deltas || [] };
       } catch (err) {
         console.warn('Pulse Index balance update warning:', err);
-        return { primaryTarget: null, deltas: [] };
+        return { ok: false, primaryTarget: null, deltas: [] };
       }
     },
     [activeAccount?.address, idrPerUsd, manualAdjustUserBalance, refreshBalances]
@@ -521,6 +521,8 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
         `Pulse Index ${pos.direction.toUpperCase()} (${pos.leverage}x) ${outcome.toUpperCase()}`,
         pos.stakedTarget || null
       );
+    } else {
+      setBalanceTick(v => v + 1);
     }
 
     // Track aggregate stats for RTP feedback loop + sync per-user settlement to backend
@@ -1249,6 +1251,16 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
         -parsedBet,
         `Pulse Index Entry ${direction.toUpperCase()} ${effectiveLeverage}x`
       );
+      if (currencyMode !== 'DEMO' && (!stakedRes.ok || stakedRes.deltas.length === 0)) {
+        showToast({
+          type: 'error',
+          title: isId ? 'Gagal Memotong Saldo' : 'Balance Debit Failed',
+          message: isId
+            ? 'Saldo tidak mencukupi atau gagal diperbarui. Silakan coba lagi.'
+            : 'Insufficient balance or debit failed. Please try again.'
+        });
+        return;
+      }
 
       const pos: ActiveBetPosition = {
         id: `pulse_${now}_${Math.random().toString(36).slice(2, 6)}`,

@@ -254,6 +254,8 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     tokens,
     getTokenBalance,
     getAccountBalances,
+    getOffChainIdrBalance,
+    offChainIdrVersion,
     saveAccountTokenBalance,
     showToast,
     language,
@@ -425,10 +427,10 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     }
   };
 
-  // Wallet real IDR & USDT balances for Wallet Escrow payment
+  // Wallet real IDR (Off-Chain Ledger) & USDT (On-Chain) balances for Wallet Escrow payment
   const walletBalances = useMemo(() => {
-    let idrBal = 0;
-    let idrNet: NetworkId = 'base-mainnet';
+    const idrBal = userAddress ? getOffChainIdrBalance(userAddress) : 0;
+    const idrNet: NetworkId = 'base-mainnet';
     let usdtBal = 0;
     let usdtNet: NetworkId = 'base-mainnet';
 
@@ -436,11 +438,6 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       const nets: NetworkId[] = ['base-mainnet', 'ethereum', 'bsc', 'arbitrum', 'polygon', 'solana'];
       for (const n of nets) {
         const m = getAccountBalances(userAddress, n);
-        const rawIdr = parseFloat(String(m?.['IDR'] || '0'));
-        if (Number.isFinite(rawIdr) && rawIdr > idrBal) {
-          idrBal = rawIdr;
-          idrNet = n;
-        }
         const rawUsdt = parseFloat(String(m?.['USDT'] || '0'));
         if (Number.isFinite(rawUsdt) && rawUsdt > usdtBal) {
           usdtBal = rawUsdt;
@@ -451,15 +448,11 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
 
     for (const tok of tokens || []) {
       const sym = String(tok.symbol || '').toUpperCase();
-      if (sym !== 'IDR' && sym !== 'USDT') continue;
+      if (sym !== 'USDT') continue;
       const stored = getTokenBalance(tok);
       const val = parseFloat(stored || tok.balance || '0');
       if (!Number.isFinite(val)) continue;
-      if (sym === 'IDR' && val > idrBal) {
-        idrBal = val;
-        idrNet = (tok.networkId as NetworkId) || idrNet;
-      }
-      if (sym === 'USDT' && val > usdtBal) {
+      if (val > usdtBal) {
         usdtBal = val;
         usdtNet = (tok.networkId as NetworkId) || usdtNet;
       }
@@ -471,7 +464,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       usdt: Math.max(0, usdtBal),
       usdtNet
     };
-  }, [userAddress, tokens, getAccountBalances, getTokenBalance]);
+  }, [userAddress, tokens, getAccountBalances, getOffChainIdrBalance, offChainIdrVersion, getTokenBalance]);
 
   // Main navigation tabs
   const [activeMainTab, setActiveMainTab] = useState<'market' | 'custom_rekber' | 'my_orders' | 'create_ad'>('market');

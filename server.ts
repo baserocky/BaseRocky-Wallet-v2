@@ -1228,6 +1228,7 @@ let serverDapps: ServerDApp[] = [...DEFAULT_DAPPS];
 let serverCustomFuturesPairs: any[] = [];
 let serverDeletedFuturesPairSymbols: string[] = [];
 let serverAccountBalances: Record<string, any> = {};
+let serverOffChainIdrLedger: Record<string, { balance: number; updatedAt: number; lastSource?: string }> = {};
 let serverBalanceMeta: Record<string, Record<string, Record<string, { updatedAt: number; value?: string; lastSource?: string }>>> = {};
 let serverBalanceResetEpoch: number = 0;
 let serverSettlementTransactions: any[] = [];
@@ -1664,6 +1665,189 @@ function mergeIncomingAccountBalancesSafely(
     });
   });
   return sanitizeAccountBalances(nextMap);
+}
+
+function sanitizeServerIdrAmount(val: any): number {
+  const num = typeof val === 'number' ? val : parseFloat(String(val ?? '0').replace(/,/g, ''));
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return Math.max(0, Math.round(num));
+}
+
+function collectLowerAddressSet(addr: string, extraVariants?: any): Set<string> {
+  const out = new Set<string>();
+  const addOne = (v: any) => {
+    const clean = String(v || '').trim().toLowerCase();
+    if (!clean || isGenericAccountBalanceKey(clean) || clean.length < 10) return;
+    out.add(clean);
+  };
+  addOne(addr);
+  if (Array.isArray(extraVariants)) {
+    extraVariants.slice(0, 12).forEach(addOne);
+  }
+  return out;
+}
+
+function resolveServerIdrBalanceInfo(
+  walletAddress: string,
+  extraVariants?: any
+): { balance: number; updatedAt: number; lastSource?: string; hasLedgerRecord: boolean; matchedKey: string } {
+  const lowerSet = collectLowerAddressSet(walletAddress, extraVariants);
+  let bestLedger: { balance: number; updatedAt: number; lastSource?: string; key: string } | null = null;
+  lowerSet.forEach((lk) => {
+    const rec = serverOffChainIdrLedger?.[lk];
+    if (rec && typeof rec === 'object') {
+      const ts = Number(rec.updatedAt || 0);
+      if (!bestLedger || ts > bestLedger.updatedAt) {
+        bestLedger = {
+          balance: sanitizeServerIdrAmount(rec.balance),
+          updatedAt: ts,
+          lastSource: rec.lastSource,
+          key: lk
+        };
+      }
+    }
+  });
+  if (bestLedger) {
+    return {
+      balance: bestLedger.balance,
+      updatedAt: bestLedger.updatedAt,
+      lastSource: bestLedger.lastSource,
+      hasLedgerRecord: true,
+      matchedKey: bestLedger.key
+    };
+  }
+  // Legacy fallback: scan serverAccountBalances across all networks for linked variants
+  let legacyBest = 0;
+  let legacyFound = false;
+  let legacyKey = String(walletAddress || '').trim().toLowerCase();
+  Object.entries(serverAccountBalances || {}).forEach(([k, netTree]) => {
+    if (!lowerSet.has(k.toLowerCase()) || !netTree || typeof netTree !== 'object') return;
+    Object.values(netTree as Record<string, any>).forEach((tokMap) => {
+      if (!tokMap || typeof tokMap !== 'object') return;
+      Object.entries(tokMap as Record<string, any>).forEach(([sym, val]) => {
+        if (String(sym || '').toUpperCase().trim() === 'IDR') {
+          legacyFound = true;
+          const n = sanitizeServerIdrAmount(val);
+          if (n > legacyBest) {
+            legacyBest = n;
+            legacyKey = k.toLowerCase();
+          }
+        }
+      });
+    });
+  });
+  return {
+    balance: legacyBest,
+    updatedAt: 0,
+    hasLedgerRecord: legacyFound,
+    matchedKey: legacyKey
+  };
+}
+
+function setServerOffChainIdr(
+  walletAddress: string,
+  balance: number,
+  updatedAt: number,
+  lastSource: string,
+  extraVariants?: any
+): { formatted: string; ledgerPatch: Record<string, { balance: number; updatedAt: number; lastSource: string }> } {
+  const cleanBal = sanitizeServerIdrAmount(balance);
+  const formatted = String(cleanBal);
+  const ts = Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : Date.now();
+  const lowerSet = collectLowerAddressSet(walletAddress, extraVariants);
+  const ledgerPatch: Record<string, { balance: number; updatedAt: number; lastSource: string }> = {};
+  const entry = { balance: cleanBal, updatedAt: ts, lastSource };
+  lowerSet.forEach((lk) => {
+    serverOffChainIdrLedger[lk] = entry;
+    ledgerPatch[lk] = entry;
+  });
+
+  // Mirror cleanly ONLY into base-mainnet.IDR and remove duplicate ghost IDR from other networks for the same wallet
+  const nextMap = { ...serverAccountBalances };
+  const rawMatchKeys = new Set<string>();
+  const cleanAddr = String(walletAddress || '').trim();
+  if (cleanAddr && !isGenericAccountBalanceKey(cleanAddr)) {
+    rawMatchKeys.add(cleanAddr);
+    rawMatchKeys.add(cleanAddr.toLowerCase());
+  }
+  if (Array.isArray(extraVariants)) {
+    extraVariants.slice(0, 12).forEach((v) => {
+      const s = String(v || '').trim();
+      if (s && !isGenericAccountBalanceKey(s) && s.length >= 10) {
+        rawMatchKeys.add(s);
+        rawMatchKeys.add(s.toLowerCase());
+      }
+    });
+  }
+  Object.keys(nextMap).forEach((k) => {
+    if (lowerSet.has(k.toLowerCase())) rawMatchKeys.add(k);
+  });
+
+  rawMatchKeys.forEach((mk) => {
+    if (isGenericAccountBalanceKey(mk)) return;
+    const accObj = nextMap[mk] && typeof nextMap[mk] === 'object' ? { ...nextMap[mk] } : {};
+    // Strip ghost IDR from non-canonical networks
+    Object.keys(accObj).forEach((netKey) => {
+      const normN = normalizeServerGameNetworkId(netKey);
+      if (normN === 'base-mainnet') return;
+      const tokObj = accObj[netKey];
+      if (!tokObj || typeof tokObj !== 'object') return;
+      const cleanedTok = { ...tokObj };
+      let removed = false;
+      Object.keys(cleanedTok).forEach((sk) => {
+        if (sk.toUpperCase().trim() === 'IDR') {
+          delete cleanedTok[sk];
+          removed = true;
+        }
+      });
+      if (removed) {
+        if (Object.keys(cleanedTok).length > 0) accObj[netKey] = cleanedTok;
+        else delete accObj[netKey];
+      }
+    });
+    const baseObj = accObj['base-mainnet'] && typeof accObj['base-mainnet'] === 'object' ? { ...accObj['base-mainnet'] } : {};
+    Object.keys(baseObj).forEach((sk) => {
+      if (sk !== 'IDR' && sk.toUpperCase().trim() === 'IDR') delete baseObj[sk];
+    });
+    baseObj['IDR'] = formatted;
+    accObj['base-mainnet'] = baseObj;
+    nextMap[mk] = accObj;
+  });
+  serverAccountBalances = sanitizeAccountBalances(nextMap);
+  setServerBalanceMeta(cleanAddr, 'base-mainnet', 'IDR', ts, formatted, lastSource);
+  return { formatted, ledgerPatch };
+}
+
+function getScopedServerOffChainIdr(allowedLowerAddrs: Set<string>): Record<string, { balance: number; updatedAt: number; lastSource?: string }> {
+  const out: Record<string, { balance: number; updatedAt: number; lastSource?: string }> = {};
+  Object.entries(serverOffChainIdrLedger || {}).forEach(([k, v]) => {
+    if (allowedLowerAddrs.has(k.toLowerCase()) && v && typeof v === 'object') {
+      out[k] = v;
+    }
+  });
+  return out;
+}
+
+function mergeIncomingOffChainIdrSafely(
+  incoming: any,
+  fallbackSource: string = 'cloud_sync'
+): boolean {
+  if (!incoming || typeof incoming !== 'object') return false;
+  let changed = false;
+  Object.entries(incoming).forEach(([rawKey, rawRec]: [string, any]) => {
+    const lk = String(rawKey || '').trim().toLowerCase();
+    if (!lk || isGenericAccountBalanceKey(lk) || !rawRec || typeof rawRec !== 'object') return;
+    const incTs = Number(rawRec.updatedAt || 0);
+    if (!Number.isFinite(incTs) || incTs <= 0) return;
+    if (serverBalanceResetEpoch > 0 && incTs < serverBalanceResetEpoch) return;
+    const existing = serverOffChainIdrLedger?.[lk];
+    if (existing && incTs <= Number(existing.updatedAt || 0)) return;
+    const bal = sanitizeServerIdrAmount(rawRec.balance);
+    const src = typeof rawRec.lastSource === 'string' && rawRec.lastSource ? rawRec.lastSource : fallbackSource;
+    serverOffChainIdrLedger[lk] = { balance: bal, updatedAt: incTs, lastSource: src };
+    changed = true;
+  });
+  return changed;
 }
 
 const INITIAL_VERIFIED_MERCHANTS = [
@@ -2607,6 +2791,9 @@ function getServerWalletBalance(walletAddress: string, networkId: string, symbol
   const cleanAddr = String(walletAddress || '').trim();
   if (!cleanAddr) return 0;
   const sym = String(symbol || 'IDR').toUpperCase().trim();
+  if (sym === 'IDR') {
+    return resolveServerIdrBalanceInfo(cleanAddr).balance;
+  }
   const net = String(networkId || 'base-mainnet').trim() || 'base-mainnet';
   const keys = new Set<string>([cleanAddr, cleanAddr.toLowerCase()]);
   Object.keys(serverAccountBalances || {}).forEach((k) => {
@@ -3824,6 +4011,9 @@ async function syncFromCloudFirestore() {
             val.balanceMeta,
             'cloud_dev_control'
           );
+          if (val.offChainIdr && typeof val.offChainIdr === 'object') {
+            mergeIncomingOffChainIdrSafely(val.offChainIdr, 'cloud_dev_control');
+          }
           serverSectionTimestamps.accountBalances = safeSnapTs(incomingSecTs.accountBalances);
           changed = true;
         }
@@ -3988,6 +4178,9 @@ async function syncFromCloudFirestore() {
             (payload as any)?.balanceMeta,
             'cloud_balances'
           );
+          if ((payload as any)?.offChainIdr && typeof (payload as any).offChainIdr === 'object') {
+            mergeIncomingOffChainIdrSafely((payload as any).offChainIdr, 'cloud_balances');
+          }
           changed = true;
         } else if (field === 'customFuturesPairs' && Array.isArray(val)) {
           if (Array.isArray((payload as any)?.deletedSymbols)) {
@@ -4114,6 +4307,9 @@ function loadDatabase() {
         }
         if (parsed.accountBalances && typeof parsed.accountBalances === 'object') {
           serverAccountBalances = sanitizeAccountBalances(parsed.accountBalances);
+        }
+        if (parsed.offChainIdrLedger && typeof parsed.offChainIdrLedger === 'object') {
+          mergeIncomingOffChainIdrSafely(parsed.offChainIdrLedger, 'disk_load');
         }
         if (parsed.balanceMeta && typeof parsed.balanceMeta === 'object') {
           serverBalanceMeta = parsed.balanceMeta;
@@ -4469,6 +4665,7 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
       customFuturesPairs: serverCustomFuturesPairs,
       deletedFuturesPairSymbols: serverDeletedFuturesPairSymbols,
       accountBalances: serverAccountBalances,
+      offChainIdrLedger: serverOffChainIdrLedger,
       balanceMeta: serverBalanceMeta,
       balanceResetEpoch: serverBalanceResetEpoch,
       settlementTransactions: serverSettlementTransactions.slice(0, 2000),
@@ -6525,6 +6722,7 @@ async function startServer() {
         depositOrders: serverDepositOrders,
         withdrawalOrders: serverWithdrawalOrders,
         accountBalances: serverAccountBalances,
+        offChainIdr: serverOffChainIdrLedger,
         balanceMeta: serverBalanceMeta
       } : {}),
       balanceResetEpoch: serverBalanceResetEpoch,
@@ -6992,6 +7190,16 @@ async function startServer() {
     if (Number(req.body?.balanceResetEpoch || 0) > serverBalanceResetEpoch) {
       serverBalanceResetEpoch = Number(req.body.balanceResetEpoch);
       serverGameOffsets = {};
+      if (req.body?.accountBalancesReplaceAll === true && !req.body?.offChainIdr) {
+        serverOffChainIdrLedger = {};
+      }
+    }
+    if (req.body?.offChainIdr && typeof req.body.offChainIdr === 'object') {
+      if (req.body?.accountBalancesReplaceAll === true) {
+        serverOffChainIdrLedger = {};
+      }
+      mergeIncomingOffChainIdrSafely(req.body.offChainIdr, 'admin_config');
+      markSectionUpdated('accountBalances', nowTs);
     }
     if (accountBalances && typeof accountBalances === 'object') {
       if (req.body?.accountBalancesReplaceAll === true) {
@@ -7677,7 +7885,7 @@ async function startServer() {
 
   // Sync per-address on-chain game delta (real-time bet deduction / payout offset)
   app.post('/api/wallet/game-delta', (req, res) => {
-    const { address, opId, deltas } = req.body || {};
+    const { address, addressVariants, opId, deltas } = req.body || {};
     const cleanAddr = typeof address === 'string' ? address.trim() : '';
     const cleanOpId = typeof opId === 'string' ? opId.trim().slice(0, 120) : '';
     if (!cleanAddr || cleanAddr.length < 10 || !cleanOpId || !Array.isArray(deltas) || deltas.length === 0) {
@@ -7689,9 +7897,10 @@ async function startServer() {
 
     const now = Date.now();
     const lowerAddr = cleanAddr.toLowerCase();
+    const allowedAddrSet = collectLowerAddressSet(cleanAddr, addressVariants);
     const matchingBalKeys = new Set<string>();
     Object.keys(serverAccountBalances || {}).forEach((k) => {
-      if (k.toLowerCase() === lowerAddr) {
+      if (allowedAddrSet.has(k.toLowerCase())) {
         matchingBalKeys.add(k);
       }
     });
@@ -7710,6 +7919,7 @@ async function startServer() {
 
     let appliedCount = 0;
     let updatedAccountBalances = false;
+    let idrLedgerMissingOnServer = false;
     const nextBalancesMap = { ...serverAccountBalances };
 
     for (const item of deltas.slice(0, 20)) {
@@ -7725,17 +7935,37 @@ async function startServer() {
       ) {
         continue;
       }
-      if (sym !== 'IDR') {
-        applyServerGameOffsetDelta(cleanAddr, net, sym, deltaAmount, now);
+
+      // Dedicated Off-Chain IDR Ledger path (completely separated from on-chain tokens & RPC offsets)
+      if (sym === 'IDR') {
+        const idrInfo = resolveServerIdrBalanceInfo(cleanAddr, addressVariants);
+        // CRITICAL: If server has NO IDR record at all for this wallet (e.g. Admin inject lives in Cloud Firestore
+        // on another instance/replica), NEVER clamp `0 - bet = 0` and overwrite the user's real injected IDR!
+        if (!idrInfo.hasLedgerRecord && deltaAmount < 0) {
+          idrLedgerMissingOnServer = true;
+          continue;
+        }
+        const nextIdr = Math.max(0, Math.round(idrInfo.balance + deltaAmount));
+        setServerOffChainIdr(cleanAddr, nextIdr, now, 'game_delta', addressVariants);
+        // Keep local nextBalancesMap reference synchronized
+        Object.keys(serverAccountBalances).forEach((k) => {
+          if (allowedAddrSet.has(k.toLowerCase())) {
+            nextBalancesMap[k] = serverAccountBalances[k];
+          }
+        });
+        updatedAccountBalances = true;
+        appliedCount++;
+        continue;
       }
 
-      // Keep existing serverAccountBalances entries (and IDR ledger entries) in sync with game wagers/payouts
-      // so /api/config, /api/balances, and /api/admin/players never revert to stale pre-bet amounts.
+      // On-chain crypto token path (RPC offset + optional accountBalances mirror)
+      applyServerGameOffsetDelta(cleanAddr, net, sym, deltaAmount, now);
+
       const hasExistingEntry = Array.from(matchingBalKeys).some((k) => {
         const netObj = nextBalancesMap?.[k]?.[net];
         return Boolean(netObj && Object.keys(netObj).some(sk => sk.toUpperCase() === sym));
       });
-      if (hasExistingEntry || sym === 'IDR') {
+      if (hasExistingEntry) {
         let basePrev = 0;
         matchingBalKeys.forEach((k) => {
           const netObj = nextBalancesMap?.[k]?.[net];
@@ -7766,40 +7996,6 @@ async function startServer() {
           updatedAccountBalances = true;
         });
         setServerBalanceMeta(cleanAddr, net, sym, now, nextStr, 'game_delta');
-
-        // For IDR debits that exceed the single target network, drain any remaining IDR across other networks of this SAME address so zero ghost IDR survives
-        if (sym === 'IDR' && deltaAmount < 0 && Math.abs(deltaAmount) > basePrev) {
-          let extraToDrain = Math.abs(deltaAmount) - basePrev;
-          matchingBalKeys.forEach((k) => {
-            if (isGenericAccountBalanceKey(k) || extraToDrain <= 0) return;
-            const accObj = nextBalancesMap[k] && typeof nextBalancesMap[k] === 'object' ? { ...nextBalancesMap[k] } : {};
-            Object.keys(accObj).forEach((otherNet) => {
-              if (extraToDrain <= 0 || normalizeServerGameNetworkId(otherNet) === net) return;
-              const otherNetObj = accObj[otherNet];
-              if (!otherNetObj || typeof otherNetObj !== 'object') return;
-              const idrKeys = Object.keys(otherNetObj).filter(sk => sk.toUpperCase() === 'IDR');
-              if (idrKeys.length === 0) return;
-              let otherPrev = 0;
-              idrKeys.forEach(sk => {
-                const v = parseFloat(String(otherNetObj[sk] ?? '0').replace(/,/g, ''));
-                if (Number.isFinite(v) && v > otherPrev) otherPrev = v;
-              });
-              if (otherPrev > 0) {
-                const take = Math.min(otherPrev, extraToDrain);
-                const otherNext = Math.max(0, otherPrev - take);
-                const otherNextStr = formatServerDeltaBal(otherNext, 'IDR');
-                const nextOtherNet = { ...otherNetObj };
-                idrKeys.forEach(sk => { if (sk !== 'IDR') delete nextOtherNet[sk]; });
-                nextOtherNet['IDR'] = otherNextStr;
-                accObj[otherNet] = nextOtherNet;
-                nextBalancesMap[k] = accObj;
-                setServerBalanceMeta(cleanAddr, otherNet, 'IDR', now, otherNextStr, 'game_delta');
-                extraToDrain = Math.max(0, extraToDrain - take);
-                updatedAccountBalances = true;
-              }
-            });
-          });
-        }
       }
 
       appliedCount++;
@@ -7818,18 +8014,19 @@ async function startServer() {
       saveDatabase(true, true);
     }
 
-    const allowedOut = new Set<string>([lowerAddr]);
     const matchedBalances: Record<string, any> = {};
     Object.entries(serverAccountBalances || {}).forEach(([k, v]) => {
-      if (allowedOut.has(k.toLowerCase())) matchedBalances[k] = v;
+      if (allowedAddrSet.has(k.toLowerCase())) matchedBalances[k] = v;
     });
 
     return res.json({
       success: true,
       appliedCount,
+      idrLedgerMissingOnServer,
       serverTime: now,
-      balances: matchedBalances,
-      balanceMeta: getScopedServerBalanceMeta(allowedOut),
+      balances: idrLedgerMissingOnServer ? {} : matchedBalances,
+      offChainIdr: idrLedgerMissingOnServer ? {} : getScopedServerOffChainIdr(allowedAddrSet),
+      balanceMeta: idrLedgerMissingOnServer ? {} : getScopedServerBalanceMeta(allowedAddrSet),
       gameOffsets: serverGameOffsets[lowerAddr] || {}
     });
   });
@@ -9227,6 +9424,7 @@ async function startServer() {
       return res.json({
         success: true,
         balances: serverAccountBalances,
+        offChainIdr: serverOffChainIdrLedger,
         balanceMeta: serverBalanceMeta,
         balanceResetEpoch: serverBalanceResetEpoch,
         gameOffsets: serverGameOffsets,
@@ -9238,6 +9436,7 @@ async function startServer() {
       return res.json({
         success: true,
         balances: {},
+        offChainIdr: {},
         balanceMeta: {},
         balanceResetEpoch: serverBalanceResetEpoch,
         gameOffsets: {},
@@ -9267,6 +9466,7 @@ async function startServer() {
     return res.json({
       success: true,
       balances: matchedEntries,
+      offChainIdr: getScopedServerOffChainIdr(allowedAddrs),
       balanceMeta: getScopedServerBalanceMeta(allowedAddrs),
       balanceResetEpoch: serverBalanceResetEpoch,
       gameOffsets: matchedOffsets,
@@ -9279,6 +9479,7 @@ async function startServer() {
     const rawTarget = String(req.body?.targetAddress || '').trim();
     const rawNet = String(req.body?.networkId || 'base-mainnet').trim() || 'base-mainnet';
     const upperSym = String(req.body?.tokenSymbol || '').toUpperCase().trim();
+    const addressVariants = Array.isArray(req.body?.addressVariants) ? req.body.addressVariants : [];
     const rawReason = String(req.body?.reason || '').trim();
     const settlementType = String(req.body?.settlementType || 'manual_adjust').trim();
     const refId = req.body?.refId ? String(req.body.refId).trim() : undefined;
@@ -9297,44 +9498,68 @@ async function startServer() {
     }
 
     const now = Date.now();
-    const prevBal = getServerWalletBalance(rawTarget, rawNet, upperSym);
-    const nextNum = hasExact && Number.isFinite(exactNum)
-      ? Math.max(0, exactNum)
-      : Math.max(0, prevBal + rawAmountChange);
-    const formattedNew =
-      upperSym === 'IDR'
-        ? String(Math.round(nextNum))
-        : nextNum < 1
+    const isOffChainIdr = upperSym === 'IDR';
+    const effectiveNet = isOffChainIdr ? 'base-mainnet' : rawNet;
+    const allowedManual = collectLowerAddressSet(rawTarget, addressVariants);
+
+    let prevBal = 0;
+    let nextNum = 0;
+    let formattedNew = '0';
+    let offChainIdrPatch: Record<string, { balance: number; updatedAt: number; lastSource: string }> | undefined;
+
+    if (isOffChainIdr) {
+      const idrInfo = resolveServerIdrBalanceInfo(rawTarget, addressVariants);
+      prevBal = idrInfo.balance;
+      nextNum = hasExact && Number.isFinite(exactNum)
+        ? Math.max(0, Math.round(exactNum))
+        : Math.max(0, Math.round(prevBal + rawAmountChange));
+      const writeRes = setServerOffChainIdr(
+        rawTarget,
+        nextNum,
+        now,
+        settlementType || 'admin_inject',
+        addressVariants
+      );
+      formattedNew = writeRes.formatted;
+      offChainIdrPatch = writeRes.ledgerPatch;
+    } else {
+      prevBal = getServerWalletBalance(rawTarget, rawNet, upperSym);
+      nextNum = hasExact && Number.isFinite(exactNum)
+        ? Math.max(0, exactNum)
+        : Math.max(0, prevBal + rawAmountChange);
+      formattedNew = nextNum < 1
         ? nextNum.toFixed(6).replace(/\.?0+$/, '') || '0'
         : nextNum.toFixed(4).replace(/\.?0+$/, '') || '0';
 
-    const matchingKeys = new Set<string>([rawTarget, rawTarget.toLowerCase()]);
-    Object.keys(serverAccountBalances || {}).forEach((k) => {
-      if (k.toLowerCase() === rawTarget.toLowerCase()) matchingKeys.add(k);
-    });
-
-    const nextMap = { ...serverAccountBalances };
-    matchingKeys.forEach((k) => {
-      const accObj = nextMap[k] && typeof nextMap[k] === 'object' ? { ...nextMap[k] } : {};
-      const netObj = accObj[rawNet] && typeof accObj[rawNet] === 'object' ? { ...accObj[rawNet] } : {};
-      Object.keys(netObj).forEach(existingSym => {
-        if (existingSym !== upperSym && existingSym.toUpperCase() === upperSym) {
-          delete netObj[existingSym];
-        }
+      const matchingKeys = new Set<string>([rawTarget, rawTarget.toLowerCase()]);
+      Object.keys(serverAccountBalances || {}).forEach((k) => {
+        if (k.toLowerCase() === rawTarget.toLowerCase()) matchingKeys.add(k);
       });
-      netObj[upperSym] = formattedNew;
-      accObj[rawNet] = netObj;
-      nextMap[k] = accObj;
-    });
-    serverAccountBalances = sanitizeAccountBalances(nextMap);
-    setServerBalanceMeta(rawTarget, rawNet, upperSym, now, formattedNew, settlementType || 'admin_inject');
+
+      const nextMap = { ...serverAccountBalances };
+      matchingKeys.forEach((k) => {
+        const accObj = nextMap[k] && typeof nextMap[k] === 'object' ? { ...nextMap[k] } : {};
+        const netObj = accObj[rawNet] && typeof accObj[rawNet] === 'object' ? { ...accObj[rawNet] } : {};
+        Object.keys(netObj).forEach(existingSym => {
+          if (existingSym !== upperSym && existingSym.toUpperCase() === upperSym) {
+            delete netObj[existingSym];
+          }
+        });
+        netObj[upperSym] = formattedNew;
+        accObj[rawNet] = netObj;
+        nextMap[k] = accObj;
+      });
+      serverAccountBalances = sanitizeAccountBalances(nextMap);
+      setServerBalanceMeta(rawTarget, rawNet, upperSym, now, formattedNew, settlementType || 'admin_inject');
+    }
+
     markSectionUpdated('accountBalances', now);
 
     const incomingTx = req.body?.txRecord && typeof req.body.txRecord === 'object' ? req.body.txRecord : null;
     const effectiveChange = hasExact && Number.isFinite(exactNum) && !Number.isFinite(rawAmountChange)
       ? nextNum - prevBal
       : rawAmountChange;
-    const displayAmtChange = upperSym === 'IDR' ? Math.round(effectiveChange) : effectiveChange;
+    const displayAmtChange = isOffChainIdr ? Math.round(effectiveChange) : effectiveChange;
     const refCode = String(incomingTx?.hash || refId || `SETT-${now.toString(36).toUpperCase()}`);
     const txRecord = {
       id: String(incomingTx?.id || `tx_${now}_${Math.random().toString(36).slice(2, 6)}`),
@@ -9347,7 +9572,7 @@ async function startServer() {
       type: 'receive',
       status: 'confirmed',
       timestamp: Number(incomingTx?.timestamp || now),
-      networkId: rawNet,
+      networkId: effectiveNet,
       isOnChain: false,
       settlementType,
       orderId: refId || incomingTx?.orderId,
@@ -9371,19 +9596,19 @@ async function startServer() {
     const firestoreSynced = await flushCloudSaveNow(5000);
 
     const matchedEntry: Record<string, any> = {};
-    matchingKeys.forEach((k) => {
-      if (serverAccountBalances[k]) matchedEntry[k] = serverAccountBalances[k];
+    Object.entries(serverAccountBalances || {}).forEach(([k, v]) => {
+      if (allowedManual.has(k.toLowerCase())) matchedEntry[k] = v;
     });
 
-    const allowedManual = new Set<string>([rawTarget.toLowerCase()]);
     return res.json({
       success: true,
       targetAddress: rawTarget,
-      networkId: rawNet,
+      networkId: effectiveNet,
       tokenSymbol: upperSym,
       previousBalance: prevBal,
       newBalance: formattedNew,
       balances: matchedEntry,
+      ...(offChainIdrPatch ? { offChainIdr: offChainIdrPatch } : {}),
       balanceMeta: getScopedServerBalanceMeta(allowedManual),
       txRecord,
       updatedAt: now,
@@ -9420,6 +9645,7 @@ async function startServer() {
 
     if (mode === 'all') {
       serverAccountBalances = {};
+      serverOffChainIdrLedger = {};
       serverBalanceMeta = {};
       serverGameOffsets = {};
       serverBalanceResetEpoch = now;
@@ -9438,10 +9664,24 @@ async function startServer() {
         }
         delete serverAccountBalances[k];
       });
+      targetAddrSet.forEach((lowerA) => {
+        serverOffChainIdrLedger[lowerA] = { balance: 0, updatedAt: now, lastSource: 'admin_purge' };
+      });
       Object.keys(serverGameOffsets).forEach((k) => {
         if (targetAddrSet.has(k.toLowerCase())) delete serverGameOffsets[k];
       });
     } else if (mode === 'asset' && targetSym) {
+      if (targetSym === 'IDR') {
+        if (targetAddrSet.size === 0) {
+          Object.keys(serverOffChainIdrLedger).forEach((lk) => {
+            serverOffChainIdrLedger[lk] = { balance: 0, updatedAt: now, lastSource: 'admin_purge' };
+          });
+        } else {
+          targetAddrSet.forEach((lk) => {
+            serverOffChainIdrLedger[lk] = { balance: 0, updatedAt: now, lastSource: 'admin_purge' };
+          });
+        }
+      }
       const nextBalances: Record<string, any> = {};
       Object.entries(serverAccountBalances || {}).forEach(([k, netMap]) => {
         const matchAddr = targetAddrSet.size === 0 || targetAddrSet.has(k.toLowerCase());
@@ -9449,7 +9689,7 @@ async function startServer() {
         const nextNetMap: Record<string, any> = {};
         Object.entries(netMap as Record<string, any>).forEach(([nKey, tokMap]) => {
           const normN = normalizeServerGameNetworkId(nKey);
-          const matchNet = !targetNet || normN === targetNet;
+          const matchNet = targetSym === 'IDR' ? true : (!targetNet || normN === targetNet);
           if (!tokMap || typeof tokMap !== 'object') return;
           const nextTokMap: Record<string, any> = {};
           Object.entries(tokMap as Record<string, any>).forEach(([sKey, v]) => {
@@ -9499,6 +9739,7 @@ async function startServer() {
       success: true,
       mode,
       balances: serverAccountBalances,
+      offChainIdr: serverOffChainIdrLedger,
       balanceMeta: serverBalanceMeta,
       gameOffsets: serverGameOffsets,
       balanceResetEpoch: serverBalanceResetEpoch,

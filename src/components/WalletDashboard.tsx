@@ -26,6 +26,7 @@ import { getActiveSolanaNode, getAllSolanaNodes } from '../services/solana';
 import { deriveTronAddress } from '../services/crypto';
 import { LivePriceFlash } from './LivePriceFlash';
 import { calculateSecurityHealthScore, getAiGuardianUserPolicy } from '../services/aiGuardianService';
+import { OFFCHAIN_IDR_UPDATED_EVENT } from '../services/offChainIdrService';
 
 interface WalletDashboardProps {
   onOpenSend: (token?: Token) => void;
@@ -72,7 +73,8 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
     convertCurrency,
     currencySymbol,
     refreshBalances,
-    getAccountBalances,
+    getOffChainIdrBalance,
+    offChainIdrVersion,
     qrisConfig,
     t,
     settings,
@@ -84,44 +86,28 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
   const [idrTick, setIdrTick] = useState(0);
 
   useEffect(() => {
-    const onBalUpdate = () => setIdrTick(v => v + 1);
-    window.addEventListener('baserocky_balances_updated', onBalUpdate);
-    window.addEventListener('storage', onBalUpdate);
+    const onOffChainIdrUpdate = () => setIdrTick(v => v + 1);
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === 'baserocky_offchain_idr_v1') {
+        setIdrTick(v => v + 1);
+      }
+    };
+    window.addEventListener(OFFCHAIN_IDR_UPDATED_EVENT, onOffChainIdrUpdate);
+    window.addEventListener('storage', onStorage);
     return () => {
-      window.removeEventListener('baserocky_balances_updated', onBalUpdate);
-      window.removeEventListener('storage', onBalUpdate);
+      window.removeEventListener(OFFCHAIN_IDR_UPDATED_EVENT, onOffChainIdrUpdate);
+      window.removeEventListener('storage', onStorage);
     };
   }, []);
 
   const idrRate = Number(qrisConfig?.exchangeRateIdrPerUsd) > 0 ? Number(qrisConfig.exchangeRateIdrPerUsd) : 16350;
 
+  // Off-Chain IDR is completely isolated from on-chain networks (Base/Solana/ETH/BSC/TRON)
   const idrWalletBalance = useMemo(() => {
     const addr = activeAccount?.address || activeAccountId || '';
     if (!addr) return 0;
-    const candidates: NetworkId[] = Array.from(
-      new Set<NetworkId>([
-        'base-mainnet',
-        ...(settings.activeNetworkId !== 'all' ? [settings.activeNetworkId] : []),
-        'ethereum',
-        'bsc',
-        'solana',
-        'tron'
-      ])
-    );
-    let best = 0;
-    candidates.forEach(netId => {
-      const map = getAccountBalances(addr, netId);
-      const raw = map['IDR'] ?? map['idr'];
-      const parsed = parseFloat(String(raw || '0').replace(/,/g, ''));
-      if (Number.isFinite(parsed) && parsed > best) best = parsed;
-    });
-    const tokMatch = (tokens || []).find(tok => tok?.symbol?.toUpperCase() === 'IDR');
-    if (tokMatch) {
-      const parsedTok = parseFloat(String(tokMatch.balance || '0').replace(/,/g, ''));
-      if (Number.isFinite(parsedTok) && parsedTok > best) best = parsedTok;
-    }
-    return best;
-  }, [activeAccount?.address, activeAccountId, settings.activeNetworkId, getAccountBalances, tokens, idrTick]);
+    return getOffChainIdrBalance(addr);
+  }, [activeAccount?.address, activeAccountId, getOffChainIdrBalance, offChainIdrVersion, idrTick]);
 
   const idrBalanceUsd = idrRate > 0 ? idrWalletBalance / idrRate : 0;
 

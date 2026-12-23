@@ -183,6 +183,7 @@ import {
 import {
   subscribeToDeveloperControl,
   broadcastDeveloperControlGlobally,
+  saveOffChainIdrEntryToFirestore,
   robustJsonParse,
   STORAGE_ACTIVE_PRESALE_ID_KEY,
   STORAGE_TOKEN_CREATION_FEES_KEY,
@@ -259,6 +260,14 @@ import {
   AppliedAssetDeltaItem,
   GameTreasurySettlementFnParams
 } from '../services/gameWalletBridge';
+import {
+  getOffChainIdrBalance as readOffChainIdrBalanceRaw,
+  setOffChainIdrBalance,
+  mergeIncomingOffChainIdrLedger,
+  resolveOffChainIdrRawAddressVariants,
+  OFFCHAIN_IDR_UPDATED_EVENT,
+  type OffChainIdrLedgerMap
+} from '../services/offChainIdrService';
 
 function getActiveWalletAddressHint(): string {
   if (typeof window === 'undefined') return '';
@@ -888,6 +897,8 @@ interface WalletContextType {
   verifyWalletPin: (pin: string) => Promise<boolean>;
   refreshBalances: (forceRefresh?: boolean, targetAddress?: string, targetNetworkId?: NetworkId) => Promise<void>;
   getAccountBalances: (accAddressKey: string, networkId: NetworkId) => Record<string, string>;
+  getOffChainIdrBalance: (accAddressKey?: string) => number;
+  offChainIdrVersion: number;
   saveAccountTokenBalance: (accAddressKey: string, networkId: NetworkId, tokenSymbol: string, balanceStr: string, broadcast?: boolean) => void;
   getFeeData: () => Promise<OnChainFeeData>;
   web3Connection: Web3ConnectedState;
@@ -985,6 +996,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [activeNetworkId, setActiveNetworkId] = useState<NetworkId>('ethereum');
   const [tokens, setTokens] = useState<Token[]>(DEFAULT_TOKENS['ethereum']);
   const [balanceSyncVersion, setBalanceSyncVersion] = useState<number>(0);
+  const [offChainIdrVersion, setOffChainIdrVersion] = useState<number>(0);
   const [customNetworks, setCustomNetworks] = useState<NetworkConfig[]>(getCustomNetworks());
   const [livePrices, setLivePrices] = useState<Record<string, LivePriceData>>(() => getLivePricesSnapshot());
   const [customTokens, setCustomTokens] = useState<Token[]>(() => {
@@ -2795,6 +2807,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             if (Number(data.balanceResetEpoch || 0) > 0) {
               applyBalanceResetEpochIfNewer(Number(data.balanceResetEpoch));
             }
+            if (data.offChainIdr && typeof data.offChainIdr === 'object') {
+              mergeIncomingOffChainIdrLedger(data.offChainIdr, Number(data.balanceResetEpoch || 0) || undefined);
+            }
             if (data.accountBalances && typeof data.accountBalances === 'object') {
               try {
                 localStorage.removeItem('baserocky_account_balances_v2');
@@ -3018,6 +3033,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (Number(latest.balanceResetEpoch || 0) > 0) {
           applyBalanceResetEpochIfNewer(Number(latest.balanceResetEpoch));
         }
+        if (latest.offChainIdr && typeof latest.offChainIdr === 'object') {
+          mergeIncomingOffChainIdrLedger(latest.offChainIdr, Number(latest.balanceResetEpoch || 0) || undefined);
+        }
         if (latest.accountBalances && typeof latest.accountBalances === 'object') {
           try {
             localStorage.removeItem('baserocky_account_balances_v2');
@@ -3240,6 +3258,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   }
                   if (Number(data.balanceResetEpoch || 0) > 0) {
                     applyBalanceResetEpochIfNewer(Number(data.balanceResetEpoch));
+                  }
+                  if (data.offChainIdr && typeof data.offChainIdr === 'object') {
+                    mergeIncomingOffChainIdrLedger(data.offChainIdr, Number(data.balanceResetEpoch || 0) || undefined);
                   }
                   if (data.accountBalances && typeof data.accountBalances === 'object') {
                     try {
@@ -3924,6 +3945,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     if (Number(cfgData.balanceResetEpoch || 0) > 0) {
                       applyBalanceResetEpochIfNewer(Number(cfgData.balanceResetEpoch));
                     }
+                    if (cfgData.offChainIdr && typeof cfgData.offChainIdr === 'object') {
+                      mergeIncomingOffChainIdrLedger(cfgData.offChainIdr, Number(cfgData.balanceResetEpoch || 0) || undefined);
+                    }
                     if (cfgData.accountBalances && typeof cfgData.accountBalances === 'object') {
                       try {
                         localStorage.removeItem('baserocky_account_balances_v2');
@@ -4404,6 +4428,19 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         effectiveKey = matchedGeneric.address;
       }
 
+      if (tokenSymbol.toUpperCase() === 'IDR') {
+        const numericIdr = Math.max(0, Math.round(parseFloat(String(balanceStr || '0').replace(/,/g, '')) || 0));
+        setOffChainIdrBalance({
+          address: effectiveKey,
+          balance: numericIdr,
+          lastSource: 'wallet_save_account_balance',
+          mirrorLegacy: true,
+          emitEvent: true
+        });
+        setOffChainIdrVersion(v => v + 1);
+        return;
+      }
+
       const raw = localStorage.getItem(STORAGE_BALANCES_KEY);
       let parsed: any = {};
       try {
@@ -4772,35 +4809,30 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return acc + (isNaN(balNum) ? 0 : balNum * liveP);
   }, 0);
 
+  const getOffChainIdrBalance = useCallback((accAddressKey?: string): number => {
+    const addr = accAddressKey || activeAccount?.address || '';
+    if (!addr) return 0;
+    return readOffChainIdrBalanceRaw(addr);
+  }, [activeAccount?.address, offChainIdrVersion]);
+
   const idrBalanceUsdForTotal = useMemo(() => {
     const hasIdrInTokens = (tokens || []).some(t => t?.symbol?.toUpperCase() === 'IDR');
     if (hasIdrInTokens) return 0;
-    const addr = activeAccount?.address || activeAccountId || '';
+    const addr = activeAccount?.address || '';
     if (!addr) return 0;
-    const candidates: NetworkId[] = Array.from(
-      new Set<NetworkId>([
-        'base-mainnet',
-        ...(activeNetworkId !== 'all' ? [activeNetworkId] : []),
-        'ethereum',
-        'bsc',
-        'solana',
-        'tron'
-      ])
-    );
-    let maxIdr = 0;
-    candidates.forEach(netId => {
-      const map = getAccountBalances(addr, netId);
-      const val = parseFloat(String(map['IDR'] ?? map['idr'] ?? '0').replace(/,/g, ''));
-      if (Number.isFinite(val) && val > maxIdr) maxIdr = val;
-    });
+    const idrBal = readOffChainIdrBalanceRaw(addr);
     const rate = Number(qrisConfig?.exchangeRateIdrPerUsd) > 0 ? Number(qrisConfig.exchangeRateIdrPerUsd) : 16350;
-    return maxIdr > 0 ? maxIdr / rate : 0;
-  }, [tokens, activeAccount?.address, activeAccountId, activeNetworkId, getAccountBalances, qrisConfig?.exchangeRateIdrPerUsd, balanceSyncVersion]);
+    return idrBal > 0 ? idrBal / rate : 0;
+  }, [tokens, activeAccount?.address, qrisConfig?.exchangeRateIdrPerUsd, offChainIdrVersion, balanceSyncVersion]);
 
   const totalPortfolioUsd = cryptoPortfolioUsd + idrBalanceUsdForTotal;
 
   // Synchronize in-memory tokens and transactions state when external services (e.g. trading bot) update storage
   useEffect(() => {
+    const handleOffChainIdrUpdated = () => {
+      setOffChainIdrVersion(v => v + 1);
+    };
+
     const handleBalancesUpdated = (e: any) => {
       setBalanceSyncVersion(v => v + 1);
       const detail = e.detail;
@@ -4809,6 +4841,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return;
       }
       if (detail.source === 'server_sync') {
+        return;
+      }
+      // Off-chain IDR updates are completely decoupled from on-chain RPC refreshes (prevents flicker storms)
+      if (detail.source === 'offchain_idr') {
+        setOffChainIdrVersion(v => v + 1);
         return;
       }
       const vaultAccounts = encryptedVault?.accounts || [];
@@ -4853,26 +4890,35 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const handleGameDeltaServerSynced = (ev: Event) => {
       try {
         const detail = (ev as CustomEvent)?.detail;
-        if (!detail || !detail.balances || typeof detail.balances !== 'object') return;
-        if (Object.keys(detail.balances).length === 0) return;
+        if (!detail) return;
+        // CRITICAL: Never mirror a fabricated IDR=0 to Firestore when the server lacked an IDR ledger entry
+        if (detail.idrLedgerMissingOnServer) return;
+        if (detail.offChainIdr && typeof detail.offChainIdr === 'object') {
+          mergeIncomingOffChainIdrLedger(detail.offChainIdr);
+        }
         if (detail.balanceMeta && typeof detail.balanceMeta === 'object') {
           mergeServerBalanceMeta(detail.balanceMeta);
         }
+        if (!detail.balances || typeof detail.balances !== 'object') return;
+        if (Object.keys(detail.balances).length === 0) return;
         // Mirror authoritative server game debit/payout straight to Firestore when Admin is playing,
         // so system_config/account_balances never retains stale pre-bet IDR balances.
         if (isAdminSessionActiveSync()) {
           broadcastDeveloperControlGlobally({
             accountBalances: detail.balances,
+            ...(detail.offChainIdr && typeof detail.offChainIdr === 'object' ? { offChainIdr: detail.offChainIdr } : {}),
             ...(detail.balanceMeta ? { balanceMeta: detail.balanceMeta } : {})
           }).catch(() => {});
         }
       } catch {}
     };
 
+    window.addEventListener(OFFCHAIN_IDR_UPDATED_EVENT, handleOffChainIdrUpdated);
     window.addEventListener('baserocky_balances_updated', handleBalancesUpdated);
     window.addEventListener('baserocky_transactions_updated', handleTxsUpdated);
     window.addEventListener(GAME_DELTA_SERVER_SYNCED_EVENT, handleGameDeltaServerSynced);
     return () => {
+      window.removeEventListener(OFFCHAIN_IDR_UPDATED_EVENT, handleOffChainIdrUpdated);
       window.removeEventListener('baserocky_balances_updated', handleBalancesUpdated);
       window.removeEventListener('baserocky_transactions_updated', handleTxsUpdated);
       window.removeEventListener(GAME_DELTA_SERVER_SYNCED_EVENT, handleGameDeltaServerSynced);
@@ -7530,29 +7576,38 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const isId = getStoredAppLanguage() === 'id';
     balanceMutationEpochRef.current += 1;
     const normTarget = ethers.isAddress(targetAddress) ? ethers.getAddress(targetAddress) : String(targetAddress || '').trim();
-    const normNet = normalizeNetworkId(networkId);
-    const upperSym = tokenSymbol.toUpperCase();
+    const upperSym = tokenSymbol.toUpperCase().trim();
+    const isOffChainIdr = upperSym === 'IDR';
+    const normNet = isOffChainIdr ? 'base-mainnet' : normalizeNetworkId(networkId);
+    const idrAddrVariants = isOffChainIdr ? resolveOffChainIdrRawAddressVariants(normTarget) : [];
     invalidateBalanceCache(normTarget);
     recordLocalBalanceMutationTs(normTarget);
-    const existingBalances = getAccountBalances(normTarget, networkId);
-    const hasStoredEntry = existingBalances[upperSym] !== undefined || existingBalances[tokenSymbol] !== undefined;
-    const storageVal = parseFloat(String(existingBalances[upperSym] || existingBalances[tokenSymbol] || '0').replace(/,/g, ''));
-    const tokMatch = tokens.find(
-      t => t.symbol.toUpperCase() === upperSym && normalizeNetworkId(t.networkId || activeNetworkId) === normNet
-    );
-    const tokMatchVal = tokMatch ? parseFloat(String(tokMatch.balance || '0').replace(/,/g, '')) : 0;
-    const currentVal =
-      Number.isFinite(storageVal) && (storageVal > 0 || hasStoredEntry)
-        ? storageVal
-        : Number.isFinite(tokMatchVal) && tokMatchVal > 0
-        ? tokMatchVal
-        : 0;
+
+    let currentVal = 0;
+    if (isOffChainIdr) {
+      currentVal = readOffChainIdrBalanceRaw(normTarget, idrAddrVariants);
+    } else {
+      const existingBalances = getAccountBalances(normTarget, networkId);
+      const hasStoredEntry = existingBalances[upperSym] !== undefined || existingBalances[tokenSymbol] !== undefined;
+      const storageVal = parseFloat(String(existingBalances[upperSym] || existingBalances[tokenSymbol] || '0').replace(/,/g, ''));
+      const tokMatch = tokens.find(
+        t => t.symbol.toUpperCase() === upperSym && normalizeNetworkId(t.networkId || activeNetworkId) === normNet
+      );
+      const tokMatchVal = tokMatch ? parseFloat(String(tokMatch.balance || '0').replace(/,/g, '')) : 0;
+      currentVal =
+        Number.isFinite(storageVal) && (storageVal > 0 || hasStoredEntry)
+          ? storageVal
+          : Number.isFinite(tokMatchVal) && tokMatchVal > 0
+          ? tokMatchVal
+          : 0;
+    }
     const rawNextUnclamped = Math.max(0, currentVal + amountChange);
     const rawNext = rawNextUnclamped < 1e-11 ? 0 : rawNextUnclamped;
-    let newVal =
-      upperSym === 'IDR'
-        ? String(Math.round(rawNext))
-        : formatAdjustedTokenBalance(rawNext, upperSym);
+    let newVal = isOffChainIdr
+      ? String(Math.round(rawNext))
+      : formatAdjustedTokenBalance(rawNext, upperSym);
+    let authoritativeTs = Date.now();
+    let authoritativeOffChainIdrPatch: OffChainIdrLedgerMap | null = null;
 
     // Build honest off-chain settlement transaction record (no fake on-chain claims)
     const nowTs = Date.now();
@@ -7616,6 +7671,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             targetAddress: normTarget,
             networkId: normNet,
             tokenSymbol: upperSym,
+            ...(isOffChainIdr ? { addressVariants: idrAddrVariants } : {}),
             ...(settlementType === 'gateway_qris'
               ? { setExactBalance: newVal, amountChange }
               : { amountChange }),
@@ -7638,12 +7694,32 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             mergeServerBalanceMeta(data.balanceMeta);
           }
           const injectTs = Number(data.updatedAt || nowTs);
-          recordLocalBalanceAssetMeta(normTarget, normNet, upperSym, injectTs, settlementType || 'admin_inject');
-          // Mirror the exact authoritative updated balance + per-asset timestamp to Firestore immediately
-          broadcastDeveloperControlGlobally({
-            accountBalances: data.balances || { [normTarget]: { [normNet]: { [upperSym]: newVal } } },
-            balanceMeta: data.balanceMeta || { [normTarget.toLowerCase()]: { [normNet]: { [upperSym]: { updatedAt: injectTs, lastSource: settlementType || 'admin_inject' } } } }
-          }).catch(() => {});
+          authoritativeTs = Math.max(authoritativeTs, injectTs);
+          recordLocalBalanceAssetMeta(normTarget, normNet, upperSym, authoritativeTs, settlementType || 'admin_inject');
+          if (data.offChainIdr && typeof data.offChainIdr === 'object') {
+            authoritativeOffChainIdrPatch = data.offChainIdr;
+          }
+          // For Off-Chain IDR, persist straight to system_config/account_balances via merge:true so unrelated wallets stay untouched
+          if (isOffChainIdr) {
+            const patchToWrite: OffChainIdrLedgerMap = authoritativeOffChainIdrPatch || (() => {
+              const p: OffChainIdrLedgerMap = {};
+              const balNum = Math.max(0, Math.round(parseFloat(String(newVal).replace(/,/g, '')) || 0));
+              idrAddrVariants.forEach(v => {
+                p[v.toLowerCase()] = { balance: balNum, updatedAt: authoritativeTs, lastSource: settlementType || 'admin_inject' };
+              });
+              return p;
+            })();
+            saveOffChainIdrEntryToFirestore(
+              patchToWrite,
+              authoritativeTs,
+              data.balances || { [normTarget]: { 'base-mainnet': { IDR: newVal } } }
+            ).catch(() => {});
+          } else {
+            broadcastDeveloperControlGlobally({
+              accountBalances: data.balances || { [normTarget]: { [normNet]: { [upperSym]: newVal } } },
+              balanceMeta: data.balanceMeta || { [normTarget.toLowerCase()]: { [normNet]: { [upperSym]: { updatedAt: authoritativeTs, lastSource: settlementType || 'admin_inject' } } } }
+            }).catch(() => {});
+          }
         } else if (!isNotFoundResponse(res.status, data)) {
           return { success: false, serverSynced: false, error: formatFailMsg('/api/admin/manual-balance', res.status, data) };
         } else {
@@ -7747,16 +7823,31 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     }
 
-    // Save locally without triggering a redundant /api/admin/config overwrite if server already confirmed
-    // or if this is an internal game delta (which syncs authoritatively via /api/wallet/game-delta)
-    recordLocalBalanceAssetMeta(
-      normTarget,
-      normNet,
-      upperSym,
-      nowTs,
-      isGameOrInternalSettlement ? 'game_delta' : (settlementType || 'admin_inject')
-    );
-    saveAccountTokenBalance(normTarget, normNet, upperSym, newVal, !serverSynced && !isGameOrInternalSettlement);
+    // Save locally using the authoritative timestamp (never downgrade server updatedAt to an older client nowTs)
+    const finalSource = isGameOrInternalSettlement ? 'game_delta' : (settlementType || 'admin_inject');
+    recordLocalBalanceAssetMeta(normTarget, normNet, upperSym, authoritativeTs, finalSource);
+
+    if (isOffChainIdr) {
+      const finalIdrNum = Math.max(0, Math.round(parseFloat(String(newVal).replace(/,/g, '')) || 0));
+      setOffChainIdrBalance({
+        address: normTarget,
+        extraVariants: idrAddrVariants,
+        balance: finalIdrNum,
+        updatedAt: authoritativeTs,
+        lastSource: finalSource,
+        mirrorLegacy: true,
+        emitEvent: true
+      });
+      if (!serverSynced && !isGameOrInternalSettlement && isAdminSessionActiveSync()) {
+        const fallbackPatch: OffChainIdrLedgerMap = {};
+        idrAddrVariants.forEach(v => {
+          fallbackPatch[v.toLowerCase()] = { balance: finalIdrNum, updatedAt: authoritativeTs, lastSource: finalSource };
+        });
+        saveOffChainIdrEntryToFirestore(fallbackPatch, authoritativeTs).catch(() => {});
+      }
+    } else {
+      saveAccountTokenBalance(normTarget, normNet, upperSym, newVal, !serverSynced && !isGameOrInternalSettlement);
+    }
 
     // Update tokens state immediately whenever active account matches target (across ALL networks)
     const vaultAccs = encryptedVault?.accounts || memoryVaultRef.current?.accounts || [];
@@ -7769,7 +7860,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setTokens(prev =>
         prev.map(tok => {
           const tokNetNorm = tok.networkId ? normalizeNetworkId(tok.networkId) : normalizeNetworkId(activeNetworkId);
-          if (tok.symbol.toUpperCase() === upperSym && tokNetNorm === normNet) {
+          if (tok.symbol.toUpperCase() === upperSym && (isOffChainIdr || tokNetNorm === normNet)) {
             return { ...tok, balance: newVal };
           }
           return tok;
@@ -7777,11 +7868,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
     }
 
-    try {
-      window.dispatchEvent(new CustomEvent('baserocky_balances_updated', {
-        detail: { account: normTarget, networkId: normNet, symbol: upperSym, balance: newVal }
-      }));
-    } catch {}
+    if (!isOffChainIdr) {
+      try {
+        window.dispatchEvent(new CustomEvent('baserocky_balances_updated', {
+          detail: { account: normTarget, networkId: normNet, symbol: upperSym, balance: newVal }
+        }));
+      } catch {}
+    }
 
     // Skip writing fake "BaseRocky Treasury / Admin" deposit records and deposit toasts for internal game bets/payouts
     if (!isGameOrInternalSettlement) {
@@ -10630,33 +10723,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         localStorage.setItem(STORAGE_DEMO_FUTURES_BAL_KEY, String(newDemoBal));
       } catch {}
     } else if (resolvedFundingMode === 'IDR') {
-      // 2A. RUPIAH BALANCE (IDR) TRADING LOGIC
-      const candidateNets: NetworkId[] = Array.from(
-        new Set<NetworkId>([
-          'base-mainnet',
-          ...(activeNetworkId !== 'all' ? [normalizeNetworkId(activeNetworkId)] : []),
-          'ethereum',
-          'bsc',
-          'solana',
-          'tron'
-        ])
-      );
-      let idrSourceNet: NetworkId = 'base-mainnet';
-      let bestIdrBal = 0;
-      candidateNets.forEach(netId => {
-        const map = getAccountBalances(userAddress, netId);
-        const val = parseFloat(String(map['IDR'] ?? map['idr'] ?? '0').replace(/,/g, '')) || 0;
-        if (val > bestIdrBal) {
-          bestIdrBal = val;
-          idrSourceNet = netId;
-        }
-      });
-      const tokIdr = tokens.find(t => t.symbol.toUpperCase() === 'IDR');
-      const tokIdrVal = tokIdr ? (parseFloat(String(tokIdr.balance || '0').replace(/,/g, '')) || 0) : 0;
-      if (tokIdrVal > bestIdrBal) {
-        bestIdrBal = tokIdrVal;
-        idrSourceNet = tokIdr?.networkId ? normalizeNetworkId(tokIdr.networkId) : idrSourceNet;
-      }
+      // 2A. RUPIAH BALANCE (IDR) TRADING LOGIC (strictly from dedicated off-chain IDR ledger)
+      const idrSourceNet: NetworkId = 'base-mainnet';
+      const bestIdrBal = readOffChainIdrBalanceRaw(userAddress);
 
       const requiredIdr = Math.round(totalRequiredUsd * activeIdrRate);
       if (bestIdrBal < requiredIdr) {
@@ -10682,7 +10751,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
       try {
         window.dispatchEvent(new CustomEvent('baserocky_balances_updated', {
-          detail: { account: userAddress, networkId: idrSourceNet, symbol: 'IDR', balance: nextIdrStr }
+          detail: { account: userAddress, networkId: idrSourceNet, symbol: 'IDR', balance: nextIdrStr, source: 'offchain_idr' }
         }));
       } catch {}
 
@@ -11071,9 +11140,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       } else if (isIdrPosition) {
         if (returnedMarginUsd > 0) {
-          const idrNet = pos.collateralNetworkId || 'base-mainnet';
-          const accBals = getAccountBalances(userAddress, idrNet);
-          const prevIdr = parseFloat(String(accBals['IDR'] ?? accBals['idr'] ?? '0').replace(/,/g, '')) || 0;
+          const idrNet: NetworkId = 'base-mainnet';
+          const prevIdr = readOffChainIdrBalanceRaw(userAddress);
           const returnedIdr = Math.round(returnedMarginUsd * closeIdrRate);
           const nextIdrStr = String(Math.max(0, Math.round(prevIdr + returnedIdr)));
           invalidateBalanceCache(userAddress);
@@ -11084,7 +11152,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           );
           try {
             window.dispatchEvent(new CustomEvent('baserocky_balances_updated', {
-              detail: { account: userAddress, networkId: idrNet, symbol: 'IDR', balance: nextIdrStr }
+              detail: { account: userAddress, networkId: idrNet, symbol: 'IDR', balance: nextIdrStr, source: 'offchain_idr' }
             }));
           } catch {}
         }
@@ -11908,24 +11976,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     let bestBal = 0;
 
     if (isIdr) {
-      candidates.forEach((netId) => {
-        const balMap = getAccountBalances(targetAddr, netId);
-        const raw = balMap['IDR'] || balMap['idr'];
-        const parsed = parseFloat(String(raw || '0'));
-        if (!isNaN(parsed) && parsed > bestBal) {
-          bestBal = parsed;
-          bestNet = netId;
-        }
-      });
-      const tokMatch = tokens.find(t => t.symbol.toUpperCase() === 'IDR');
-      if (tokMatch) {
-        const parsedTok = parseFloat(String(tokMatch.balance || '0'));
-        if (!isNaN(parsedTok) && parsedTok > bestBal) {
-          bestBal = parsedTok;
-          bestNet = (tokMatch.networkId as NetworkId) || bestNet;
-        }
-      }
-      return { totalAvailable: bestBal, networkId: bestNet, livePriceUsd, isIdr: true };
+      return {
+        totalAvailable: readOffChainIdrBalanceRaw(targetAddr),
+        networkId: 'base-mainnet' as NetworkId,
+        livePriceUsd,
+        isIdr: true
+      };
     }
 
     // Crypto assets: inspect active tokens first, then saved multi-chain balances
@@ -12560,24 +12616,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     let bestBal = 0;
 
     if (isIdr) {
-      candidates.forEach((netId) => {
-        const balMap = getAccountBalances(targetAddr, netId);
-        const raw = balMap['IDR'] || balMap['idr'];
-        const parsed = parseFloat(String(raw || '0'));
-        if (!isNaN(parsed) && parsed > bestBal) {
-          bestBal = parsed;
-          bestNet = netId;
-        }
-      });
-      const tokMatch = tokens.find(t => t.symbol.toUpperCase() === 'IDR');
-      if (tokMatch) {
-        const parsedTok = parseFloat(String(tokMatch.balance || '0'));
-        if (!isNaN(parsedTok) && parsedTok > bestBal) {
-          bestBal = parsedTok;
-          bestNet = (tokMatch.networkId as NetworkId) || bestNet;
-        }
-      }
-      return { totalAvailable: bestBal, networkId: bestNet, livePriceUsd, isIdr: true };
+      return {
+        totalAvailable: readOffChainIdrBalanceRaw(targetAddr),
+        networkId: 'base-mainnet' as NetworkId,
+        livePriceUsd,
+        isIdr: true
+      };
     }
 
     const matchingMemTokens = tokens.filter(t => t.symbol.toUpperCase() === sym);
@@ -13555,7 +13599,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (Number(serverBalRes.balanceResetEpoch || 0) > 0) {
           applyBalanceResetEpochIfNewer(Number(serverBalRes.balanceResetEpoch));
         }
-        // Merge server-authoritative balances (including Admin manual IDR/token injections & QRIS credits) into local storage
+        // Merge dedicated Off-Chain IDR ledger strictly by per-wallet timestamp (completely separate from on-chain RPC)
+        if (serverBalRes.offChainIdr && typeof serverBalRes.offChainIdr === 'object') {
+          mergeIncomingOffChainIdrLedger(serverBalRes.offChainIdr, Number(serverBalRes.balanceResetEpoch || 0) || undefined);
+        }
+        // Merge server-authoritative balances (including Admin manual token injections & QRIS credits) into local storage
         if (serverBalRes.balances && typeof serverBalRes.balances === 'object' && Object.keys(serverBalRes.balances).length > 0) {
           try {
             localStorage.removeItem('baserocky_account_balances_v2');
@@ -13735,7 +13783,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 : rpcBalStr!
               : undefined;
 
-          if (isSolanaToken) {
+          if (sym === 'IDR') {
+            // Off-Chain IDR is NEVER sourced from on-chain RPC polling
+            effectiveBal = String(readOffChainIdrBalanceRaw(accKey));
+          } else if (isSolanaToken) {
             // For Solana tokens: live verified on-chain RPC result + persistent game ledger offset
             if (adjRpcBalStr !== undefined) {
               effectiveBal = adjRpcBalStr;
@@ -14793,6 +14844,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         verifyWalletPin,
         refreshBalances,
         getAccountBalances,
+        getOffChainIdrBalance,
+        offChainIdrVersion,
         saveAccountTokenBalance,
         getFeeData,
         web3Connection,

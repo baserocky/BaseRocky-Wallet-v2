@@ -62,6 +62,7 @@ import {
 } from '../services/liveMarket';
 import { globalDeveloperSyncService, broadcastDeveloperControlGlobally, saveQRISConfigGlobally, replaceGlobalAccountBalancesInFirestore, purgeGlobalAccountBalancesDirect, safeMergeWithdrawalOrders, safeMergeDepositOrders } from '../services/globalDeveloperSyncService';
 import { applyBalanceResetEpochIfNewer, purgeLocalSimulatedBalanceEntry } from '../services/gameWalletBridge';
+import { purgeOffChainIdrEntry, resetAllOffChainIdrLedger } from '../services/offChainIdrService';
 import { compressImageFile, compressBase64Image } from '../services/imageCompressor';
 import { buildValidQrisPayload } from '../services/qrisService';
 import {
@@ -260,6 +261,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     accounts,
     switchAccount,
     getAccountBalances,
+    getOffChainIdrBalance,
+    offChainIdrVersion,
     refreshBalances,
     qrisConfig,
     updateQRISConfig,
@@ -4754,6 +4757,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       let serverPurged = false;
       let serverNote = '';
       let nextBalances: Record<string, any> | null = null;
+      let nextOffChainIdr: Record<string, any> | undefined = undefined;
       let nextMeta: Record<string, any> = {};
       let nextEpoch: number = mode === 'all' ? nowTs : 0;
 
@@ -4774,6 +4778,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         if (res.ok && data?.success) {
           serverPurged = true;
           nextBalances = data.balances || {};
+          if (data.offChainIdr && typeof data.offChainIdr === 'object') {
+            nextOffChainIdr = data.offChainIdr;
+          }
           nextMeta = data.balanceMeta || {};
           nextEpoch = Number(data.balanceResetEpoch || (mode === 'all' ? nowTs : 0));
         } else {
@@ -4784,10 +4791,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       }
 
       // 2. Always clean Cloud Firestore directly (merge: false + deleteField on developer_control)!
-      let fsRes: { ok: boolean; balances?: Record<string, any>; balanceMeta?: Record<string, any>; balanceResetEpoch?: number; error?: string };
+      let fsRes: { ok: boolean; balances?: Record<string, any>; offChainIdr?: Record<string, any>; balanceMeta?: Record<string, any>; balanceResetEpoch?: number; error?: string };
       if (serverPurged && nextBalances !== null) {
         fsRes = await replaceGlobalAccountBalancesInFirestore({
           balances: nextBalances,
+          ...(nextOffChainIdr ? { offChainIdr: nextOffChainIdr } : {}),
           balanceMeta: nextMeta,
           balanceResetEpoch: nextEpoch || undefined
         });
@@ -4801,6 +4809,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         });
         if (fsRes.ok) {
           nextBalances = fsRes.balances || {};
+          if (fsRes.offChainIdr && typeof fsRes.offChainIdr === 'object') {
+            nextOffChainIdr = fsRes.offChainIdr;
+          }
           nextMeta = fsRes.balanceMeta || {};
           nextEpoch = Number(fsRes.balanceResetEpoch || nextEpoch || 0);
         }
@@ -4815,6 +4826,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 accountBalances: nextBalances,
+                ...(nextOffChainIdr ? { offChainIdr: nextOffChainIdr } : {}),
                 balanceMeta: nextMeta,
                 accountBalancesReplaceAll: true,
                 ...(nextEpoch > 0 ? { balanceResetEpoch: nextEpoch } : {})
@@ -4829,19 +4841,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         }
       }
 
-      // 4. Always purge local storage, orphan keys, IndexedDB, and on-chain game offsets!
+      // 4. Always purge local storage, orphan keys, IndexedDB, dedicated Off-Chain IDR ledger, and on-chain game offsets!
       if (mode === 'all') {
+        resetAllOffChainIdrLedger(nextEpoch || nowTs);
         applyBalanceResetEpochIfNewer(nextEpoch || nowTs);
       } else if (mode === 'wallet') {
         targetAddresses.forEach((a) => {
+          purgeOffChainIdrEntry(a, undefined, nowTs);
           purgeLocalSimulatedBalanceEntry({ address: a, ts: nowTs });
         });
       } else {
         if (targetAddresses.length > 0) {
           targetAddresses.forEach((a) => {
+            if (targetSym === 'IDR') purgeOffChainIdrEntry(a, undefined, nowTs);
             purgeLocalSimulatedBalanceEntry({ address: a, networkId: targetNet, symbol: targetSym, ts: nowTs });
           });
         } else {
+          if (targetSym === 'IDR') purgeOffChainIdrEntry('', undefined, nowTs);
           purgeLocalSimulatedBalanceEntry({ networkId: targetNet, symbol: targetSym, ts: nowTs });
         }
       }
@@ -12941,11 +12957,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     const isActive = activeAccount?.id === acc.id || activeAccount?.address.toLowerCase() === acc.address.toLowerCase();
                     const label = idx === 0 ? 'Wallet A (Utama)' : idx === 1 ? 'Wallet B (Secondary)' : `Wallet ${String.fromCharCode(65 + idx)}`;
                     const curBalances = getAccountBalances ? getAccountBalances(acc.address, injectNetwork) : {};
-                    const baseBalances = getAccountBalances ? getAccountBalances(acc.address, 'base-mainnet') : {};
-                    const idrNum = Math.max(
-                      parseFloat(String(baseBalances['IDR'] ?? baseBalances['idr'] ?? '0').replace(/,/g, '')) || 0,
-                      parseFloat(String(curBalances['IDR'] ?? curBalances['idr'] ?? '0').replace(/,/g, '')) || 0
-                    );
+                    const idrNum = getOffChainIdrBalance ? getOffChainIdrBalance(acc.address) : 0;
+                    void offChainIdrVersion;
                     const usdtBal = curBalances['USDT'] || '0.00';
                     const ethBal = curBalances['ETH'] || '0.00';
                     const brockBal = curBalances['BROCK'] || '0.00';
@@ -13074,16 +13087,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="space-y-1">
-                    <label className="text-xs font-semibold text-slate-300">Jaringan</label>
-                    <select
-                      value={injectNetwork}
-                      onChange={e => setInjectNetwork(e.target.value as NetworkId)}
-                      className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
-                    >
-                      {Object.values(SUPPORTED_NETWORKS).map(net => (
-                        <option key={net.id} value={net.id}>{net.name}</option>
-                      ))}
-                    </select>
+                    <label className="text-xs font-semibold text-slate-300">
+                      {willConvertInjectToIdr ? 'Jaringan (Diabaikan untuk IDR)' : 'Jaringan On-Chain'}
+                    </label>
+                    {willConvertInjectToIdr ? (
+                      <div className="w-full bg-rose-500/10 border border-rose-500/35 rounded-xl py-2 px-3 text-[11px] font-bold text-rose-300">
+                        Off-Chain IDR (Global Lintas Jaringan)
+                      </div>
+                    ) : (
+                      <select
+                        value={injectNetwork}
+                        onChange={e => setInjectNetwork(e.target.value as NetworkId)}
+                        className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
+                      >
+                        {Object.values(SUPPORTED_NETWORKS).map(net => (
+                          <option key={net.id} value={net.id}>{net.name}</option>
+                        ))}
+                      </select>
+                    )}
                   </div>
 
                   <div className="space-y-1">
@@ -13291,7 +13312,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                       onClick={() => void executeBalancePurge('asset')}
                       className="w-full py-2.5 px-3 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-200 font-bold text-xs rounded-xl transition-all disabled:opacity-50"
                     >
-                      {isPurgingBalances ? 'Membersihkan...' : `Hapus ${injectTokenSymbol.toUpperCase()} (${injectNetwork})`}
+                      {isPurgingBalances
+                        ? 'Membersihkan...'
+                        : normalizedInjectSym === 'IDR'
+                        ? 'Hapus Off-Chain IDR (Global)'
+                        : `Hapus ${injectTokenSymbol.toUpperCase()} (${injectNetwork})`}
                     </button>
 
                     <button

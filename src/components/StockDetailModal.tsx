@@ -43,6 +43,7 @@ import { PriceAlertModal } from './PriceAlertModal';
 import { getActiveAlertsCount, PRICE_ALERTS_UPDATED_EVENT } from '../services/priceAlertService';
 import { formatCompactCurrencyValue } from '../services/currency';
 import { collectAllWalletGameAssets } from '../services/gameWalletBridge';
+import { OFFCHAIN_IDR_UPDATED_EVENT } from '../services/offChainIdrService';
 
 interface StockDetailModalProps {
   stock: StockAsset;
@@ -72,6 +73,8 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
     activeAccount,
     activeAccountId,
     getAccountBalances,
+    getOffChainIdrBalance,
+    offChainIdrVersion,
     getTokenBalance,
     livePrices,
     futuresPositions,
@@ -117,9 +120,11 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
   useEffect(() => {
     const onBal = () => setBalTick(v => v + 1);
     window.addEventListener('baserocky_balances_updated', onBal);
+    window.addEventListener(OFFCHAIN_IDR_UPDATED_EVENT, onBal);
     window.addEventListener('storage', onBal);
     return () => {
       window.removeEventListener('baserocky_balances_updated', onBal);
+      window.removeEventListener(OFFCHAIN_IDR_UPDATED_EVENT, onBal);
       window.removeEventListener('storage', onBal);
     };
   }, []);
@@ -129,30 +134,8 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
 
   const idrWalletBalance = useMemo(() => {
     if (!walletAddressKey) return 0;
-    const candidates: NetworkId[] = Array.from(
-      new Set<NetworkId>([
-        'base-mainnet',
-        ...(settings?.activeNetworkId && settings.activeNetworkId !== 'all' ? [settings.activeNetworkId] : []),
-        'ethereum',
-        'bsc',
-        'solana',
-        'tron'
-      ])
-    );
-    let best = 0;
-    candidates.forEach(netId => {
-      const map = getAccountBalances(walletAddressKey, netId);
-      const raw = map['IDR'] ?? map['idr'];
-      const parsed = parseFloat(String(raw || '0').replace(/,/g, ''));
-      if (Number.isFinite(parsed) && parsed > best) best = parsed;
-    });
-    const tokMatch = (tokens || []).find(tok => tok?.symbol?.toUpperCase() === 'IDR');
-    if (tokMatch) {
-      const parsedTok = parseFloat(String(tokMatch.balance || '0').replace(/,/g, ''));
-      if (Number.isFinite(parsedTok) && parsedTok > best) best = parsedTok;
-    }
-    return best;
-  }, [walletAddressKey, settings?.activeNetworkId, getAccountBalances, tokens, balTick]);
+    return getOffChainIdrBalance(walletAddressKey);
+  }, [walletAddressKey, getOffChainIdrBalance, offChainIdrVersion, balTick]);
 
   const allNetworkOnChainAssets = useMemo(() => {
     if (!walletAddressKey) return { assets: [], totalUsd: 0 };

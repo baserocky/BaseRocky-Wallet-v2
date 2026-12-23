@@ -55,6 +55,8 @@ export const BuyModal: React.FC<BuyModalProps> = ({
     activeAccount,
     activeNetworkId,
     getAccountBalances,
+    getOffChainIdrBalance,
+    offChainIdrVersion,
     livePrices
   } = useWallet();
   const isId = (language || settings?.language || 'id') === 'id';
@@ -158,45 +160,14 @@ export const BuyModal: React.FC<BuyModalProps> = ({
     return Math.round(tokenPriceUsd * rateIdrPerUsdt);
   }, [isSellingIdr, tokenPriceUsd, rateIdrPerUsdt]);
 
-  // Resolve IDR balance & source network across candidate networks (matches WalletDashboard)
+  // Off-Chain IDR balance lives strictly in its dedicated ledger (canonical anchor: 'base-mainnet')
   const idrBalanceInfo = useMemo(() => {
     const userAddr = activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
-    const candidates: NetworkId[] = Array.from(
-      new Set<NetworkId>([
-        'base-mainnet',
-        ...(sellNetworkId ? [sellNetworkId] : []),
-        ...(activeNetworkId && activeNetworkId !== 'all' ? [activeNetworkId] : []),
-        'ethereum',
-        'bsc',
-        'solana',
-        'tron'
-      ])
-    );
-    let bestBalance = 0;
-    let bestNetwork: NetworkId = 'base-mainnet';
-    if (getAccountBalances) {
-      candidates.forEach(netId => {
-        const map = getAccountBalances(userAddr, netId);
-        const raw = map['IDR'] ?? map['idr'];
-        const parsed = parseFloat(String(raw || '0').replace(/,/g, ''));
-        if (Number.isFinite(parsed) && parsed > bestBalance) {
-          bestBalance = parsed;
-          bestNetwork = netId;
-        }
-      });
-    }
-    const tokMatch = tokens.find(t => t?.symbol?.toUpperCase() === 'IDR');
-    if (tokMatch) {
-      const parsedTok = parseFloat(String(tokMatch.balance || '0').replace(/,/g, ''));
-      if (Number.isFinite(parsedTok) && parsedTok > bestBalance) {
-        bestBalance = parsedTok;
-        if (tokMatch.networkId && tokMatch.networkId !== 'all') {
-          bestNetwork = tokMatch.networkId;
-        }
-      }
-    }
-    return { balance: bestBalance, networkId: bestNetwork };
-  }, [activeAccount?.address, sellNetworkId, activeNetworkId, getAccountBalances, tokens]);
+    return {
+      balance: getOffChainIdrBalance(userAddr),
+      networkId: 'base-mainnet' as NetworkId
+    };
+  }, [activeAccount?.address, getOffChainIdrBalance, offChainIdrVersion]);
 
   const effectiveSellNetworkId: NetworkId = isSellingIdr ? idrBalanceInfo.networkId : sellNetworkId;
 

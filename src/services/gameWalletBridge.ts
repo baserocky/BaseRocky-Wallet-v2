@@ -7,6 +7,14 @@ import { deriveTronAddress } from './tron';
 import { invalidateBalanceCache } from './balanceService';
 import { apiFetch } from './adminAuthService';
 import { clearDurableAccountBalances } from './vaultPersistence';
+import {
+  getOffChainIdrBalance,
+  mergeIncomingOffChainIdrLedger,
+  purgeOffChainIdrEntry,
+  resetAllOffChainIdrLedger,
+  resolveOffChainIdrRawAddressVariants,
+  isOffChainCurrencySymbol
+} from './offChainIdrService';
 
 export type GameBetCurrency =
   | 'IDR'
@@ -750,12 +758,13 @@ export function collectAllWalletGameAssets(params: {
   };
 
   if (address) {
-    // 1. Scan all stored balances across every known & custom network (authoritative & updated synchronously on bet)
+    // 1. Scan all stored ON-CHAIN token balances across every known & custom network (excluding off-chain IDR)
     for (const netId of candidateNetIds) {
       if (typeof getAccountBalances === 'function') {
         try {
           const map = getAccountBalances(address, netId);
           for (const [sym, val] of Object.entries(map || {})) {
+            if (isOffChainCurrencySymbol(sym)) continue;
             const num = parseFloat(String(val || '0').replace(/,/g, ''));
             if (Number.isFinite(num) && num >= 0) {
               upsertAsset(netId, sym, num, undefined, false);
@@ -768,16 +777,31 @@ export function collectAllWalletGameAssets(params: {
       const rawMap = rawStorageNets[normalizeNetworkId(netId)];
       if (rawMap) {
         for (const [sym, num] of Object.entries(rawMap)) {
+          if (isOffChainCurrencySymbol(sym)) continue;
           upsertAsset(netId, sym, num, undefined, false);
         }
       }
     }
+
+    // 1b. Dedicated SINGLE canonical Off-Chain IDR entry (never duplicated across on-chain networks)
+    const offChainIdrBal = getOffChainIdrBalance(address);
+    const idrPriceUsd = resolveAssetUsdPrice('IDR', undefined, pricesMap, idrPerUsd);
+    assetMap.set('base-mainnet::IDR', {
+      key: 'base-mainnet::IDR',
+      networkId: 'base-mainnet',
+      networkName: 'Off-Chain IDR',
+      symbol: 'IDR',
+      amount: offChainIdrBal,
+      priceUsd: idrPriceUsd,
+      valueUsd: offChainIdrBal * idrPriceUsd
+    });
+    storageKeys.add('base-mainnet::IDR');
   }
 
-  // 2. Scan active tokens state (supplies prices & any not-yet-persisted tokens without overwriting deducted storage)
+  // 2. Scan active tokens state (supplies prices & any not-yet-persisted ON-CHAIN tokens without overwriting storage or IDR)
   for (const tok of tokens) {
     const sym = String(tok.symbol || '').toUpperCase().trim();
-    if (!sym) continue;
+    if (!sym || isOffChainCurrencySymbol(sym)) continue;
     const netId = normalizeNetworkId((tok.networkId && tok.networkId !== 'all' ? tok.networkId : 'base-mainnet') as NetworkId);
     const key = `${netId}::${sym}`;
 
@@ -1280,6 +1304,7 @@ export function applyBalanceResetEpochIfNewer(incomingEpoch?: number | null): bo
     // ignore
   }
   void clearDurableAccountBalances();
+  resetAllOffChainIdrLedger(inc);
   try {
     invalidateBalanceCache();
   } catch {
@@ -1387,6 +1412,11 @@ export function purgeLocalSimulatedBalanceEntry(params: {
     // ignore
   }
 
+  if (!targetSym || targetSym === 'IDR') {
+    if (rawAddr) {
+      purgeOffChainIdrEntry(rawAddr, undefined, ts);
+    }
+  }
   void clearDurableAccountBalances();
   try {
     invalidateBalanceCache();
@@ -1786,10 +1816,14 @@ async function syncGameDeltaToServer(params: {
 }): Promise<void> {
   if (!params.address || !params.deltas.length) return;
   try {
+    const addressVariants = resolveOffChainIdrRawAddressVariants(params.address);
     const res = await apiFetch('/api/wallet/game-delta', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(params),
+      body: JSON.stringify({
+        ...params,
+        addressVariants
+      }),
       keepalive: true
     });
     if (res.ok) {
@@ -1798,8 +1832,14 @@ async function syncGameDeltaToServer(params: {
         if (Number(json.serverTime) > 0) {
           markGameOffsetsSyncedFromServer(params.address, params.deltas, Number(json.serverTime));
         }
-        if (json.balanceMeta && typeof json.balanceMeta === 'object') {
-          mergeServerBalanceMeta(json.balanceMeta);
+        // Only merge server balances & offChainIdr when the server actually had an authoritative record
+        if (!json.idrLedgerMissingOnServer) {
+          if (json.offChainIdr && typeof json.offChainIdr === 'object') {
+            mergeIncomingOffChainIdrLedger(json.offChainIdr);
+          }
+          if (json.balanceMeta && typeof json.balanceMeta === 'object') {
+            mergeServerBalanceMeta(json.balanceMeta);
+          }
         }
         try {
           if (typeof window !== 'undefined') {
@@ -1807,8 +1847,10 @@ async function syncGameDeltaToServer(params: {
               new CustomEvent(GAME_DELTA_SERVER_SYNCED_EVENT, {
                 detail: {
                   address: params.address,
-                  balances: json.balances || null,
-                  balanceMeta: json.balanceMeta || null,
+                  idrLedgerMissingOnServer: Boolean(json.idrLedgerMissingOnServer),
+                  balances: json.idrLedgerMissingOnServer ? null : (json.balances || null),
+                  offChainIdr: json.idrLedgerMissingOnServer ? null : (json.offChainIdr || null),
+                  balanceMeta: json.idrLedgerMissingOnServer ? null : (json.balanceMeta || null),
                   serverTime: Number(json.serverTime || Date.now())
                 }
               })

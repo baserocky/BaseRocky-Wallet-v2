@@ -33,6 +33,11 @@ import { applyServerPriceOverrides, syncFuturesPairLocks } from './liveMarket';
 import { applyStockMarketAdminConfig } from './stockMarketService';
 import { applyFuturesMarketAdminConfig } from './futuresMarketControlService';
 import {
+  mergeIncomingOffChainIdrLedger,
+  resolveOffChainIdrAddressVariants,
+  type OffChainIdrLedgerMap
+} from './offChainIdrService';
+import {
   PULSE_INDEX_CONFIG_STORAGE_KEY,
   PULSE_INDEX_CONFIG_UPDATED_EVENT,
   normalizePulseIndexConfig,
@@ -371,6 +376,7 @@ export interface GlobalDeveloperControlPayload {
   depositOrders?: BuyOrderRecord[];
   withdrawalOrders?: WithdrawalOrderRecord[];
   accountBalances?: Record<string, any>;
+  offChainIdr?: OffChainIdrLedgerMap;
   balanceMeta?: Record<string, any>;
   balanceResetEpoch?: number;
   tokenCreationFees?: Record<string, any>;
@@ -1279,6 +1285,9 @@ export const subscribeToDeveloperControl = (
               if (balData && Number(balData.balanceResetEpoch || 0) > 0) {
                 applyBalanceResetEpochIfNewer(Number(balData.balanceResetEpoch));
               }
+              if (balData && balData.offChainIdr && typeof balData.offChainIdr === 'object') {
+                mergeIncomingOffChainIdrLedger(balData.offChainIdr, Number(balData.balanceResetEpoch || 0) || undefined);
+              }
               if (balData && balData.balances && typeof balData.balances === 'object') {
                 try { localStorage.removeItem('baserocky_account_balances_v2'); } catch {}
                 const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
@@ -1294,6 +1303,7 @@ export const subscribeToDeveloperControl = (
                   window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
                   onUpdate({
                     accountBalances: merged,
+                    ...(balData.offChainIdr && typeof balData.offChainIdr === 'object' ? { offChainIdr: balData.offChainIdr } : {}),
                     balanceMeta: balData.balanceMeta,
                     balanceResetEpoch: Number(balData.balanceResetEpoch || 0) || undefined,
                     updatedAt: balData.updatedAt
@@ -1787,6 +1797,9 @@ export const subscribeToDeveloperControl = (
             if (Number((data as any).balanceResetEpoch || 0) > 0) {
               applyBalanceResetEpochIfNewer(Number((data as any).balanceResetEpoch));
             }
+            if (data.offChainIdr && typeof data.offChainIdr === 'object') {
+              mergeIncomingOffChainIdrLedger(data.offChainIdr, Number((data as any).balanceResetEpoch || 0) || undefined);
+            }
             if (data.accountBalances && typeof data.accountBalances === 'object') {
               try { localStorage.removeItem('baserocky_account_balances_v2'); } catch {}
               const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
@@ -2160,6 +2173,9 @@ export const subscribeToDeveloperControl = (
           if (balData && Number(balData.balanceResetEpoch || 0) > 0) {
             applyBalanceResetEpochIfNewer(Number(balData.balanceResetEpoch));
           }
+          if (balData && balData.offChainIdr && typeof balData.offChainIdr === 'object') {
+            mergeIncomingOffChainIdrLedger(balData.offChainIdr, Number(balData.balanceResetEpoch || 0) || undefined);
+          }
           if (balData && balData.balances && typeof balData.balances === 'object') {
             try { localStorage.removeItem('baserocky_account_balances_v2'); } catch {}
             const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
@@ -2175,6 +2191,7 @@ export const subscribeToDeveloperControl = (
               window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
               onUpdate({
                 accountBalances: merged,
+                ...(balData.offChainIdr && typeof balData.offChainIdr === 'object' ? { offChainIdr: balData.offChainIdr } : {}),
                 balanceMeta: balData.balanceMeta,
                 balanceResetEpoch: Number(balData.balanceResetEpoch || 0) || undefined,
                 updatedAt: balData.updatedAt
@@ -2498,6 +2515,9 @@ export const broadcastDeveloperControlGlobally = async (
       localStorage.setItem(STORAGE_SUPPORT_TICKETS_KEY, JSON.stringify(payload.supportTickets));
       window.dispatchEvent(new CustomEvent('tapdex_customer_support_updated', { detail: { type: 'tickets', tickets: payload.supportTickets } }));
     }
+    if (payload.offChainIdr && typeof payload.offChainIdr === 'object') {
+      mergeIncomingOffChainIdrLedger(payload.offChainIdr);
+    }
     if (payload.accountBalances && typeof payload.accountBalances === 'object') {
       try {
         const curRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
@@ -2780,8 +2800,9 @@ export const broadcastDeveloperControlGlobally = async (
         }
         if (fullPayload.accountBalances && typeof fullPayload.accountBalances === 'object') {
           const cleanBal = sanitizeAndMergeAccountBalances({}, fullPayload.accountBalances, nowTs, fullPayload.balanceMeta);
-          queueClientDoc('accountBalances', 'account_balances', cleanBal, {
+          queueClientDoc('accountBalances', 'account_balances', { cleanBal, offChainIdr: fullPayload.offChainIdr || null }, {
             balances: cleanBal,
+            ...(fullPayload.offChainIdr && typeof fullPayload.offChainIdr === 'object' ? { offChainIdr: fullPayload.offChainIdr } : {}),
             ...(fullPayload.balanceMeta && typeof fullPayload.balanceMeta === 'object' ? { balanceMeta: fullPayload.balanceMeta } : {}),
             updatedAt: nowTs
           });
@@ -2912,8 +2933,41 @@ export const broadcastDeveloperControlGlobally = async (
   };
 };
 
+export const saveOffChainIdrEntryToFirestore = async (
+  ledgerPatch: OffChainIdrLedgerMap,
+  updatedAt: number = Date.now(),
+  mirrorAccountBalances?: Record<string, any>
+): Promise<{ ok: boolean; error?: string }> => {
+  if (!ledgerPatch || typeof ledgerPatch !== 'object' || Object.keys(ledgerPatch).length === 0) {
+    return { ok: false, error: 'Data Off-Chain IDR kosong.' };
+  }
+  if (!db || !isVerifiedAdminFirebaseUser(firebaseAuth.currentUser)) {
+    return { ok: false, error: 'Login Google Admin (defibonk@gmail.com) diperlukan.' };
+  }
+  const ts = Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : Date.now();
+  try {
+    await setDoc(
+      doc(db, 'system_config', 'account_balances'),
+      stripUndefinedDeep({
+        offChainIdr: ledgerPatch,
+        ...(mirrorAccountBalances && typeof mirrorAccountBalances === 'object'
+          ? { balances: mirrorAccountBalances }
+          : {}),
+        updatedAt: ts
+      }),
+      { merge: true }
+    );
+    delete lastClientFirestoreHashes['accountBalances'];
+    return { ok: true };
+  } catch (err: any) {
+    handleFirestoreError(err, OperationType.WRITE, 'system_config/account_balances');
+    return { ok: false, error: err?.message || 'Gagal menyimpan Off-Chain IDR ke Firestore' };
+  }
+};
+
 export const replaceGlobalAccountBalancesInFirestore = async (params: {
   balances: Record<string, any>;
+  offChainIdr?: OffChainIdrLedgerMap;
   balanceMeta?: Record<string, any>;
   balanceResetEpoch?: number;
 }): Promise<{ ok: boolean; error?: string }> => {
@@ -2929,6 +2983,7 @@ export const replaceGlobalAccountBalancesInFirestore = async (params: {
       doc(db, 'system_config', 'account_balances'),
       stripUndefinedDeep({
         balances: cleanBalances,
+        offChainIdr: params.offChainIdr && typeof params.offChainIdr === 'object' ? params.offChainIdr : {},
         balanceMeta: params.balanceMeta && typeof params.balanceMeta === 'object' ? params.balanceMeta : {},
         balanceResetEpoch: nextEpoch,
         updatedAt: nowTs
@@ -2963,6 +3018,7 @@ export const purgeGlobalAccountBalancesDirect = async (params: {
 }): Promise<{
   ok: boolean;
   balances: Record<string, any>;
+  offChainIdr?: OffChainIdrLedgerMap;
   balanceMeta: Record<string, any>;
   balanceResetEpoch?: number;
   error?: string;
@@ -2986,6 +3042,7 @@ export const purgeGlobalAccountBalancesDirect = async (params: {
 
   try {
     let curBalances: Record<string, any> = {};
+    let curOffChainIdr: OffChainIdrLedgerMap = {};
     let curMeta: Record<string, any> = {};
     let curEpoch = 0;
 
@@ -2994,6 +3051,7 @@ export const purgeGlobalAccountBalancesDirect = async (params: {
       if (snap.exists()) {
         const d = snap.data();
         if (d?.balances && typeof d.balances === 'object') curBalances = { ...d.balances };
+        if (d?.offChainIdr && typeof d.offChainIdr === 'object') curOffChainIdr = JSON.parse(JSON.stringify(d.offChainIdr));
         if (d?.balanceMeta && typeof d.balanceMeta === 'object') curMeta = JSON.parse(JSON.stringify(d.balanceMeta));
         if (Number(d?.balanceResetEpoch || 0) > 0) curEpoch = Number(d.balanceResetEpoch);
       }
@@ -3055,17 +3113,41 @@ export const purgeGlobalAccountBalancesDirect = async (params: {
       });
     }
 
+    if (mode === 'all') {
+      curOffChainIdr = {};
+    } else if (mode === 'wallet') {
+      targetAddrSet.forEach(a => {
+        resolveOffChainIdrAddressVariants(a).forEach(v => {
+          curOffChainIdr[v] = { balance: 0, updatedAt: nowTs, lastSource: 'admin_purge' };
+        });
+      });
+    } else if (mode === 'asset' && targetSym === 'IDR') {
+      if (targetAddrSet.size === 0) {
+        Object.keys(curOffChainIdr).forEach(k => {
+          curOffChainIdr[k] = { balance: 0, updatedAt: nowTs, lastSource: 'admin_purge' };
+        });
+      } else {
+        targetAddrSet.forEach(a => {
+          resolveOffChainIdrAddressVariants(a).forEach(v => {
+            curOffChainIdr[v] = { balance: 0, updatedAt: nowTs, lastSource: 'admin_purge' };
+          });
+        });
+      }
+    }
+
     const fsRes = await replaceGlobalAccountBalancesInFirestore({
       balances: nextBalances,
+      offChainIdr: curOffChainIdr,
       balanceMeta: curMeta,
       balanceResetEpoch: nextEpoch || undefined
     });
     if (!fsRes.ok) {
-      return { ok: false, balances: nextBalances, balanceMeta: curMeta, balanceResetEpoch: nextEpoch || undefined, error: fsRes.error };
+      return { ok: false, balances: nextBalances, offChainIdr: curOffChainIdr, balanceMeta: curMeta, balanceResetEpoch: nextEpoch || undefined, error: fsRes.error };
     }
     return {
       ok: true,
       balances: nextBalances,
+      offChainIdr: curOffChainIdr,
       balanceMeta: curMeta,
       balanceResetEpoch: nextEpoch || undefined
     };

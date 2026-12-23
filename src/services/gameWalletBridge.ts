@@ -6,6 +6,7 @@ import { deriveSolanaAddress } from './solana';
 import { deriveTronAddress } from './tron';
 import { invalidateBalanceCache } from './balanceService';
 import { apiFetch } from './adminAuthService';
+import { clearDurableAccountBalances } from './vaultPersistence';
 
 export type GameBetCurrency =
   | 'IDR'
@@ -1249,6 +1250,157 @@ export function shouldAcceptIncomingBalanceEntry(
     return false;
   }
   return true;
+}
+
+export const BALANCE_RESET_EPOCH_STORAGE_KEY = 'baserocky_balance_reset_epoch_v1';
+
+export function getLocalBalanceResetEpoch(): number {
+  try {
+    const raw = localStorage.getItem(BALANCE_RESET_EPOCH_STORAGE_KEY);
+    const n = Number(raw || 0);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function applyBalanceResetEpochIfNewer(incomingEpoch?: number | null): boolean {
+  const inc = Number(incomingEpoch || 0);
+  if (!Number.isFinite(inc) || inc <= 0) return false;
+  const localEpoch = getLocalBalanceResetEpoch();
+  if (inc <= localEpoch) return false;
+  try {
+    localStorage.setItem(BALANCE_RESET_EPOCH_STORAGE_KEY, String(inc));
+    localStorage.removeItem(STORAGE_BALANCES_KEY);
+    localStorage.removeItem('baserocky_account_balances_v2');
+    localStorage.removeItem(ONCHAIN_GAME_OFFSETS_STORAGE_KEY);
+    localStorage.removeItem(BALANCE_ASSET_META_STORAGE_KEY);
+    localStorage.removeItem(BALANCE_MUTATION_TS_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+  void clearDurableAccountBalances();
+  try {
+    invalidateBalanceCache();
+  } catch {
+    // ignore
+  }
+  try {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('baserocky_balances_updated', {
+          detail: { source: 'global_reset', balanceResetEpoch: inc }
+        })
+      );
+      window.dispatchEvent(
+        new CustomEvent(ONCHAIN_GAME_OFFSETS_UPDATED_EVENT, {
+          detail: { address: '', ts: inc }
+        })
+      );
+    }
+  } catch {
+    // ignore
+  }
+  return true;
+}
+
+export function purgeLocalSimulatedBalanceEntry(params: {
+  address?: string | null;
+  networkId?: string | null;
+  symbol?: string | null;
+  ts?: number;
+}): void {
+  const ts = Number(params.ts || Date.now());
+  const rawAddr = String(params.address || '').trim();
+  const targetNet = params.networkId ? normalizeNetworkId(params.networkId as NetworkId) : '';
+  const targetSym = params.symbol ? String(params.symbol).toUpperCase().trim() : '';
+  const addrVariants = rawAddr ? new Set(resolveAddressLookupVariants(rawAddr).map(v => v.toLowerCase())) : null;
+
+  try {
+    const raw = localStorage.getItem(STORAGE_BALANCES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        Object.keys(parsed).forEach(accKey => {
+          if (addrVariants && !addrVariants.has(accKey.toLowerCase())) return;
+          const netObj = parsed[accKey];
+          if (!netObj || typeof netObj !== 'object') return;
+          Object.keys(netObj).forEach(nKey => {
+            const normN = normalizeNetworkId(nKey as NetworkId);
+            if (targetNet && normN !== targetNet && nKey !== targetNet) return;
+            const tokObj = netObj[nKey];
+            if (!tokObj || typeof tokObj !== 'object') return;
+            if (targetSym) {
+              Object.keys(tokObj).forEach(sKey => {
+                if (sKey.toUpperCase().trim() === targetSym) {
+                  delete tokObj[sKey];
+                  recordLocalBalanceAssetMeta(accKey, normN, targetSym, ts, 'admin_purge');
+                }
+              });
+              if (Object.keys(tokObj).length === 0) delete netObj[nKey];
+            } else {
+              Object.keys(tokObj).forEach(sKey => {
+                recordLocalBalanceAssetMeta(accKey, normN, sKey.toUpperCase().trim(), ts, 'admin_purge');
+              });
+              delete netObj[nKey];
+            }
+          });
+          if (Object.keys(netObj).length === 0) delete parsed[accKey];
+        });
+        localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(parsed));
+      }
+    }
+    localStorage.removeItem('baserocky_account_balances_v2');
+  } catch {
+    // ignore
+  }
+
+  try {
+    const offStore = readOffsetsStore();
+    let offChanged = false;
+    Object.keys(offStore).forEach(accKey => {
+      if (addrVariants && !addrVariants.has(accKey.toLowerCase())) return;
+      const netObj = offStore[accKey];
+      if (!netObj || typeof netObj !== 'object') return;
+      Object.keys(netObj).forEach(nKey => {
+        const normN = normalizeNetworkId(nKey as NetworkId);
+        if (targetNet && normN !== targetNet && nKey !== targetNet) return;
+        const symObj = netObj[nKey];
+        if (!symObj || typeof symObj !== 'object') return;
+        if (targetSym) {
+          Object.keys(symObj).forEach(sKey => {
+            if (sKey.toUpperCase().trim() === targetSym) {
+              delete symObj[sKey];
+              offChanged = true;
+            }
+          });
+          if (Object.keys(symObj).length === 0) delete netObj[nKey];
+        } else {
+          delete netObj[nKey];
+          offChanged = true;
+        }
+      });
+      if (Object.keys(netObj).length === 0) delete offStore[accKey];
+    });
+    if (offChanged) writeOffsetsStore(offStore);
+  } catch {
+    // ignore
+  }
+
+  void clearDurableAccountBalances();
+  try {
+    invalidateBalanceCache();
+  } catch {
+    // ignore
+  }
+  try {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { source: 'admin_purge', ts } }));
+      dispatchOnChainOffsetsUpdated(rawAddr);
+    }
+  } catch {
+    // ignore
+  }
 }
 
 export function shouldProtectLocalAccountBalances(

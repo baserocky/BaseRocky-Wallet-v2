@@ -249,6 +249,7 @@ import {
   mergeServerBalanceMeta,
   getIncomingBalanceAssetMetaTs,
   shouldAcceptIncomingBalanceEntry,
+  applyBalanceResetEpochIfNewer,
   GAME_DELTA_SERVER_SYNCED_EVENT,
   recordPendingTxReconcile,
   reconcilePendingTxAgainstRpc,
@@ -2791,15 +2792,19 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 return merged;
               });
             }
+            if (Number(data.balanceResetEpoch || 0) > 0) {
+              applyBalanceResetEpochIfNewer(Number(data.balanceResetEpoch));
+            }
             if (data.accountBalances && typeof data.accountBalances === 'object') {
               try {
+                localStorage.removeItem('baserocky_account_balances_v2');
                 const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
                 let currentParsed: any = {};
                 if (currentRaw) {
                   try { currentParsed = JSON.parse(currentRaw); } catch {}
                 }
                 const balSecTs = Number(data.sectionTimestamps?.accountBalances || data.updatedAt || 0);
-                const merged = sanitizeAndMergeBalancesMap(currentParsed, data.accountBalances, balSecTs);
+                const merged = sanitizeAndMergeBalancesMap(currentParsed, data.accountBalances, balSecTs, data.balanceMeta);
                 localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(merged));
                 window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: {} }));
               } catch (e) {
@@ -3010,13 +3015,17 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             return latest.withdrawalOrders!;
           });
         }
+        if (Number(latest.balanceResetEpoch || 0) > 0) {
+          applyBalanceResetEpochIfNewer(Number(latest.balanceResetEpoch));
+        }
         if (latest.accountBalances && typeof latest.accountBalances === 'object') {
           try {
+            localStorage.removeItem('baserocky_account_balances_v2');
             const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
             let currentParsed: any = {};
             if (currentRaw) currentParsed = JSON.parse(currentRaw);
             const balSecTs = Number((latest as any).sectionTimestamps?.accountBalances || latest.updatedAt || 0);
-            const merged = sanitizeAndMergeBalancesMap(currentParsed, latest.accountBalances, balSecTs);
+            const merged = sanitizeAndMergeBalancesMap(currentParsed, latest.accountBalances, balSecTs, latest.balanceMeta);
             const mergedStr = JSON.stringify(merged);
             if (mergedStr !== currentRaw) {
               localStorage.setItem(STORAGE_BALANCES_KEY, mergedStr);
@@ -3229,13 +3238,17 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                       hideDeveloperMode: typeof data.hideDeveloperMode === 'boolean' ? data.hideDeveloperMode : prev.hideDeveloperMode
                     }));
                   }
+                  if (Number(data.balanceResetEpoch || 0) > 0) {
+                    applyBalanceResetEpochIfNewer(Number(data.balanceResetEpoch));
+                  }
                   if (data.accountBalances && typeof data.accountBalances === 'object') {
                     try {
+                      localStorage.removeItem('baserocky_account_balances_v2');
                       const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
                       let currentParsed: any = {};
                       if (currentRaw) currentParsed = JSON.parse(currentRaw);
                       const balSecTs = Number(data.sectionTimestamps?.accountBalances || data.updatedAt || 0);
-                      const merged = sanitizeAndMergeBalancesMap(currentParsed, data.accountBalances, balSecTs);
+                      const merged = sanitizeAndMergeBalancesMap(currentParsed, data.accountBalances, balSecTs, data.balanceMeta);
                       localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(merged));
                       window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
                     } catch {}
@@ -3908,13 +3921,17 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                         return mergedWd;
                       });
                     }
+                    if (Number(cfgData.balanceResetEpoch || 0) > 0) {
+                      applyBalanceResetEpochIfNewer(Number(cfgData.balanceResetEpoch));
+                    }
                     if (cfgData.accountBalances && typeof cfgData.accountBalances === 'object') {
                       try {
+                        localStorage.removeItem('baserocky_account_balances_v2');
                         const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
                         let currentParsed: any = {};
                         if (currentRaw) currentParsed = JSON.parse(currentRaw);
                         const balSecTs = Number(cfgData.sectionTimestamps?.accountBalances || cfgData.updatedAt || 0);
-                        const merged = sanitizeAndMergeBalancesMap(currentParsed, cfgData.accountBalances, balSecTs);
+                        const merged = sanitizeAndMergeBalancesMap(currentParsed, cfgData.accountBalances, balSecTs, cfgData.balanceMeta);
                         const mergedStr = JSON.stringify(merged);
                         if (mergedStr !== currentRaw) {
                           localStorage.setItem(STORAGE_BALANCES_KEY, mergedStr);
@@ -4481,6 +4498,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
 
       localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(parsed));
+      try { localStorage.removeItem('baserocky_account_balances_v2'); } catch {}
       
       // Dispatch custom window event when explicitly broadcast or manual adjustment
       if (broadcast) {
@@ -13534,9 +13552,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       if (serverBalRes?.success) {
+        if (Number(serverBalRes.balanceResetEpoch || 0) > 0) {
+          applyBalanceResetEpochIfNewer(Number(serverBalRes.balanceResetEpoch));
+        }
         // Merge server-authoritative balances (including Admin manual IDR/token injections & QRIS credits) into local storage
         if (serverBalRes.balances && typeof serverBalRes.balances === 'object' && Object.keys(serverBalRes.balances).length > 0) {
           try {
+            localStorage.removeItem('baserocky_account_balances_v2');
             const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
             let currentParsed: any = {};
             if (currentRaw) {

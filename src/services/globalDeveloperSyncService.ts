@@ -1,4 +1,4 @@
-import { doc, onSnapshot, setDoc, getDoc, type Firestore } from 'firebase/firestore';
+import { doc, onSnapshot, setDoc, getDoc, deleteField, type Firestore } from 'firebase/firestore';
 import {
   QRISMerchantConfig,
   ProtocolFeeConfig,
@@ -68,10 +68,10 @@ import {
 import { persistAuxDataToDurableStore } from './vaultPersistence';
 import { adminFetch, isAdminSessionActiveSync, parseValidApiJson } from './adminAuthService';
 import {
+  applyBalanceResetEpochIfNewer,
   getIncomingBalanceAssetMetaTs,
   mergeServerBalanceMeta,
-  shouldAcceptIncomingBalanceEntry,
-  shouldProtectLocalAccountBalances
+  shouldAcceptIncomingBalanceEntry
 } from './gameWalletBridge';
 import {
   firebaseAuth,
@@ -372,6 +372,7 @@ export interface GlobalDeveloperControlPayload {
   withdrawalOrders?: WithdrawalOrderRecord[];
   accountBalances?: Record<string, any>;
   balanceMeta?: Record<string, any>;
+  balanceResetEpoch?: number;
   tokenCreationFees?: Record<string, any>;
   slotEngineConfig?: SlotEngineConfig;
   supportConfig?: CustomerSupportConfig;
@@ -407,7 +408,7 @@ const STORAGE_BOT_DEV_FEE_KEY = 'baserocky_bot_dev_fee_v1';
 const STORAGE_CUSTOM_FUTURES_PAIRS_KEY = 'baserocky_custom_futures_pairs_v1';
 const STORAGE_BUY_ORDERS_KEY = 'baserocky_buy_orders';
 const STORAGE_WITHDRAW_ORDERS_KEY = 'baserocky_withdraw_orders';
-const STORAGE_BALANCES_KEY = 'baserocky_account_balances_v2';
+const STORAGE_BALANCES_KEY = 'baserocky_balances_v2';
 export const STORAGE_TOKEN_CREATION_FEES_KEY = 'baserocky_token_creation_fees_v1';
 export const TOKEN_CREATION_FEES_UPDATED_EVENT = 'token_creation_fees_updated';
 const STORAGE_SUPPORT_CONFIG_KEY = 'tapdex_customer_support_config_v2';
@@ -1275,7 +1276,11 @@ export const subscribeToDeveloperControl = (
           (snapshot) => {
             if (snapshot.exists()) {
               const balData = snapshot.data();
+              if (balData && Number(balData.balanceResetEpoch || 0) > 0) {
+                applyBalanceResetEpochIfNewer(Number(balData.balanceResetEpoch));
+              }
               if (balData && balData.balances && typeof balData.balances === 'object') {
+                try { localStorage.removeItem('baserocky_account_balances_v2'); } catch {}
                 const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
                 let currentParsed: any = {};
                 try { if (currentRaw) currentParsed = JSON.parse(currentRaw); } catch {}
@@ -1287,7 +1292,12 @@ export const subscribeToDeveloperControl = (
                 );
                 if (setJsonIfChanged(STORAGE_BALANCES_KEY, merged)) {
                   window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
-                  onUpdate({ accountBalances: merged, balanceMeta: balData.balanceMeta, updatedAt: balData.updatedAt });
+                  onUpdate({
+                    accountBalances: merged,
+                    balanceMeta: balData.balanceMeta,
+                    balanceResetEpoch: Number(balData.balanceResetEpoch || 0) || undefined,
+                    updatedAt: balData.updatedAt
+                  });
                 }
               }
             }
@@ -1774,7 +1784,11 @@ export const subscribeToDeveloperControl = (
                 Array.isArray(serverDelSyms)
               );
             }
+            if (Number((data as any).balanceResetEpoch || 0) > 0) {
+              applyBalanceResetEpochIfNewer(Number((data as any).balanceResetEpoch));
+            }
             if (data.accountBalances && typeof data.accountBalances === 'object') {
+              try { localStorage.removeItem('baserocky_account_balances_v2'); } catch {}
               const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
               let currentParsed: any = {};
               try { if (currentRaw) currentParsed = JSON.parse(currentRaw); } catch {}
@@ -2143,7 +2157,11 @@ export const subscribeToDeveloperControl = (
         }
         if (balSnap && balSnap.exists()) {
           const balData = balSnap.data();
+          if (balData && Number(balData.balanceResetEpoch || 0) > 0) {
+            applyBalanceResetEpochIfNewer(Number(balData.balanceResetEpoch));
+          }
           if (balData && balData.balances && typeof balData.balances === 'object') {
+            try { localStorage.removeItem('baserocky_account_balances_v2'); } catch {}
             const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
             let currentParsed: any = {};
             try { if (currentRaw) currentParsed = JSON.parse(currentRaw); } catch {}
@@ -2155,7 +2173,12 @@ export const subscribeToDeveloperControl = (
             );
             if (setJsonIfChanged(STORAGE_BALANCES_KEY, merged)) {
               window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
-              onUpdate({ accountBalances: merged, balanceMeta: balData.balanceMeta, updatedAt: balData.updatedAt });
+              onUpdate({
+                accountBalances: merged,
+                balanceMeta: balData.balanceMeta,
+                balanceResetEpoch: Number(balData.balanceResetEpoch || 0) || undefined,
+                updatedAt: balData.updatedAt
+              });
             }
           }
         }
@@ -2889,6 +2912,48 @@ export const broadcastDeveloperControlGlobally = async (
   };
 };
 
+export const replaceGlobalAccountBalancesInFirestore = async (params: {
+  balances: Record<string, any>;
+  balanceMeta?: Record<string, any>;
+  balanceResetEpoch?: number;
+}): Promise<{ ok: boolean; error?: string }> => {
+  if (!db || !isVerifiedAdminFirebaseUser(firebaseAuth.currentUser)) {
+    return { ok: false, error: 'Login Google Admin (defibonk@gmail.com) diperlukan untuk mengganti data Firestore.' };
+  }
+  const nowTs = Date.now();
+  const cleanBalances = sanitizeAndMergeAccountBalances({}, params.balances || {}, nowTs, params.balanceMeta);
+  const nextEpoch = Number(params.balanceResetEpoch || nowTs);
+  try {
+    // Full replace (merge: false) so removed/zeroed fake balances (e.g. Solana USDC, stale IDR) are permanently deleted from Firestore!
+    await setDoc(
+      doc(db, 'system_config', 'account_balances'),
+      stripUndefinedDeep({
+        balances: cleanBalances,
+        balanceMeta: params.balanceMeta && typeof params.balanceMeta === 'object' ? params.balanceMeta : {},
+        balanceResetEpoch: nextEpoch,
+        updatedAt: nowTs
+      }),
+      { merge: false }
+    );
+    // Strip any legacy duplicate accountBalances field from developer_control & publish balanceResetEpoch so all devices clear stale local caches.
+    await setDoc(
+      doc(db, 'system_config', 'developer_control'),
+      {
+        accountBalances: deleteField(),
+        balanceMeta: deleteField(),
+        balanceResetEpoch: nextEpoch,
+        updatedAt: nowTs
+      },
+      { merge: true }
+    );
+    delete lastClientFirestoreHashes['accountBalances'];
+    return { ok: true };
+  } catch (err: any) {
+    handleFirestoreError(err, OperationType.WRITE, 'system_config/account_balances');
+    return { ok: false, error: err?.message || 'Gagal memperbarui Firestore' };
+  }
+};
+
 export const saveQRISConfigGlobally = async (config: QRISMerchantConfig): Promise<void> => {
   await broadcastDeveloperControlGlobally({ qrisConfig: config });
 };
@@ -2896,5 +2961,6 @@ export const saveQRISConfigGlobally = async (config: QRISMerchantConfig): Promis
 export const globalDeveloperSyncService = {
   broadcastUpdate: broadcastDeveloperControlGlobally,
   subscribe: subscribeToDeveloperControl,
-  saveQRIS: saveQRISConfigGlobally
+  saveQRIS: saveQRISConfigGlobally,
+  replaceAccountBalances: replaceGlobalAccountBalancesInFirestore
 };

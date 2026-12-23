@@ -1229,6 +1229,7 @@ let serverCustomFuturesPairs: any[] = [];
 let serverDeletedFuturesPairSymbols: string[] = [];
 let serverAccountBalances: Record<string, any> = {};
 let serverBalanceMeta: Record<string, Record<string, Record<string, { updatedAt: number; value?: string; lastSource?: string }>>> = {};
+let serverBalanceResetEpoch: number = 0;
 let serverSettlementTransactions: any[] = [];
 let serverWalletVaults: Record<string, any> = {};
 
@@ -1635,6 +1636,10 @@ function mergeIncomingAccountBalancesSafely(
         if (!upperSym) return;
         const localTs = getServerBalanceMetaTs(accKey, normNet, upperSym);
         const incTs = getIncomingServerMetaTs(incomingMeta, accKey, normNet, upperSym);
+        // CRITICAL: Never let an older or untracked cloud snapshot resurrect balances from before a global purge/reset!
+        if (serverBalanceResetEpoch > 0 && (incTs <= 0 || incTs <= serverBalanceResetEpoch)) {
+          return;
+        }
         // CRITICAL: Never let an older or untracked cloud snapshot overwrite a balance already mutated by game loss/win/withdrawal/admin inject!
         if (localTs > 0 && (incTs <= 0 || incTs <= localTs)) {
           return;
@@ -2991,6 +2996,9 @@ async function loadStateFromFirestore(): Promise<any | null> {
       hasCloudData = true;
       const bData = balSnap.data();
       const subTs = sanitizeCloudSectionTs(bData?.updatedAt || bData?.savedAt || 0);
+      if (Number(bData?.balanceResetEpoch || 0) > 0) {
+        result.balanceResetEpoch = Math.max(Number(result.balanceResetEpoch || 0), Number(bData.balanceResetEpoch));
+      }
       if (bData?.balances && typeof bData.balances === 'object') {
         if (Object.keys(bData.balances).some(k => isGenericAccountBalanceKey(k))) {
           result.hadGenericAccountBalances = true;
@@ -4110,6 +4118,9 @@ function loadDatabase() {
         if (parsed.balanceMeta && typeof parsed.balanceMeta === 'object') {
           serverBalanceMeta = parsed.balanceMeta;
         }
+        if (Number(parsed.balanceResetEpoch || 0) > 0) {
+          serverBalanceResetEpoch = Number(parsed.balanceResetEpoch);
+        }
         if (Array.isArray(parsed.settlementTransactions)) {
           serverSettlementTransactions = parsed.settlementTransactions.slice(0, 2000);
         }
@@ -4459,6 +4470,7 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
       deletedFuturesPairSymbols: serverDeletedFuturesPairSymbols,
       accountBalances: serverAccountBalances,
       balanceMeta: serverBalanceMeta,
+      balanceResetEpoch: serverBalanceResetEpoch,
       settlementTransactions: serverSettlementTransactions.slice(0, 2000),
       gameOffsets: serverGameOffsets,
       walletVaults: serverWalletVaults,
@@ -6512,8 +6524,10 @@ async function startServer() {
       ...(isAdmin ? {
         depositOrders: serverDepositOrders,
         withdrawalOrders: serverWithdrawalOrders,
-        accountBalances: serverAccountBalances
+        accountBalances: serverAccountBalances,
+        balanceMeta: serverBalanceMeta
       } : {}),
+      balanceResetEpoch: serverBalanceResetEpoch,
       verifiedMerchants: serverVerifiedMerchants,
       p2pVerifiedMerchants: serverVerifiedMerchants,
       tokenCreationFees: serverConfig.tokenCreationFees,
@@ -7080,6 +7094,7 @@ async function startServer() {
       botConfig: serverBotConfig,
       accountBalances: serverAccountBalances,
       balanceMeta: serverBalanceMeta,
+      balanceResetEpoch: serverBalanceResetEpoch,
       sectionTimestamps: serverSectionTimestamps,
       firestoreSynced,
       firestoreWritePaused: isServerFirestoreWritePaused(),
@@ -9202,6 +9217,7 @@ async function startServer() {
         success: true,
         balances: serverAccountBalances,
         balanceMeta: serverBalanceMeta,
+        balanceResetEpoch: serverBalanceResetEpoch,
         gameOffsets: serverGameOffsets,
         settlementTransactions: serverSettlementTransactions.slice(0, 200),
         updatedAt
@@ -9212,6 +9228,7 @@ async function startServer() {
         success: true,
         balances: {},
         balanceMeta: {},
+        balanceResetEpoch: serverBalanceResetEpoch,
         gameOffsets: {},
         settlementTransactions: [],
         updatedAt
@@ -9240,6 +9257,7 @@ async function startServer() {
       success: true,
       balances: matchedEntries,
       balanceMeta: getScopedServerBalanceMeta(allowedAddrs),
+      balanceResetEpoch: serverBalanceResetEpoch,
       gameOffsets: matchedOffsets,
       settlementTransactions: matchedSettlements,
       updatedAt
@@ -9369,7 +9387,112 @@ async function startServer() {
       markSectionUpdated('accountBalances');
       saveDatabase(true, true);
     }
-    res.json({ success: true, balances: serverAccountBalances, balanceMeta: serverBalanceMeta });
+    res.json({
+      success: true,
+      balances: serverAccountBalances,
+      balanceMeta: serverBalanceMeta,
+      balanceResetEpoch: serverBalanceResetEpoch
+    });
+  });
+
+  app.post('/api/admin/balances/purge', requireAdminAuth, (req, res) => {
+    const now = Date.now();
+    const mode = String(req.body?.mode || 'all').trim().toLowerCase();
+    const rawAddr = String(req.body?.targetAddress || '').trim();
+    const rawAddresses: string[] = Array.isArray(req.body?.targetAddresses)
+      ? req.body.targetAddresses.map((s: any) => String(s || '').trim().toLowerCase()).filter(Boolean)
+      : [];
+    const targetAddrSet = new Set<string>(rawAddresses);
+    if (rawAddr) targetAddrSet.add(rawAddr.toLowerCase());
+    const targetNet = req.body?.networkId ? normalizeServerGameNetworkId(String(req.body.networkId)) : '';
+    const targetSym = req.body?.symbol ? String(req.body.symbol).toUpperCase().trim() : '';
+
+    if (mode === 'all') {
+      serverAccountBalances = {};
+      serverBalanceMeta = {};
+      serverGameOffsets = {};
+      serverBalanceResetEpoch = now;
+    } else if (mode === 'wallet' && targetAddrSet.size > 0) {
+      Object.keys(serverAccountBalances).forEach((k) => {
+        if (!targetAddrSet.has(k.toLowerCase())) return;
+        const netMap = serverAccountBalances[k];
+        if (netMap && typeof netMap === 'object') {
+          Object.entries(netMap).forEach(([nKey, tokMap]) => {
+            if (tokMap && typeof tokMap === 'object') {
+              Object.keys(tokMap as Record<string, any>).forEach((sKey) => {
+                setServerBalanceMeta(k, nKey, sKey.toUpperCase().trim(), now, '0', 'admin_purge');
+              });
+            }
+          });
+        }
+        delete serverAccountBalances[k];
+      });
+      Object.keys(serverGameOffsets).forEach((k) => {
+        if (targetAddrSet.has(k.toLowerCase())) delete serverGameOffsets[k];
+      });
+    } else if (mode === 'asset' && targetSym) {
+      const nextBalances: Record<string, any> = {};
+      Object.entries(serverAccountBalances || {}).forEach(([k, netMap]) => {
+        const matchAddr = targetAddrSet.size === 0 || targetAddrSet.has(k.toLowerCase());
+        if (!netMap || typeof netMap !== 'object') return;
+        const nextNetMap: Record<string, any> = {};
+        Object.entries(netMap as Record<string, any>).forEach(([nKey, tokMap]) => {
+          const normN = normalizeServerGameNetworkId(nKey);
+          const matchNet = !targetNet || normN === targetNet;
+          if (!tokMap || typeof tokMap !== 'object') return;
+          const nextTokMap: Record<string, any> = {};
+          Object.entries(tokMap as Record<string, any>).forEach(([sKey, v]) => {
+            if (matchAddr && matchNet && sKey.toUpperCase().trim() === targetSym) {
+              setServerBalanceMeta(k, normN, targetSym, now, '0', 'admin_purge');
+              return;
+            }
+            nextTokMap[sKey] = v;
+          });
+          if (Object.keys(nextTokMap).length > 0) nextNetMap[nKey] = nextTokMap;
+        });
+        if (Object.keys(nextNetMap).length > 0) nextBalances[k] = nextNetMap;
+      });
+      serverAccountBalances = nextBalances;
+      targetAddrSet.forEach((lowerA) => {
+        if (targetNet) {
+          setServerBalanceMeta(lowerA, targetNet, targetSym, now, '0', 'admin_purge');
+        }
+      });
+      Object.keys(serverGameOffsets).forEach((k) => {
+        const matchAddr = targetAddrSet.size === 0 || targetAddrSet.has(k.toLowerCase());
+        if (!matchAddr) return;
+        const netObj = serverGameOffsets[k];
+        if (!netObj || typeof netObj !== 'object') return;
+        Object.keys(netObj).forEach((nKey) => {
+          const normN = normalizeServerGameNetworkId(nKey);
+          if (targetNet && normN !== targetNet) return;
+          if (netObj[nKey] && typeof netObj[nKey] === 'object') {
+            Object.keys(netObj[nKey]).forEach((sKey) => {
+              if (sKey.toUpperCase().trim() === targetSym) {
+                delete netObj[nKey][sKey];
+              }
+            });
+            if (Object.keys(netObj[nKey]).length === 0) delete netObj[nKey];
+          }
+        });
+        if (Object.keys(netObj).length === 0) delete serverGameOffsets[k];
+      });
+    } else {
+      return res.status(400).json({ success: false, error: 'Parameter purge saldo tidak valid.' });
+    }
+
+    markSectionUpdated('accountBalances', now);
+    serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), now);
+    saveDatabase(true, true);
+    res.json({
+      success: true,
+      mode,
+      balances: serverAccountBalances,
+      balanceMeta: serverBalanceMeta,
+      gameOffsets: serverGameOffsets,
+      balanceResetEpoch: serverBalanceResetEpoch,
+      updatedAt: now
+    });
   });
 
   // Presale Referral Rewards System (Cross-device, Global)

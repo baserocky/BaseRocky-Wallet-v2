@@ -421,6 +421,14 @@ export async function restoreAuxDataFromDurableStore<T = any>(
   return await idbRead<T>(STORE_KV, mapped);
 }
 
+export async function clearDurableAccountBalances(): Promise<void> {
+  try {
+    await idbWrite(STORE_KV, KEY_ACCOUNT_BALANCES, {});
+  } catch {
+    // ignore
+  }
+}
+
 export async function persistVaultSnapshot(params: {
   encryptedVault: EncryptedVault;
   activeAccountId?: string;
@@ -430,20 +438,20 @@ export async function persistVaultSnapshot(params: {
   contacts?: Contact[];
   accountBalances?: Record<string, any>;
 }): Promise<void> {
-  const { encryptedVault, activeAccountId, transactions, futuresPositions, settings, contacts, accountBalances } = params;
+  const { encryptedVault, activeAccountId, transactions, futuresPositions, settings, contacts } = params;
   if (!encryptedVault || !Array.isArray(encryptedVault.accounts) || encryptedVault.accounts.length === 0) return;
 
   void requestDurableOriginStorage();
 
   // Mirror locally into IndexedDB (survives browser HTTP cache clears & many site-cache sweeps)
+  // NOTE: Never persist volatile accountBalances into IndexedDB so spent IDR or simulated tokens never resurrect.
   await Promise.allSettled([
     idbWrite(STORE_KV, KEY_VAULT_BACKUP, encryptedVault),
     activeAccountId ? idbWrite(STORE_KV, KEY_ACTIVE_ACCOUNT, activeAccountId) : Promise.resolve(false),
     transactions ? idbWrite(STORE_KV, KEY_TRANSACTIONS, transactions.slice(0, 150)) : Promise.resolve(false),
     futuresPositions ? idbWrite(STORE_KV, KEY_FUTURES_POSITIONS, futuresPositions.slice(0, 150)) : Promise.resolve(false),
     settings ? idbWrite(STORE_KV, KEY_SETTINGS, settings) : Promise.resolve(false),
-    contacts ? idbWrite(STORE_KV, KEY_CONTACTS, contacts.slice(0, 100)) : Promise.resolve(false),
-    accountBalances ? idbWrite(STORE_KV, KEY_ACCOUNT_BALANCES, accountBalances) : Promise.resolve(false)
+    contacts ? idbWrite(STORE_KV, KEY_CONTACTS, contacts.slice(0, 100)) : Promise.resolve(false)
   ]);
 
   // Also sync strictly-encrypted EncryptedVault + metadata to server recovery cookie session
@@ -489,7 +497,6 @@ export async function restoreDurableVaultState(): Promise<RestoredDurableWalletS
     idbPositions,
     idbSettings,
     idbContacts,
-    idbBalances,
     idbCustomTokens,
     idbCustomPairs,
     idbDeletedPairs
@@ -500,7 +507,6 @@ export async function restoreDurableVaultState(): Promise<RestoredDurableWalletS
     idbRead<FuturesPosition[]>(STORE_KV, KEY_FUTURES_POSITIONS),
     idbRead<Partial<WalletSettings>>(STORE_KV, KEY_SETTINGS),
     idbRead<Contact[]>(STORE_KV, KEY_CONTACTS),
-    idbRead<Record<string, any>>(STORE_KV, KEY_ACCOUNT_BALANCES),
     idbRead<any[]>(STORE_KV, KEY_CUSTOM_TOKENS),
     idbRead<any[]>(STORE_KV, KEY_CUSTOM_FUTURES_PAIRS),
     idbRead<string[]>(STORE_KV, KEY_DELETED_FUTURES_PAIRS)
@@ -523,7 +529,6 @@ export async function restoreDurableVaultState(): Promise<RestoredDurableWalletS
       futuresPositions: idbPositions || undefined,
       settings: idbSettings || undefined,
       contacts: idbContacts || undefined,
-      accountBalances: idbBalances || undefined,
       customTokens: idbCustomTokens || undefined,
       customFuturesPairs: idbCustomPairs || undefined,
       deletedFuturesPairs: idbDeletedPairs || undefined,
@@ -538,7 +543,7 @@ export async function restoreDurableVaultState(): Promise<RestoredDurableWalletS
       if (Array.isArray(idbPositions)) localStorage.setItem('baserocky_futures_positions_v2', JSON.stringify(idbPositions));
       if (idbSettings) localStorage.setItem('baserocky_settings_v2', JSON.stringify(idbSettings));
       if (Array.isArray(idbContacts)) localStorage.setItem('baserocky_contacts_v2', JSON.stringify(idbContacts));
-      if (idbBalances) localStorage.setItem('baserocky_balances_v2', JSON.stringify(idbBalances));
+      // Do NOT resurrect stale IndexedDB balances into baserocky_balances_v2
       if (Array.isArray(idbCustomTokens) && idbCustomTokens.length > 0 && !localStorage.getItem('baserocky_custom_tokens_v2')) {
         const tokJson = JSON.stringify(idbCustomTokens);
         localStorage.setItem('baserocky_custom_tokens_v2', tokJson);
@@ -560,7 +565,6 @@ export async function restoreDurableVaultState(): Promise<RestoredDurableWalletS
       futuresPositions: idbPositions || undefined,
       settings: idbSettings || undefined,
       contacts: idbContacts || undefined,
-      accountBalances: idbBalances || undefined,
       customTokens: idbCustomTokens || undefined,
       customFuturesPairs: idbCustomPairs || undefined,
       deletedFuturesPairs: idbDeletedPairs || undefined,
@@ -604,7 +608,6 @@ export async function restoreDurableVaultState(): Promise<RestoredDurableWalletS
           futuresPositions: Array.isArray(data.futuresPositions) ? data.futuresPositions : idbPositions || undefined,
           settings: data.settings || idbSettings || undefined,
           contacts: Array.isArray(data.contacts) ? data.contacts : idbContacts || undefined,
-          accountBalances: idbBalances || undefined,
           customTokens: idbCustomTokens || undefined,
           customFuturesPairs: idbCustomPairs || undefined,
           deletedFuturesPairs: idbDeletedPairs || undefined,

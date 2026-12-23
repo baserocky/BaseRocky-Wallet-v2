@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Download, Smartphone, Share, PlusSquare, X, CheckCircle2, MoreVertical } from 'lucide-react';
+import { Download, Smartphone, Share, PlusSquare, X, CheckCircle2, MoreVertical, Copy, Check, AlertTriangle } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { NativeBridge } from '../services/nativeBridge';
 import { useAppLanguage } from '../hooks/useAppLanguage';
@@ -15,9 +15,18 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   className = '',
   onOpenApkModal,
 }) => {
-  const { isInstallable, isInstalled, isIOS, isAndroid, install } = usePWAInstall();
+  const { isInstallable, isInstalled, isIOS, isAndroid, isInAppBrowser, isIOSSafari, inAppName, install } = usePWAInstall();
   const { isId } = useAppLanguage();
   const [showGuide, setShowGuide] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const handleCopyInstallUrl = async () => {
+    const url = typeof window !== 'undefined' ? `${window.location.origin}/?pwa=1` : 'https://baserocky.com/?pwa=1';
+    NativeBridge.hapticFeedback('light');
+    await NativeBridge.copyToClipboard(url);
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 2000);
+  };
 
   // Never show install prompt when already running inside standalone PWA or Capacitor APK
   if (isInstalled) {
@@ -86,6 +95,35 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                 </p>
               </div>
             </div>
+
+            {(isInAppBrowser || (isIOS && !isIOSSafari)) && (
+              <div className="p-3 rounded-2xl bg-amber-950/60 border border-amber-500/45 text-[11px] text-amber-100 space-y-2">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <p className="leading-snug">
+                    {isInAppBrowser
+                      ? (isId
+                          ? <>Anda sedang membuka dari <b>{inAppName || 'browser dalam aplikasi'}</b>. Salin link ini lalu buka di <b>{isIOS ? 'Safari' : 'Google Chrome'}</b>.</>
+                          : <>Opened inside <b>{inAppName || 'in-app browser'}</b>. Copy this link and open it in <b>{isIOS ? 'Safari' : 'Google Chrome'}</b>.</>)
+                      : (isId
+                          ? <>Di iPhone, paling mudah dibuka lewat browser <b>Safari</b> agar menu &quot;Tambahkan ke Layar Utama&quot; muncul.</>
+                          : <>On iPhone, open this link in <b>Safari</b> so &quot;Add to Home Screen&quot; always appears.</>)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCopyInstallUrl}
+                  className="w-full py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>
+                    {copiedLink
+                      ? (isId ? 'Tautan Disalin!' : 'Link Copied!')
+                      : (isId ? `Salin Link (${isIOS ? 'Safari' : 'Chrome'})` : `Copy Link (${isIOS ? 'Safari' : 'Chrome'})`)}
+                  </span>
+                </button>
+              </div>
+            )}
 
             {isIOS ? (
               <div className="space-y-2.5 text-xs">

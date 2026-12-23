@@ -23,8 +23,8 @@ import {
 import { BaseRockyLogo } from '../BaseRockyLogo';
 import { NativeBridge } from '../../services/nativeBridge';
 import { useLandingLanguage } from '../../context/LandingLanguageContext';
-import { triggerApkDownload, APK_INFO } from '../../services/apkDownloader';
-import { usePWAInstall } from '../../hooks/usePWAInstall';
+import { triggerApkDownload, getApkInstallStatus, ApkAvailabilityStatus, APK_INFO } from '../../services/apkDownloader';
+import { usePWAInstall, detectInstallEnvironment } from '../../hooks/usePWAInstall';
 
 interface ApkDownloadModalProps {
   isOpen: boolean;
@@ -43,48 +43,62 @@ export const ApkDownloadModal: React.FC<ApkDownloadModalProps> = ({
 }) => {
   const { language, t } = useLandingLanguage();
   const isId = language === 'id';
-  const { isInstallable, install } = usePWAInstall();
-  const [platform, setPlatform] = useState<'android' | 'ios'>('android');
+  const { isInstallable, isInAppBrowser, isIOSSafari, inAppName, install } = usePWAInstall();
+  const [platform, setPlatform] = useState<'android' | 'ios'>(() =>
+    detectInstallEnvironment().isIOS ? 'ios' : 'android'
+  );
   const [copied, setCopied] = useState(false);
+  const [copiedWebUrl, setCopiedWebUrl] = useState(false);
   const [hasTriggeredDownload, setHasTriggeredDownload] = useState(false);
   const [showPlayProtectGuide, setShowPlayProtectGuide] = useState(true);
   const [showChromeManualHint, setShowChromeManualHint] = useState(false);
+  const [apkStatus, setApkStatus] = useState<ApkAvailabilityStatus | null>(null);
 
-  // Automatically detect platform (iOS vs Android)
+  // Check real APK availability on the current host whenever the modal opens on Android
   useEffect(() => {
-    if (typeof navigator !== 'undefined') {
-      const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-      if (isIOS) {
-        setPlatform('ios');
-      }
-    }
-  }, []);
-
-  // Automatically trigger APK download when opened via "Get APK" on Android
-  useEffect(() => {
-    if (isOpen && autoDownload && !hasTriggeredDownload && platform === 'android') {
-      setHasTriggeredDownload(true);
-      const timer = setTimeout(() => {
-        triggerApkDownload();
-      }, 300);
-      return () => clearTimeout(timer);
-    }
     if (!isOpen) {
       setHasTriggeredDownload(false);
+      return;
     }
+    let cancelled = false;
+    getApkInstallStatus()
+      .then((status) => {
+        if (cancelled) return;
+        setApkStatus(status);
+        // Only auto-trigger download when a verified local APK binary is actually hosted
+        if (autoDownload && !hasTriggeredDownload && platform === 'android' && status.available) {
+          setHasTriggeredDownload(true);
+          triggerApkDownload();
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setApkStatus({ available: false, source: 'unknown', releaseUrl: APK_INFO.mirrorUrl });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, autoDownload, hasTriggeredDownload, platform]);
 
   if (!isOpen) return null;
 
   const currentUrl = typeof window !== 'undefined' ? window.location.origin : 'https://baserocky.com';
+  const webInstallUrl = `${currentUrl}/?pwa=1`;
   const apkDownloadUrl = `${currentUrl}/baserocky-wallet.apk?v=${APK_INFO.version}`;
 
   const handleCopyLink = async () => {
     NativeBridge.hapticFeedback('light');
-    await NativeBridge.copyToClipboard(apkDownloadUrl);
+    await NativeBridge.copyToClipboard(platform === 'ios' ? webInstallUrl : apkDownloadUrl);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleCopyWebUrl = async () => {
+    NativeBridge.hapticFeedback('light');
+    await NativeBridge.copyToClipboard(webInstallUrl);
+    setCopiedWebUrl(true);
+    setTimeout(() => setCopiedWebUrl(false), 2000);
   };
 
   const handleManualDownload = (url?: string) => {
@@ -161,6 +175,45 @@ export const ApkDownloadModal: React.FC<ApkDownloadModalProps> = ({
             <span>iOS / iPhone (PWA)</span>
           </button>
         </div>
+
+        {/* In-App Browser Warning (WhatsApp, Instagram, Telegram, TikTok, Facebook, etc.) */}
+        {isInAppBrowser && (
+          <div className="p-3.5 bg-amber-950/60 border border-amber-500/45 rounded-2xl space-y-2">
+            <div className="flex items-start gap-2.5 text-xs">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div className="flex-1 min-w-0">
+                <p className="font-bold text-amber-300">
+                  {isId
+                    ? `Terdeteksi Browser Dalam Aplikasi (${inAppName || 'WebView'})`
+                    : `In-App Browser Detected (${inAppName || 'WebView'})`}
+                </p>
+                <p className="text-[11px] text-amber-100/90 mt-0.5 leading-relaxed">
+                  {platform === 'ios'
+                    ? (isId
+                        ? 'Instalasi di iPhone tidak bisa dilakukan dari dalam aplikasi ini. Salin tautan di bawah lalu buka di Safari.'
+                        : 'iPhone installation is blocked inside this app browser. Copy the link below and open it in Safari.')
+                    : (isId
+                        ? 'Browser bawaan aplikasi sering memblokir instalasi PWA & APK. Salin tautan di bawah lalu buka di Google Chrome.'
+                        : 'In-app browsers often block PWA & APK installation. Copy the link below and open it in Google Chrome.')}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleCopyWebUrl}
+              className="w-full py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+            >
+              {copiedWebUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>
+                {copiedWebUrl
+                  ? (isId ? 'Tautan Disalin!' : 'Link Copied!')
+                  : platform === 'ios'
+                  ? (isId ? 'Salin Link untuk Dibuka di Safari' : 'Copy Link to Open in Safari')
+                  : (isId ? 'Salin Link untuk Dibuka di Chrome' : 'Copy Link to Open in Chrome')}
+              </span>
+            </button>
+          </div>
+        )}
 
         {/* ANDROID VIEW */}
         {platform === 'android' && (
@@ -296,6 +349,17 @@ export const ApkDownloadModal: React.FC<ApkDownloadModalProps> = ({
                 </div>
               </div>
 
+              {/* Direct APK Status Badge */}
+              {apkStatus && !apkStatus.available && (
+                <div className="p-2.5 rounded-xl bg-amber-950/50 border border-amber-500/35 text-[11px] text-amber-200 leading-snug">
+                  {isId ? (
+                    <>File <code>.apk</code> belum diunggah di server ini (akan diarahkan ke link GitHub Release). Untuk hasil 100% langsung terpasang sekarang, gunakan tombol hijau <b>Pasang di HP (PWA)</b> di atas.</>
+                  ) : (
+                    <>The <code>.apk</code> binary is not hosted on this server yet (button redirects to GitHub Release). For instant 100% working installation, use the green <b>Install on Phone (PWA)</b> button above.</>
+                  )}
+                </div>
+              )}
+
               {/* Direct Download Button */}
               <button
                 type="button"
@@ -308,7 +372,11 @@ export const ApkDownloadModal: React.FC<ApkDownloadModalProps> = ({
                   <Download className="w-5 h-5 stroke-[2.5]" />
                 )}
                 <span>
-                  {hasTriggeredDownload ? t.modal.reDownloadBtn : t.modal.downloadApkBtn}
+                  {hasTriggeredDownload
+                    ? t.modal.reDownloadBtn
+                    : apkStatus && !apkStatus.available
+                    ? (isId ? 'Coba Unduh APK via GitHub Release' : 'Download APK via GitHub Release')
+                    : t.modal.downloadApkBtn}
                 </span>
               </button>
 
@@ -493,13 +561,32 @@ export const ApkDownloadModal: React.FC<ApkDownloadModalProps> = ({
                 </p>
                 <p className="text-slate-300 text-[11px] mt-0.5 leading-relaxed">
                   {isId ? (
-                    <>Perangkat iOS (iPhone / iPad) tidak mendukung file format <code>.apk</code>. Namun, BaseRocky Wallet dapat dipasang sebagai aplikasi asli (PWA) di layar utama iPhone Anda dalam 5 detik melalui Safari!</>
+                    <>Perangkat iOS (iPhone / iPad) tidak mendukung file format <code>.apk</code>. Namun, BaseRocky Wallet dapat dipasang sebagai aplikasi layar penuh (PWA) di layar utama iPhone Anda dalam 5 detik melalui <b>Safari</b>!</>
                   ) : (
-                    <>iOS devices (iPhone / iPad) do not support <code>.apk</code> installers. However, BaseRocky Wallet can be added to your iPhone Home Screen as a native-feel PWA in 5 seconds via Safari!</>
+                    <>iOS devices (iPhone / iPad) do not support <code>.apk</code> installers. However, BaseRocky Wallet can be added to your iPhone Home Screen as a full-screen PWA in 5 seconds via <b>Safari</b>!</>
                   )}
                 </p>
               </div>
             </div>
+
+            {/* Extra hint when user opens on iPhone using Chrome/Edge/Firefox instead of Safari */}
+            {!isInAppBrowser && !isIOSSafari && (
+              <div className="p-3 bg-[#172030] border border-cyan-500/35 rounded-2xl flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-cyan-200 leading-snug">
+                  {isId
+                    ? 'Disarankan membuka link di browser Apple Safari agar menu "Add to Home Screen" selalu muncul.'
+                    : 'Open this link in Apple Safari so "Add to Home Screen" always appears cleanly.'}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyLink}
+                  className="shrink-0 px-2.5 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-black font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                  <span>{copied ? (isId ? 'Disalin' : 'Copied') : (isId ? 'Salin' : 'Copy')}</span>
+                </button>
+              </div>
+            )}
 
             {/* iOS Step-by-Step Installation Card */}
             <div className="p-4 bg-[#141a24] rounded-2xl border border-[#212b3d] space-y-3.5">

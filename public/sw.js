@@ -1,7 +1,6 @@
-const CACHE_NAME = 'baserocky-wallet-v24-offchain-idr-ledger';
+const CACHE_NAME = 'baserocky-wallet-v25-pwa-apk-install-fix';
 // Never precache '/' or '/index.html' eagerly so users never get trapped on stale HTML pointing to old hashed JS chunks.
 const STATIC_ASSETS = [
-  '/manifest.json',
   '/splash.png',
   '/notification-logo.png',
   '/notification-icon-192.png',
@@ -61,11 +60,14 @@ function shouldBypassServiceWorker(url, request) {
   // Bypass API calls, Vite dev/HMR endpoints, source modules, and immutable hashed JS/CSS chunks
   if (
     p.startsWith('/api/') ||
+    p.startsWith('/download/') ||
     p.startsWith('/@') ||
     p.startsWith('/src/') ||
     p.startsWith('/node_modules/') ||
     p.startsWith('/assets/') ||
     p === '/sw.js' ||
+    p === '/manifest.json' ||
+    /\.apk(\?.*)?$/i.test(p) ||
     /\.(js|mjs|ts|tsx|jsx|css|map)(\?.*)?$/i.test(p)
   ) {
     return true;

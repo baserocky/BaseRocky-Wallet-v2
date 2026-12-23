@@ -4,6 +4,7 @@ import { NativeBridge } from '../../services/nativeBridge';
 import { BaseRockyLogo } from '../BaseRockyLogo';
 import { useLandingLanguage } from '../../context/LandingLanguageContext';
 import { LanguageSwitcher } from './LanguageSwitcher';
+import { PWAInstallButton } from '../PWAInstallButton';
 
 interface MetaMaskNavbarProps {
   onOpenDownloadModal: () => void;
@@ -100,6 +101,9 @@ export const MetaMaskNavbar: React.FC<MetaMaskNavbarProps> = ({
           <div className="flex items-center gap-2 sm:gap-3">
             {/* Language Switcher Pill */}
             <LanguageSwitcher compact={true} />
+
+            {/* Native PWA Install Button (Android Chrome / iPhone Safari) */}
+            <PWAInstallButton variant="compact" onOpenApkModal={onOpenDownloadModal} />
 
             {/* Direct APK Download Button (Privatized: No browser wallet opening) */}
             <button

@@ -596,16 +596,30 @@ export const NativeBridge = {
         (NativeBridge as any).deferredInstallPrompt = e;
         window.dispatchEvent(new CustomEvent('pwa-installable'));
       });
+      window.addEventListener('appinstalled', () => {
+        (NativeBridge as any).deferredInstallPrompt = null;
+        window.dispatchEvent(new CustomEvent('pwa-installed'));
+      });
     }
   },
 
   async promptInstallPWA(): Promise<boolean> {
     const promptEvent = (NativeBridge as any).deferredInstallPrompt;
-    if (promptEvent && promptEvent.prompt) {
-      promptEvent.prompt();
-      const choiceResult = await promptEvent.userChoice;
-      (NativeBridge as any).deferredInstallPrompt = null;
-      return choiceResult.outcome === 'accepted';
+    if (promptEvent && typeof promptEvent.prompt === 'function') {
+      try {
+        await promptEvent.prompt();
+        const choiceResult = await promptEvent.userChoice;
+        (NativeBridge as any).deferredInstallPrompt = null;
+        if (choiceResult?.outcome === 'accepted') {
+          window.dispatchEvent(new CustomEvent('pwa-installed'));
+          return true;
+        }
+        return false;
+      } catch (err) {
+        console.warn('[NativeBridge] PWA install prompt failed:', err);
+        (NativeBridge as any).deferredInstallPrompt = null;
+        return false;
+      }
     }
     return false;
   },

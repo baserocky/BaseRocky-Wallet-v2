@@ -48,24 +48,65 @@ export const getApkDownloadUrl = (): string => {
   return `${APK_INFO.primaryUrl}?v=${APK_INFO.version}`;
 };
 
+export interface ApkAvailabilityStatus {
+  available: boolean;
+  source: 'local' | 'mirror' | 'unknown';
+  sizeBytes?: number;
+  releaseUrl: string;
+}
+
 /**
- * Checks whether the current host serves a real compiled APK (> 1MB) or redirect,
- * preventing broken 102-byte stub or SPA HTML downloads.
+ * Checks whether the current host serves a real compiled APK (> 1MB) via /api/apk-status,
+ * preventing broken stub or SPA HTML downloads.
  */
-export const checkApkBinaryAvailable = async (): Promise<boolean> => {
+export const getApkInstallStatus = async (): Promise<ApkAvailabilityStatus> => {
+  try {
+    const res = await fetch('/api/apk-status', { cache: 'no-store' });
+    if (res.ok) {
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (!ct.includes('text/html')) {
+        const data = await res.json().catch(() => null);
+        if (data && typeof data.available === 'boolean') {
+          if (data.releaseUrl) APK_INFO.mirrorUrl = data.releaseUrl;
+          if (data.version) APK_INFO.version = data.version;
+          return {
+            available: data.available,
+            source: data.available ? 'local' : 'mirror',
+            sizeBytes: Number(data.sizeBytes) || undefined,
+            releaseUrl: data.releaseUrl || APK_INFO.mirrorUrl
+          };
+        }
+      }
+    }
+  } catch {
+    // Fallback to HEAD probe below (e.g. static Apache/cPanel host without Node API)
+  }
+
   try {
     const res = await fetch(getApkDownloadUrl(), { method: 'HEAD', cache: 'no-store' });
-    if (!res.ok) return false;
+    if (!res.ok) return { available: false, source: 'mirror', releaseUrl: APK_INFO.mirrorUrl };
     const ct = (res.headers.get('content-type') || '').toLowerCase();
-    if (ct.includes('text/html')) return false;
+    if (ct.includes('text/html')) {
+      return { available: false, source: 'mirror', releaseUrl: APK_INFO.mirrorUrl };
+    }
     const lenHeader = res.headers.get('content-length');
     if (lenHeader && Number(lenHeader) > 0 && Number(lenHeader) < 1000000) {
-      return false;
+      return { available: false, source: 'mirror', releaseUrl: APK_INFO.mirrorUrl };
     }
-    return true;
+    return {
+      available: true,
+      source: 'local',
+      sizeBytes: lenHeader ? Number(lenHeader) : undefined,
+      releaseUrl: APK_INFO.mirrorUrl
+    };
   } catch {
-    return false;
+    return { available: false, source: 'unknown', releaseUrl: APK_INFO.mirrorUrl };
   }
+};
+
+export const checkApkBinaryAvailable = async (): Promise<boolean> => {
+  const status = await getApkInstallStatus();
+  return status.available;
 };
 
 /**

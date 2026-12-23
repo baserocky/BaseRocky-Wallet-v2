@@ -5340,34 +5340,30 @@ async function startServer() {
   });
 
   // Direct Android APK Download Route with Automatic Attachment Headers
-  app.get(['/baserocky-wallet.apk', '/download/apk', '/api/download-apk', '/BaseRocky-Wallet-v6.4.0.apk'], (_req, res) => {
-    const distApk = path.join(process.cwd(), 'dist', 'baserocky-wallet.apk');
-    const publicApk = path.join(process.cwd(), 'public', 'baserocky-wallet.apk');
-    const targetPath = fs.existsSync(distApk) ? distApk : publicApk;
-
-    res.set({
-      'Content-Type': 'application/vnd.android.package-archive',
-      'Content-Disposition': 'attachment; filename="BaseRocky-Wallet-v6.4.0.apk"',
-      'Cache-Control': 'no-cache, no-store, must-revalidate',
-      'Pragma': 'no-cache',
-      'Expires': '0',
-      'X-Android-Package': 'com.baserocky.wallet',
-      'X-App-Version': APP_VERSION
-    });
-
-    if (fs.existsSync(targetPath)) {
+  const resolveLocalApkPath = (): { targetPath: string | null; sizeBytes: number } => {
+    const candidates = [
+      path.join(process.cwd(), 'dist', 'baserocky-wallet.apk'),
+      path.join(process.cwd(), 'dist', 'BaseRocky-Wallet-v6.4.0.apk'),
+      path.join(process.cwd(), 'public', 'baserocky-wallet.apk'),
+      path.join(process.cwd(), 'public', 'BaseRocky-Wallet-v6.4.0.apk')
+    ];
+    for (const candidate of candidates) {
       try {
-        const stats = fs.statSync(targetPath);
-        // Only send if it's a real compiled APK binary (> 1MB), not a placeholder stub
-        if (stats.size > 1000000) {
-          return res.sendFile(targetPath);
+        if (fs.existsSync(candidate)) {
+          const stats = fs.statSync(candidate);
+          // Only treat real compiled APK binaries (> 1MB) as valid
+          if (stats.size > 1000000) {
+            return { targetPath: candidate, sizeBytes: stats.size };
+          }
         }
       } catch {
-        // Fallback to release mirror below
+        // continue checking other candidates
       }
     }
+    return { targetPath: null, sizeBytes: 0 };
+  };
 
-    // Try reading dynamic release URL from apk-release.json if available
+  const resolveApkReleaseUrl = (): string => {
     let dynamicReleaseUrl = 'https://github.com/baserocky/baserocky/releases/latest/download/BaseRocky-Wallet-v6.4.0.apk';
     try {
       const releaseJsonPath = path.join(process.cwd(), 'dist', 'api', 'apk-release.json');
@@ -5378,9 +5374,43 @@ async function startServer() {
         if (parsed.releaseUrl) dynamicReleaseUrl = parsed.releaseUrl;
       }
     } catch {}
+    return dynamicReleaseUrl;
+  };
 
-    // Fallback to official GitHub Release for compiled APK
-    return res.redirect(dynamicReleaseUrl);
+  app.get('/api/apk-status', (_req, res) => {
+    const { targetPath, sizeBytes } = resolveLocalApkPath();
+    const releaseUrl = resolveApkReleaseUrl();
+    res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+    return res.json({
+      success: true,
+      available: Boolean(targetPath),
+      source: targetPath ? 'local' : 'mirror',
+      sizeBytes,
+      version: APP_VERSION,
+      fileName: `BaseRocky-Wallet-v${APP_VERSION}.apk`,
+      downloadUrl: '/baserocky-wallet.apk',
+      releaseUrl
+    });
+  });
+
+  app.get(['/baserocky-wallet.apk', '/download/apk', '/api/download-apk', '/BaseRocky-Wallet-v6.4.0.apk'], (_req, res) => {
+    const { targetPath } = resolveLocalApkPath();
+    if (targetPath) {
+      res.set({
+        'Content-Type': 'application/vnd.android.package-archive',
+        'Content-Disposition': 'attachment; filename="BaseRocky-Wallet-v6.4.0.apk"',
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        'Pragma': 'no-cache',
+        'Expires': '0',
+        'X-Android-Package': 'com.baserocky.wallet',
+        'X-App-Version': APP_VERSION
+      });
+      return res.sendFile(targetPath);
+    }
+
+    // Do NOT set Content-Type / Content-Disposition: attachment on 302 redirects (breaks some Android browsers/WebViews)
+    res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+    return res.redirect(302, resolveApkReleaseUrl());
   });
 
   app.get('/api/apk-release.json', (_req, res) => {

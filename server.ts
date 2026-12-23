@@ -1228,6 +1228,7 @@ let serverDapps: ServerDApp[] = [...DEFAULT_DAPPS];
 let serverCustomFuturesPairs: any[] = [];
 let serverDeletedFuturesPairSymbols: string[] = [];
 let serverAccountBalances: Record<string, any> = {};
+let serverBalanceMeta: Record<string, Record<string, Record<string, { updatedAt: number; value?: string; lastSource?: string }>>> = {};
 let serverSettlementTransactions: any[] = [];
 let serverWalletVaults: Record<string, any> = {};
 
@@ -1511,20 +1512,28 @@ function sanitizeAccountBalances(rawBalances: Record<string, any>): Record<strin
     if (netMap && typeof netMap === 'object') {
       const cleanedNets: Record<string, any> = {};
       Object.entries(netMap).forEach(([net, tokMap]: [string, any]) => {
+        if (String(net || '').toLowerCase() === 'all') return; // Reject legacy fake 'all' bucket balances
         if (tokMap && typeof tokMap === 'object') {
           const cleanedToks: Record<string, any> = {};
-          Object.entries(tokMap).forEach(([sym, val]: [string, any]) => {
+          const entries = Object.entries(tokMap).sort(([a], [b]) => {
+            const aUpper = a === a.toUpperCase() ? 0 : 1;
+            const bUpper = b === b.toUpperCase() ? 0 : 1;
+            return bUpper - aUpper; // lowercase first so exact uppercase always wins
+          });
+          entries.forEach(([sym, val]: [string, any]) => {
+            const upperSym = String(sym || '').toUpperCase().trim();
+            if (!upperSym) return;
             const valStr = String(val);
             if (
-              (sym === 'BROCK' && (valStr === '50000.0000' || valStr === '50000')) ||
-              (sym === 'ETH' && (valStr === '0.5000' || valStr === '0.5')) ||
-              (sym === 'BNB' && (valStr === '0.5000' || valStr === '0.5')) ||
-              (sym === 'USDC' && (valStr === '50.0000' || valStr === '50')) ||
-              (sym === 'USDT' && (valStr === '25.0000' || valStr === '25'))
+              (upperSym === 'BROCK' && (valStr === '50000.0000' || valStr === '50000')) ||
+              (upperSym === 'ETH' && (valStr === '0.5000' || valStr === '0.5')) ||
+              (upperSym === 'BNB' && (valStr === '0.5000' || valStr === '0.5')) ||
+              (upperSym === 'USDC' && (valStr === '50.0000' || valStr === '50' || valStr === '64412.00' || valStr === '64412')) ||
+              (upperSym === 'USDT' && (valStr === '25.0000' || valStr === '25' || valStr === '180000.00' || valStr === '180000'))
             ) {
               return;
             }
-            cleanedToks[sym] = val;
+            cleanedToks[upperSym] = valStr;
           });
           if (Object.keys(cleanedToks).length > 0) {
             cleanedNets[net] = cleanedToks;
@@ -1537,6 +1546,119 @@ function sanitizeAccountBalances(rawBalances: Record<string, any>): Record<strin
     }
   });
   return cleaned;
+}
+
+function getServerBalanceMetaTs(addr: string, net: string, sym: string): number {
+  const lowerAddr = String(addr || '').trim().toLowerCase();
+  const normNet = normalizeServerGameNetworkId(net || 'base-mainnet');
+  const upperSym = String(sym || '').toUpperCase().trim();
+  if (!lowerAddr || !upperSym) return 0;
+  const rec =
+    serverBalanceMeta?.[lowerAddr]?.[normNet]?.[upperSym] ||
+    serverBalanceMeta?.[lowerAddr]?.[net]?.[upperSym];
+  const ts = typeof rec === 'number' ? rec : Number(rec?.updatedAt || 0);
+  return Number.isFinite(ts) && ts > 0 ? ts : 0;
+}
+
+function setServerBalanceMeta(
+  addr: string,
+  net: string,
+  sym: string,
+  updatedAt: number,
+  value: string,
+  lastSource: string
+): void {
+  const lowerAddr = String(addr || '').trim().toLowerCase();
+  const normNet = normalizeServerGameNetworkId(net || 'base-mainnet');
+  const upperSym = String(sym || '').toUpperCase().trim();
+  if (!lowerAddr || isGenericAccountBalanceKey(lowerAddr) || !upperSym) return;
+  if (!serverBalanceMeta[lowerAddr] || typeof serverBalanceMeta[lowerAddr] !== 'object') {
+    serverBalanceMeta[lowerAddr] = {};
+  }
+  if (!serverBalanceMeta[lowerAddr][normNet] || typeof serverBalanceMeta[lowerAddr][normNet] !== 'object') {
+    serverBalanceMeta[lowerAddr][normNet] = {};
+  }
+  serverBalanceMeta[lowerAddr][normNet][upperSym] = {
+    updatedAt: Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : Date.now(),
+    value: String(value),
+    lastSource
+  };
+}
+
+function getIncomingServerMetaTs(
+  incomingMeta: Record<string, any> | null | undefined,
+  addr: string,
+  net: string,
+  sym: string
+): number {
+  if (!incomingMeta || typeof incomingMeta !== 'object') return 0;
+  const lowerAddr = String(addr || '').trim().toLowerCase();
+  const normNet = normalizeServerGameNetworkId(net || 'base-mainnet');
+  const upperSym = String(sym || '').toUpperCase().trim();
+  const accEntry = incomingMeta[lowerAddr] || incomingMeta[addr];
+  if (!accEntry || typeof accEntry !== 'object') return 0;
+  const netEntry = accEntry[normNet] || accEntry[net];
+  if (!netEntry || typeof netEntry !== 'object') return 0;
+  const rec = netEntry[upperSym] ?? netEntry[sym] ?? netEntry[upperSym.toLowerCase()];
+  const ts = typeof rec === 'number' ? rec : Number(rec?.updatedAt || 0);
+  return Number.isFinite(ts) && ts > 0 ? ts : 0;
+}
+
+function getScopedServerBalanceMeta(allowedLowerAddrs: Set<string>): Record<string, any> {
+  const out: Record<string, any> = {};
+  Object.entries(serverBalanceMeta || {}).forEach(([k, v]) => {
+    if (allowedLowerAddrs.has(k.toLowerCase())) {
+      out[k] = v;
+    }
+  });
+  return out;
+}
+
+function mergeIncomingAccountBalancesSafely(
+  incomingBalances: Record<string, any>,
+  incomingMeta?: Record<string, any> | null,
+  fallbackSource: string = 'cloud_sync'
+): Record<string, any> {
+  const cleanIncoming = sanitizeAccountBalances(incomingBalances);
+  const nextMap: Record<string, any> = { ...serverAccountBalances };
+  Object.entries(cleanIncoming).forEach(([accKey, netMap]) => {
+    if (isGenericAccountBalanceKey(accKey) || !netMap || typeof netMap !== 'object') return;
+    const matchingKeys = new Set<string>([accKey, accKey.toLowerCase()]);
+    Object.keys(nextMap).forEach((k) => {
+      if (k.toLowerCase() === accKey.toLowerCase()) matchingKeys.add(k);
+    });
+    Object.entries(netMap as Record<string, any>).forEach(([netKey, tokMap]) => {
+      if (String(netKey || '').toLowerCase() === 'all' || !tokMap || typeof tokMap !== 'object') return;
+      const normNet = normalizeServerGameNetworkId(netKey);
+      Object.entries(tokMap as Record<string, any>).forEach(([sym, balVal]) => {
+        const upperSym = String(sym || '').toUpperCase().trim();
+        if (!upperSym) return;
+        const localTs = getServerBalanceMetaTs(accKey, normNet, upperSym);
+        const incTs = getIncomingServerMetaTs(incomingMeta, accKey, normNet, upperSym);
+        // CRITICAL: Never let an older or untracked cloud snapshot overwrite a balance already mutated by game loss/win/withdrawal/admin inject!
+        if (localTs > 0 && (incTs <= 0 || incTs <= localTs)) {
+          return;
+        }
+        const valStr = String(balVal);
+        matchingKeys.forEach((mk) => {
+          const accObj = nextMap[mk] && typeof nextMap[mk] === 'object' ? { ...nextMap[mk] } : {};
+          const netObj = accObj[normNet] && typeof accObj[normNet] === 'object' ? { ...accObj[normNet] } : {};
+          Object.keys(netObj).forEach(existingSym => {
+            if (existingSym !== upperSym && existingSym.toUpperCase() === upperSym) {
+              delete netObj[existingSym];
+            }
+          });
+          netObj[upperSym] = valStr;
+          accObj[normNet] = netObj;
+          nextMap[mk] = accObj;
+        });
+        if (incTs > 0) {
+          setServerBalanceMeta(accKey, normNet, upperSym, incTs, valStr, fallbackSource);
+        }
+      });
+    });
+  });
+  return sanitizeAccountBalances(nextMap);
 }
 
 const INITIAL_VERIFIED_MERCHANTS = [
@@ -2530,12 +2652,18 @@ function adjustServerWalletBalance(
   matchingKeys.forEach((k) => {
     const accObj = nextMap[k] && typeof nextMap[k] === 'object' ? { ...nextMap[k] } : {};
     const netObj = accObj[net] && typeof accObj[net] === 'object' ? { ...accObj[net] } : {};
+    Object.keys(netObj).forEach(existingSym => {
+      if (existingSym !== sym && existingSym.toUpperCase() === sym) {
+        delete netObj[existingSym];
+      }
+    });
     netObj[sym] = formatted;
     accObj[net] = netObj;
     nextMap[k] = accObj;
   });
 
   serverAccountBalances = sanitizeAccountBalances(nextMap);
+  setServerBalanceMeta(cleanAddr, net, sym, now, formatted, 'wallet_adjust');
   markSectionUpdated('accountBalances', now);
   return { prevBalance: prevBal, newBalance: nextBal, formatted };
 }
@@ -2680,6 +2808,9 @@ async function loadStateFromFirestore(): Promise<any | null> {
           result.hadGenericAccountBalances = true;
         }
         result.accountBalances = devData.accountBalances;
+        if (devData.balanceMeta && typeof devData.balanceMeta === 'object') {
+          result.balanceMeta = devData.balanceMeta;
+        }
         secTs.accountBalances = getDevSecTs('accountBalances');
       }
       if (devData.priceOverrides && typeof devData.priceOverrides === 'object') {
@@ -2866,6 +2997,9 @@ async function loadStateFromFirestore(): Promise<any | null> {
         }
         if (!result.accountBalances || subTs >= (secTs.accountBalances || 0)) {
           result.accountBalances = sanitizeAccountBalances(bData.balances);
+          if (bData?.balanceMeta && typeof bData.balanceMeta === 'object') {
+            result.balanceMeta = bData.balanceMeta;
+          }
           secTs.accountBalances = Math.max(secTs.accountBalances || 0, subTs);
         }
       }
@@ -3333,7 +3467,11 @@ async function syncFromCloudFirestore() {
         : [];
       const hadCloudGenericBalKeys = Boolean(cloudState.hadGenericAccountBalances) || rawCloudAccKeys.some(k => isGenericAccountBalanceKey(k));
       if (cloudState.accountBalances && typeof cloudState.accountBalances === 'object' && shouldTakeSection('accountBalances')) {
-        serverAccountBalances = sanitizeAccountBalances({ ...serverAccountBalances, ...cloudState.accountBalances });
+        serverAccountBalances = mergeIncomingAccountBalancesSafely(
+          cloudState.accountBalances,
+          cloudState.balanceMeta,
+          'cloud_startup'
+        );
         serverSectionTimestamps.accountBalances = hadCloudGenericBalKeys
           ? Math.max(nowSync, safeAdoptedTs(cloudSecTs.accountBalances))
           : safeAdoptedTs(cloudSecTs.accountBalances);
@@ -3673,7 +3811,11 @@ async function syncFromCloudFirestore() {
           changed = true;
         }
         if (val.accountBalances && allowDevSection('accountBalances')) {
-          serverAccountBalances = sanitizeAccountBalances({ ...serverAccountBalances, ...val.accountBalances });
+          serverAccountBalances = mergeIncomingAccountBalancesSafely(
+            val.accountBalances,
+            val.balanceMeta,
+            'cloud_dev_control'
+          );
           serverSectionTimestamps.accountBalances = safeSnapTs(incomingSecTs.accountBalances);
           changed = true;
         }
@@ -3833,7 +3975,11 @@ async function syncFromCloudFirestore() {
           serverConfig.futuresConfig = { ...serverConfig.futuresConfig, ...val };
           changed = true;
         } else if (field === 'accountBalances') {
-          serverAccountBalances = sanitizeAccountBalances({ ...serverAccountBalances, ...val });
+          serverAccountBalances = mergeIncomingAccountBalancesSafely(
+            val,
+            (payload as any)?.balanceMeta,
+            'cloud_balances'
+          );
           changed = true;
         } else if (field === 'customFuturesPairs' && Array.isArray(val)) {
           if (Array.isArray((payload as any)?.deletedSymbols)) {
@@ -3960,6 +4106,9 @@ function loadDatabase() {
         }
         if (parsed.accountBalances && typeof parsed.accountBalances === 'object') {
           serverAccountBalances = sanitizeAccountBalances(parsed.accountBalances);
+        }
+        if (parsed.balanceMeta && typeof parsed.balanceMeta === 'object') {
+          serverBalanceMeta = parsed.balanceMeta;
         }
         if (Array.isArray(parsed.settlementTransactions)) {
           serverSettlementTransactions = parsed.settlementTransactions.slice(0, 2000);
@@ -4309,6 +4458,7 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
       customFuturesPairs: serverCustomFuturesPairs,
       deletedFuturesPairSymbols: serverDeletedFuturesPairSymbols,
       accountBalances: serverAccountBalances,
+      balanceMeta: serverBalanceMeta,
       settlementTransactions: serverSettlementTransactions.slice(0, 2000),
       gameOffsets: serverGameOffsets,
       walletVaults: serverWalletVaults,
@@ -5388,24 +5538,21 @@ async function startServer() {
       };
       serverDepositOrders.unshift(target);
     }
+    const previousDepositStatus = target.status;
     target.status = action === 'approve' ? 'completed' : 'rejected';
     target.completedAt = Date.now();
     target.adminNote = adminNote || (action === 'approve' ? 'Verified & Credited by Developer' : 'Rejected');
     if (txHash) target.txHash = txHash;
 
-    // If approved, also sync serverAccountBalances so all clients get the balance!
-    if (action === 'approve' && target.userAddress && target.cryptoAmount) {
+    // If approved (and not previously approved), credit serverAccountBalances idempotently
+    if (action === 'approve' && previousDepositStatus !== 'completed' && target.userAddress && target.cryptoAmount) {
       const net = target.targetNetworkId || 'base-mainnet';
       const sym = (target.targetCrypto || 'USDT').toUpperCase();
-      const addr = target.userAddress;
-      if (!serverAccountBalances[addr]) serverAccountBalances[addr] = {};
-      if (!serverAccountBalances[addr][net]) serverAccountBalances[addr][net] = {};
-      const current = parseFloat(serverAccountBalances[addr][net][sym] || '0');
       const addAmt = parseFloat(target.cryptoAmount) || 0;
-      serverAccountBalances[addr][net][sym] = sym === 'IDR'
-        ? String(Math.round(current + addAmt))
-        : (current + addAmt).toFixed(4);
-      markSectionUpdated('accountBalances');
+      if (addAmt > 0) {
+        const adj = adjustServerWalletBalance(target.userAddress, net, sym, addAmt);
+        setServerBalanceMeta(target.userAddress, net, sym, Date.now(), adj.formatted, 'deposit_approve');
+      }
     }
 
     markSectionUpdated('depositOrders');
@@ -5450,23 +5597,75 @@ async function startServer() {
   });
 
   app.post('/api/withdrawals/create', (req, res) => {
-    const order: ServerWithdrawalOrder = {
+    const nowWd = Date.now();
+    const order: any = {
       ...req.body,
-      id: req.body.id || `wd_ord_${Date.now()}`,
+      id: req.body.id || `wd_ord_${nowWd}`,
       status: req.body.status || 'pending',
-      createdAt: req.body.createdAt || Date.now()
+      createdAt: req.body.createdAt || nowWd
     };
     const idx = serverWithdrawalOrders.findIndex(o => o.id === order.id || o.orderId === order.orderId);
-    if (idx >= 0) {
-      const existing = serverWithdrawalOrders[idx];
+    const existing = idx >= 0 ? (serverWithdrawalOrders[idx] as any) : null;
+    const alreadyDeducted = Boolean(existing?.serverBalanceDeducted);
+    let updatedBalEntry: Record<string, any> = {};
+    let updatedMetaEntry: Record<string, any> = {};
+
+    // CRITICAL: Immediately deduct withdrawal amount from serverAccountBalances so withdrawn IDR/tokens NEVER come back on refresh/sync!
+    if (!alreadyDeducted && order.userAddress && order.tokenAmount && order.status === 'pending') {
+      const wdAddr = String(order.userAddress || '').trim();
+      const wdNet = normalizeServerGameNetworkId(order.networkId || 'base-mainnet');
+      const wdSym = String(order.tokenSymbol || 'IDR').toUpperCase().trim();
+      const wdAmt = parseFloat(String(order.tokenAmount || '0').replace(/,/g, ''));
+      if (wdAddr && !isGenericAccountBalanceKey(wdAddr) && wdSym && Number.isFinite(wdAmt) && wdAmt > 0) {
+        let remaining = wdAmt;
+        const primaryAvail = getServerWalletBalance(wdAddr, wdNet, wdSym);
+        const takePrimary = Math.min(primaryAvail, remaining);
+        if (takePrimary > 0 || wdSym === 'IDR') {
+          const adj = adjustServerWalletBalance(wdAddr, wdNet, wdSym, -takePrimary);
+          setServerBalanceMeta(wdAddr, wdNet, wdSym, nowWd, adj.formatted, 'withdraw_create');
+          remaining = Math.max(0, remaining - takePrimary);
+        }
+        if (remaining > 1e-9 && wdSym === 'IDR') {
+          const lowerWd = wdAddr.toLowerCase();
+          Object.entries(serverAccountBalances || {}).forEach(([k, netMap]: [string, any]) => {
+            if (remaining <= 0 || k.toLowerCase() !== lowerWd || !netMap || typeof netMap !== 'object') return;
+            Object.keys(netMap).forEach((candNet) => {
+              if (remaining <= 0 || normalizeServerGameNetworkId(candNet) === wdNet) return;
+              const availOther = getServerWalletBalance(wdAddr, candNet, 'IDR');
+              if (availOther > 0) {
+                const takeOther = Math.min(availOther, remaining);
+                const adjO = adjustServerWalletBalance(wdAddr, candNet, 'IDR', -takeOther);
+                setServerBalanceMeta(wdAddr, candNet, 'IDR', nowWd, adjO.formatted, 'withdraw_create');
+                remaining = Math.max(0, remaining - takeOther);
+              }
+            });
+          });
+        }
+        order.serverBalanceDeducted = true;
+        order.deductedNetworkId = wdNet;
+        const allowed = new Set<string>([wdAddr.toLowerCase()]);
+        Object.entries(serverAccountBalances || {}).forEach(([k, v]) => {
+          if (allowed.has(k.toLowerCase())) updatedBalEntry[k] = v;
+        });
+        updatedMetaEntry = getScopedServerBalanceMeta(allowed);
+      }
+    }
+
+    if (idx >= 0 && existing) {
       const preservedStatus = (existing.status === 'completed' || existing.status === 'failed') && order.status === 'pending'
         ? existing.status
         : order.status;
-      serverWithdrawalOrders[idx] = { ...existing, ...order, status: preservedStatus };
+      serverWithdrawalOrders[idx] = {
+        ...existing,
+        ...order,
+        status: preservedStatus,
+        serverBalanceDeducted: Boolean(existing.serverBalanceDeducted || order.serverBalanceDeducted),
+        serverRefunded: Boolean(existing.serverRefunded)
+      };
     } else {
       serverWithdrawalOrders.unshift(order);
     }
-    markSectionUpdated('withdrawalOrders');
+    markSectionUpdated('withdrawalOrders', nowWd);
     saveDatabase(true, true);
 
     // Broadcast Push ke perangkat pengguna di latar belakang / status bar HP
@@ -5482,12 +5681,17 @@ async function startServer() {
       tag: `wd-create-${order.orderId || order.id}`
     }).catch(() => {});
 
-    res.json({ success: true, order });
+    res.json({
+      success: true,
+      order: idx >= 0 ? serverWithdrawalOrders[idx] : order,
+      balances: updatedBalEntry,
+      balanceMeta: updatedMetaEntry
+    });
   });
 
   app.post('/api/admin/withdrawals/review', requireAdminAuth, (req, res) => {
     const { orderId, action, adminNote, txHash, order: clientOrder } = req.body; // action: 'approve' | 'process' | 'reject'
-    let target = serverWithdrawalOrders.find(o => o.orderId === orderId || o.id === orderId);
+    let target: any = serverWithdrawalOrders.find(o => o.orderId === orderId || o.id === orderId);
     if (!target && clientOrder) {
       target = { ...clientOrder, id: clientOrder.id || orderId, orderId: clientOrder.orderId || orderId };
       serverWithdrawalOrders.unshift(target);
@@ -5510,24 +5714,29 @@ async function startServer() {
       };
       serverWithdrawalOrders.unshift(target);
     }
+    const previousStatus = target.status;
     target.status = action === 'approve' ? 'completed' : (action === 'process' ? 'processing' : 'failed');
     if (action === 'approve') target.completedAt = Date.now();
     target.adminNote = adminNote || (action === 'approve' ? 'Approved & Transferred by Developer' : (action === 'process' ? 'Sedang Ditransfer oleh Admin' : 'Rejected'));
     if (txHash) target.txHash = txHash;
 
-    // If rejected, refund user balance on serverAccountBalances if exists
-    if (action === 'reject' && target.userAddress && target.tokenAmount) {
-      const net = target.networkId || 'base-mainnet';
+    // Idempotent refund ONLY if server previously deducted this order and has not refunded it yet (never mint fake duplicate IDR!)
+    if (
+      action === 'reject' &&
+      previousStatus !== 'failed' &&
+      target.serverBalanceDeducted === true &&
+      !target.serverRefunded &&
+      target.userAddress &&
+      target.tokenAmount
+    ) {
+      const net = target.deductedNetworkId || target.networkId || 'base-mainnet';
       const sym = (target.tokenSymbol || 'USDT').toUpperCase();
-      const addr = target.userAddress;
-      if (!serverAccountBalances[addr]) serverAccountBalances[addr] = {};
-      if (!serverAccountBalances[addr][net]) serverAccountBalances[addr][net] = {};
-      const current = parseFloat(serverAccountBalances[addr][net][sym] || '0');
       const refundAmt = parseFloat(target.tokenAmount) || 0;
-      serverAccountBalances[addr][net][sym] = sym === 'IDR'
-        ? String(Math.round(current + refundAmt))
-        : (current + refundAmt).toFixed(4);
-      markSectionUpdated('accountBalances');
+      if (refundAmt > 0) {
+        const adj = adjustServerWalletBalance(target.userAddress, net, sym, refundAmt);
+        setServerBalanceMeta(target.userAddress, net, sym, Date.now(), adj.formatted, 'withdraw_reject');
+        target.serverRefunded = true;
+      }
     }
 
     markSectionUpdated('withdrawalOrders');
@@ -5551,7 +5760,7 @@ async function startServer() {
       tag: `wd-review-${target.orderId || orderId}`
     }).catch(err => console.warn('[WebPush] Withdrawal review broadcast error:', err));
 
-    res.json({ success: true, order: target, allOrders: serverWithdrawalOrders, balances: serverAccountBalances });
+    res.json({ success: true, order: target, allOrders: serverWithdrawalOrders, balances: serverAccountBalances, balanceMeta: serverBalanceMeta });
   });
 
   app.delete('/api/admin/withdrawals/:id', requireAdminAuth, (req, res) => {
@@ -6386,6 +6595,7 @@ async function startServer() {
       campaigns,
       activeCampaignId,
       accountBalances,
+      balanceMeta: incomingBalanceMeta,
       customTokens,
       customFuturesPairs,
       depositOrders,
@@ -6766,22 +6976,11 @@ async function startServer() {
       markSectionUpdated('botConfig', nowTs);
     }
     if (accountBalances && typeof accountBalances === 'object') {
-      const mergedAccounts: Record<string, any> = { ...serverAccountBalances };
-      Object.entries(accountBalances).forEach(([accKey, netMap]) => {
-        if (isGenericAccountBalanceKey(accKey)) return;
-        if (!netMap || typeof netMap !== 'object') return;
-        const existingAcc = mergedAccounts[accKey] && typeof mergedAccounts[accKey] === 'object' ? mergedAccounts[accKey] : {};
-        const nextAcc: Record<string, any> = { ...existingAcc };
-        Object.entries(netMap as Record<string, any>).forEach(([netKey, tokMap]) => {
-          if (!tokMap || typeof tokMap !== 'object') return;
-          nextAcc[netKey] = {
-            ...(nextAcc[netKey] && typeof nextAcc[netKey] === 'object' ? nextAcc[netKey] : {}),
-            ...tokMap
-          };
-        });
-        mergedAccounts[accKey] = nextAcc;
-      });
-      serverAccountBalances = sanitizeAccountBalances(mergedAccounts);
+      serverAccountBalances = mergeIncomingAccountBalancesSafely(
+        accountBalances,
+        incomingBalanceMeta,
+        'admin_config'
+      );
       markSectionUpdated('accountBalances', nowTs);
     }
     if (Array.isArray(customTokens)) {
@@ -6880,6 +7079,7 @@ async function startServer() {
       dapps: serverDapps,
       botConfig: serverBotConfig,
       accountBalances: serverAccountBalances,
+      balanceMeta: serverBalanceMeta,
       sectionTimestamps: serverSectionTimestamps,
       firestoreSynced,
       firestoreWritePaused: isServerFirestoreWritePaused(),
@@ -7539,6 +7739,41 @@ async function startServer() {
           nextBalancesMap[k] = accObj;
           updatedAccountBalances = true;
         });
+        setServerBalanceMeta(cleanAddr, net, sym, now, nextStr, 'game_delta');
+
+        // For IDR debits that exceed the single target network, drain any remaining IDR across other networks of this SAME address so zero ghost IDR survives
+        if (sym === 'IDR' && deltaAmount < 0 && Math.abs(deltaAmount) > basePrev) {
+          let extraToDrain = Math.abs(deltaAmount) - basePrev;
+          matchingBalKeys.forEach((k) => {
+            if (isGenericAccountBalanceKey(k) || extraToDrain <= 0) return;
+            const accObj = nextBalancesMap[k] && typeof nextBalancesMap[k] === 'object' ? { ...nextBalancesMap[k] } : {};
+            Object.keys(accObj).forEach((otherNet) => {
+              if (extraToDrain <= 0 || normalizeServerGameNetworkId(otherNet) === net) return;
+              const otherNetObj = accObj[otherNet];
+              if (!otherNetObj || typeof otherNetObj !== 'object') return;
+              const idrKeys = Object.keys(otherNetObj).filter(sk => sk.toUpperCase() === 'IDR');
+              if (idrKeys.length === 0) return;
+              let otherPrev = 0;
+              idrKeys.forEach(sk => {
+                const v = parseFloat(String(otherNetObj[sk] ?? '0').replace(/,/g, ''));
+                if (Number.isFinite(v) && v > otherPrev) otherPrev = v;
+              });
+              if (otherPrev > 0) {
+                const take = Math.min(otherPrev, extraToDrain);
+                const otherNext = Math.max(0, otherPrev - take);
+                const otherNextStr = formatServerDeltaBal(otherNext, 'IDR');
+                const nextOtherNet = { ...otherNetObj };
+                idrKeys.forEach(sk => { if (sk !== 'IDR') delete nextOtherNet[sk]; });
+                nextOtherNet['IDR'] = otherNextStr;
+                accObj[otherNet] = nextOtherNet;
+                nextBalancesMap[k] = accObj;
+                setServerBalanceMeta(cleanAddr, otherNet, 'IDR', now, otherNextStr, 'game_delta');
+                extraToDrain = Math.max(0, extraToDrain - take);
+                updatedAccountBalances = true;
+              }
+            });
+          });
+        }
       }
 
       appliedCount++;
@@ -7554,13 +7789,21 @@ async function startServer() {
         const first = serverProcessedGameDeltaOps.values().next().value;
         if (first) serverProcessedGameDeltaOps.delete(first);
       }
-      saveDatabase(true, false);
+      saveDatabase(true, true);
     }
+
+    const allowedOut = new Set<string>([lowerAddr]);
+    const matchedBalances: Record<string, any> = {};
+    Object.entries(serverAccountBalances || {}).forEach(([k, v]) => {
+      if (allowedOut.has(k.toLowerCase())) matchedBalances[k] = v;
+    });
 
     return res.json({
       success: true,
       appliedCount,
       serverTime: now,
+      balances: matchedBalances,
+      balanceMeta: getScopedServerBalanceMeta(allowedOut),
       gameOffsets: serverGameOffsets[lowerAddr] || {}
     });
   });
@@ -8958,6 +9201,7 @@ async function startServer() {
       return res.json({
         success: true,
         balances: serverAccountBalances,
+        balanceMeta: serverBalanceMeta,
         gameOffsets: serverGameOffsets,
         settlementTransactions: serverSettlementTransactions.slice(0, 200),
         updatedAt
@@ -8967,6 +9211,7 @@ async function startServer() {
       return res.json({
         success: true,
         balances: {},
+        balanceMeta: {},
         gameOffsets: {},
         settlementTransactions: [],
         updatedAt
@@ -8994,6 +9239,7 @@ async function startServer() {
     return res.json({
       success: true,
       balances: matchedEntries,
+      balanceMeta: getScopedServerBalanceMeta(allowedAddrs),
       gameOffsets: matchedOffsets,
       settlementTransactions: matchedSettlements,
       updatedAt
@@ -9042,11 +9288,17 @@ async function startServer() {
     matchingKeys.forEach((k) => {
       const accObj = nextMap[k] && typeof nextMap[k] === 'object' ? { ...nextMap[k] } : {};
       const netObj = accObj[rawNet] && typeof accObj[rawNet] === 'object' ? { ...accObj[rawNet] } : {};
+      Object.keys(netObj).forEach(existingSym => {
+        if (existingSym !== upperSym && existingSym.toUpperCase() === upperSym) {
+          delete netObj[existingSym];
+        }
+      });
       netObj[upperSym] = formattedNew;
       accObj[rawNet] = netObj;
       nextMap[k] = accObj;
     });
     serverAccountBalances = sanitizeAccountBalances(nextMap);
+    setServerBalanceMeta(rawTarget, rawNet, upperSym, now, formattedNew, settlementType || 'admin_inject');
     markSectionUpdated('accountBalances', now);
 
     const incomingTx = req.body?.txRecord && typeof req.body.txRecord === 'object' ? req.body.txRecord : null;
@@ -9094,6 +9346,7 @@ async function startServer() {
       if (serverAccountBalances[k]) matchedEntry[k] = serverAccountBalances[k];
     });
 
+    const allowedManual = new Set<string>([rawTarget.toLowerCase()]);
     return res.json({
       success: true,
       targetAddress: rawTarget,
@@ -9102,6 +9355,7 @@ async function startServer() {
       previousBalance: prevBal,
       newBalance: formattedNew,
       balances: matchedEntry,
+      balanceMeta: getScopedServerBalanceMeta(allowedManual),
       txRecord,
       updatedAt: now,
       firestoreSynced
@@ -9109,23 +9363,13 @@ async function startServer() {
   });
 
   app.post('/api/admin/balances/bulk', requireAdminAuth, (req, res) => {
-    const { balances } = req.body;
+    const { balances, balanceMeta } = req.body;
     if (balances && typeof balances === 'object') {
-      const mergedAccounts: Record<string, any> = { ...serverAccountBalances };
-      Object.entries(balances).forEach(([accKey, netMap]) => {
-        if (isGenericAccountBalanceKey(accKey) || !netMap || typeof netMap !== 'object') return;
-        const nextAcc: Record<string, any> = { ...(mergedAccounts[accKey] || {}) };
-        Object.entries(netMap as Record<string, any>).forEach(([netKey, tokMap]) => {
-          if (!tokMap || typeof tokMap !== 'object') return;
-          nextAcc[netKey] = { ...(nextAcc[netKey] || {}), ...tokMap };
-        });
-        mergedAccounts[accKey] = nextAcc;
-      });
-      serverAccountBalances = sanitizeAccountBalances(mergedAccounts);
+      serverAccountBalances = mergeIncomingAccountBalancesSafely(balances, balanceMeta, 'admin_bulk');
       markSectionUpdated('accountBalances');
       saveDatabase(true, true);
     }
-    res.json({ success: true, balances: serverAccountBalances });
+    res.json({ success: true, balances: serverAccountBalances, balanceMeta: serverBalanceMeta });
   });
 
   // Presale Referral Rewards System (Cross-device, Global)

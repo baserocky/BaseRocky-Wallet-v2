@@ -245,6 +245,11 @@ import {
   resolveAssetUsdPrice,
   shouldProtectLocalAccountBalances,
   recordLocalBalanceMutationTs,
+  recordLocalBalanceAssetMeta,
+  mergeServerBalanceMeta,
+  getIncomingBalanceAssetMetaTs,
+  shouldAcceptIncomingBalanceEntry,
+  GAME_DELTA_SERVER_SYNCED_EVENT,
   recordPendingTxReconcile,
   reconcilePendingTxAgainstRpc,
   collectAllWalletGameAssets,
@@ -315,36 +320,68 @@ function isGenericAccountKey(key?: string): boolean {
   );
 }
 
-function sanitizeAndMergeBalancesMap(current: any, incoming?: any, incomingUpdatedAt?: number): Record<string, any> {
+function isFakeLegacyWalletBalanceValue(upperSym: string, valStr: string): boolean {
+  return (
+    (upperSym === 'BROCK' && (valStr === '50000.0000' || valStr === '50000')) ||
+    (upperSym === 'ETH' && (valStr === '0.5000' || valStr === '0.5')) ||
+    (upperSym === 'BNB' && (valStr === '0.5000' || valStr === '0.5')) ||
+    (upperSym === 'USDC' && (valStr === '50.0000' || valStr === '50' || valStr === '64412.00' || valStr === '64412')) ||
+    (upperSym === 'USDT' && (valStr === '25.0000' || valStr === '25' || valStr === '180000.00' || valStr === '180000'))
+  );
+}
+
+function sanitizeAndMergeBalancesMap(
+  current: any,
+  incoming?: any,
+  incomingUpdatedAt?: number,
+  incomingBalanceMeta?: Record<string, any> | null
+): Record<string, any> {
   const out: Record<string, any> = {};
-  const protectedKeys = new Set<string>();
-  if (current && typeof current === 'object') {
-    Object.keys(current).forEach((acc) => {
-      if (!isGenericAccountKey(acc) && shouldProtectLocalAccountBalances(acc, incomingUpdatedAt)) {
-        protectedKeys.add(acc.toLowerCase());
-      }
-    });
-  }
-  const applySrc = (src: any, skipProtected: boolean) => {
+  const acceptedMeta: Record<string, any> = {};
+  const applySrc = (src: any, checkIncomingProtection: boolean) => {
     if (!src || typeof src !== 'object') return;
     Object.entries(src).forEach(([acc, netObj]) => {
-      if (isGenericAccountKey(acc)) return;
-      if (skipProtected && (protectedKeys.has(acc.toLowerCase()) || shouldProtectLocalAccountBalances(acc, incomingUpdatedAt))) {
-        return;
-      }
-      if (!netObj || typeof netObj !== 'object') return;
-      if (!out[acc]) out[acc] = {};
+      if (isGenericAccountKey(acc) || !netObj || typeof netObj !== 'object') return;
       Object.entries(netObj as Record<string, any>).forEach(([net, tokObj]) => {
-        if (!tokObj || typeof tokObj !== 'object') return;
-        if (!out[acc][net]) out[acc][net] = {};
-        Object.entries(tokObj as Record<string, any>).forEach(([sym, bal]) => {
-          out[acc][net][sym] = String(bal);
+        if (String(net || '').toLowerCase() === 'all' || !tokObj || typeof tokObj !== 'object') return;
+        const entries = Object.entries(tokObj as Record<string, any>).sort(([a], [b]) => {
+          const aUpper = a === a.toUpperCase() ? 0 : 1;
+          const bUpper = b === b.toUpperCase() ? 0 : 1;
+          return bUpper - aUpper;
+        });
+        entries.forEach(([sym, bal]) => {
+          const upperSym = String(sym || '').toUpperCase().trim();
+          const valStr = String(bal);
+          if (!upperSym || isFakeLegacyWalletBalanceValue(upperSym, valStr)) return;
+          if (checkIncomingProtection) {
+            const incTs = getIncomingBalanceAssetMetaTs(incomingBalanceMeta, acc, net, upperSym);
+            if (!shouldAcceptIncomingBalanceEntry(acc, net, upperSym, incTs, incomingUpdatedAt)) {
+              return;
+            }
+            if (incTs > 0) {
+              const lowerAcc = acc.toLowerCase();
+              if (!acceptedMeta[lowerAcc]) acceptedMeta[lowerAcc] = {};
+              if (!acceptedMeta[lowerAcc][net]) acceptedMeta[lowerAcc][net] = {};
+              acceptedMeta[lowerAcc][net][upperSym] = { updatedAt: incTs };
+            }
+          }
+          if (!out[acc]) out[acc] = {};
+          if (!out[acc][net]) out[acc][net] = {};
+          Object.keys(out[acc][net]).forEach(existingSym => {
+            if (existingSym !== upperSym && existingSym.toUpperCase() === upperSym) {
+              delete out[acc][net][existingSym];
+            }
+          });
+          out[acc][net][upperSym] = valStr;
         });
       });
     });
   };
   applySrc(current, false);
   applySrc(incoming, true);
+  if (Object.keys(acceptedMeta).length > 0) {
+    mergeServerBalanceMeta(acceptedMeta);
+  }
   return out;
 }
 
@@ -4447,9 +4484,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       
       // Dispatch custom window event when explicitly broadcast or manual adjustment
       if (broadcast) {
+        const bTs = Date.now();
+        recordLocalBalanceAssetMeta(normAccKey, normNetId, upperSymbol, bTs, 'manual_broadcast');
         const changedBalances: Record<string, any> = {};
+        const changedMeta: Record<string, any> = {};
         keysToUpdate.forEach(k => {
-          if (parsed[k] && !isGenericAccountKey(k)) changedBalances[k] = parsed[k];
+          if (!isGenericAccountKey(k)) {
+            changedBalances[k] = { [normNetId]: { [upperSymbol]: balanceStr } };
+            changedMeta[k.toLowerCase()] = { [normNetId]: { [upperSymbol]: { updatedAt: bTs, lastSource: 'manual_broadcast' } } };
+          }
         });
         try {
           window.dispatchEvent(new CustomEvent('baserocky_balances_updated', {
@@ -4457,11 +4500,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }));
         } catch {}
         if (Object.keys(changedBalances).length > 0 && isAdminSessionActiveSync()) {
-          broadcastDeveloperControlGlobally({ accountBalances: changedBalances }).catch(() => {});
+          broadcastDeveloperControlGlobally({ accountBalances: changedBalances, balanceMeta: changedMeta }).catch(() => {});
           adminFetch('/api/admin/config', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ accountBalances: changedBalances }),
+            body: JSON.stringify({ accountBalances: changedBalances, balanceMeta: changedMeta }),
             keepalive: true
           }).catch(() => {});
         }
@@ -4789,11 +4832,32 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } catch {}
     };
 
+    const handleGameDeltaServerSynced = (ev: Event) => {
+      try {
+        const detail = (ev as CustomEvent)?.detail;
+        if (!detail || !detail.balances || typeof detail.balances !== 'object') return;
+        if (Object.keys(detail.balances).length === 0) return;
+        if (detail.balanceMeta && typeof detail.balanceMeta === 'object') {
+          mergeServerBalanceMeta(detail.balanceMeta);
+        }
+        // Mirror authoritative server game debit/payout straight to Firestore when Admin is playing,
+        // so system_config/account_balances never retains stale pre-bet IDR balances.
+        if (isAdminSessionActiveSync()) {
+          broadcastDeveloperControlGlobally({
+            accountBalances: detail.balances,
+            ...(detail.balanceMeta ? { balanceMeta: detail.balanceMeta } : {})
+          }).catch(() => {});
+        }
+      } catch {}
+    };
+
     window.addEventListener('baserocky_balances_updated', handleBalancesUpdated);
     window.addEventListener('baserocky_transactions_updated', handleTxsUpdated);
+    window.addEventListener(GAME_DELTA_SERVER_SYNCED_EVENT, handleGameDeltaServerSynced);
     return () => {
       window.removeEventListener('baserocky_balances_updated', handleBalancesUpdated);
       window.removeEventListener('baserocky_transactions_updated', handleTxsUpdated);
+      window.removeEventListener(GAME_DELTA_SERVER_SYNCED_EVENT, handleGameDeltaServerSynced);
     };
   }, [activeAccountId, encryptedVault]);
 
@@ -7552,6 +7616,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (data.txRecord && typeof data.txRecord === 'object') {
             newTxRecord = { ...newTxRecord, ...data.txRecord };
           }
+          if (data.balanceMeta && typeof data.balanceMeta === 'object') {
+            mergeServerBalanceMeta(data.balanceMeta);
+          }
+          const injectTs = Number(data.updatedAt || nowTs);
+          recordLocalBalanceAssetMeta(normTarget, normNet, upperSym, injectTs, settlementType || 'admin_inject');
+          // Mirror the exact authoritative updated balance + per-asset timestamp to Firestore immediately
+          broadcastDeveloperControlGlobally({
+            accountBalances: data.balances || { [normTarget]: { [normNet]: { [upperSym]: newVal } } },
+            balanceMeta: data.balanceMeta || { [normTarget.toLowerCase()]: { [normNet]: { [upperSym]: { updatedAt: injectTs, lastSource: settlementType || 'admin_inject' } } } }
+          }).catch(() => {});
         } else if (!isNotFoundResponse(res.status, data)) {
           return { success: false, serverSynced: false, error: formatFailMsg('/api/admin/manual-balance', res.status, data) };
         } else {
@@ -7657,6 +7731,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     // Save locally without triggering a redundant /api/admin/config overwrite if server already confirmed
     // or if this is an internal game delta (which syncs authoritatively via /api/wallet/game-delta)
+    recordLocalBalanceAssetMeta(
+      normTarget,
+      normNet,
+      upperSym,
+      nowTs,
+      isGameOrInternalSettlement ? 'game_delta' : (settlementType || 'admin_inject')
+    );
     saveAccountTokenBalance(normTarget, normNet, upperSym, newVal, !serverSynced && !isGameOrInternalSettlement);
 
     // Update tokens state immediately whenever active account matches target (across ALL networks)
@@ -7766,7 +7847,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       ? String(Math.round(newBalNum))
       : newBalNum.toFixed(targetToken?.decimals && targetToken.decimals <= 6 ? 2 : 4);
 
-    // Save deducted balance to persistent storage for user on that network
+    // Save deducted balance to persistent storage for user on that network with per-asset timestamp
+    const wdMutTs = Date.now();
+    invalidateBalanceCache(userAddress);
+    recordLocalBalanceMutationTs(userAddress, wdMutTs);
+    recordLocalBalanceAssetMeta(userAddress, networkId, tokenSymbol, wdMutTs, 'withdraw_create');
     saveAccountTokenBalance(userAddress, networkId, tokenSymbol, newBalStr, true);
 
     // Update tokens state immediately matching symbol & network
@@ -7830,12 +7915,26 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(updatedWithdrawOrders));
     broadcastDeveloperControlGlobally({ withdrawalOrders: updatedWithdrawOrders }).catch(() => {});
 
-    // Persist withdrawal order to backend server
+    // Persist withdrawal order to backend server (server immediately deducts balance & returns authoritative balanceMeta)
     apiFetch('/api/withdrawals/create', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(newWithdrawalOrder)
-    }).catch(err => console.warn('[Withdrawal] Failed to sync order to server:', err));
+    })
+      .then(async (wdRes) => {
+        if (!wdRes.ok) return;
+        const wdJson: any = await wdRes.json().catch(() => null);
+        if (wdJson?.balanceMeta && typeof wdJson.balanceMeta === 'object') {
+          mergeServerBalanceMeta(wdJson.balanceMeta);
+        }
+        if (isAdminSessionActiveSync() && wdJson?.balances && Object.keys(wdJson.balances).length > 0) {
+          broadcastDeveloperControlGlobally({
+            accountBalances: wdJson.balances,
+            ...(wdJson.balanceMeta ? { balanceMeta: wdJson.balanceMeta } : {})
+          }).catch(() => {});
+        }
+      })
+      .catch(err => console.warn('[Withdrawal] Failed to sync order to server:', err));
 
     // Record pending outgoing transaction for user
     const newTxRecord: TransactionRecord = {
@@ -13444,7 +13543,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               try { currentParsed = JSON.parse(currentRaw); } catch {}
             }
             const serverBalTs = Number(serverBalRes.updatedAt || 0);
-            const mergedBalances = sanitizeAndMergeBalancesMap(currentParsed, serverBalRes.balances, serverBalTs);
+            const serverBalMeta = serverBalRes.balanceMeta && typeof serverBalRes.balanceMeta === 'object' ? serverBalRes.balanceMeta : null;
+            const mergedBalances = sanitizeAndMergeBalancesMap(currentParsed, serverBalRes.balances, serverBalTs, serverBalMeta);
+            if (serverBalMeta) {
+              mergeServerBalanceMeta(serverBalMeta);
+            }
             const mergedStr = JSON.stringify(mergedBalances);
             if (mergedStr !== currentRaw) {
               localStorage.setItem(STORAGE_BALANCES_KEY, mergedStr);

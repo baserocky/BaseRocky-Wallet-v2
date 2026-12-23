@@ -588,6 +588,17 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
         -activeBetAmt,
         `Keno Bet (${picks.length} picks · ${risk})`
       );
+      if (currencyMode !== 'DEMO' && (!stakedRes.ok || stakedRes.deltas.length === 0)) {
+        setIsDrawing(false);
+        showToast({
+          type: 'error',
+          title: isId ? 'Gagal Memotong Saldo' : 'Balance Debit Failed',
+          message: isId
+            ? 'Saldo tidak mencukupi atau gagal diperbarui. Silakan coba lagi.'
+            : 'Insufficient balance or debit failed. Please try again.'
+        });
+        return null;
+      }
       const stakedTarget = stakedRes.primaryTarget;
       const stakedDeltas = stakedRes.deltas;
       lastBetTargetRef.current = stakedTarget;

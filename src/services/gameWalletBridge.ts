@@ -862,6 +862,8 @@ export const ONCHAIN_GAME_OFFSETS_STORAGE_KEY = 'baserocky_onchain_game_offsets_
 export const PENDING_TREASURY_SWEEPS_STORAGE_KEY = 'baserocky_pending_treasury_sweeps_v1';
 export const PENDING_TX_RECONCILE_STORAGE_KEY = 'baserocky_pending_tx_reconcile_v1';
 export const BALANCE_MUTATION_TS_STORAGE_KEY = 'baserocky_balance_mut_ts_v1';
+export const BALANCE_ASSET_META_STORAGE_KEY = 'baserocky_balance_asset_meta_v1';
+export const GAME_DELTA_SERVER_SYNCED_EVENT = 'baserocky_game_delta_server_synced';
 export const ONCHAIN_GAME_OFFSETS_UPDATED_EVENT = 'baserocky_onchain_game_offsets_updated';
 
 export interface GameOffsetRecord {
@@ -1093,6 +1095,160 @@ export function hasActiveGameOffsetsForAddress(address?: string | null): boolean
     // ignore
   }
   return false;
+}
+
+export interface BalanceAssetMetaRecord {
+  updatedAt: number;
+  lastSource?: string;
+}
+
+export type BalanceAssetMetaMap = Record<string, Record<string, Record<string, BalanceAssetMetaRecord>>>;
+
+export function readLocalBalanceAssetMetaMap(): BalanceAssetMetaMap {
+  try {
+    const raw = localStorage.getItem(BALANCE_ASSET_META_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalBalanceAssetMetaMap(map: BalanceAssetMetaMap): void {
+  try {
+    localStorage.setItem(BALANCE_ASSET_META_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+export function getLocalBalanceAssetMetaTs(
+  address?: string | null,
+  networkId?: NetworkId | string | null,
+  symbol?: string | null
+): number {
+  if (!address || !symbol) return 0;
+  const normNet = normalizeNetworkId((networkId || 'base-mainnet') as NetworkId);
+  const upperSym = String(symbol || '').toUpperCase().trim();
+  if (!upperSym) return 0;
+  const metaMap = readLocalBalanceAssetMetaMap();
+  const variants = resolveAddressLookupVariants(address);
+  let maxTs = 0;
+  for (const v of variants) {
+    const accEntry = metaMap[v] || metaMap[v.toLowerCase()];
+    if (!accEntry || typeof accEntry !== 'object') continue;
+    const netEntry = accEntry[normNet] || (networkId ? accEntry[String(networkId)] : undefined);
+    if (!netEntry || typeof netEntry !== 'object') continue;
+    const rec = netEntry[upperSym] || netEntry[upperSym.toLowerCase()];
+    const ts = typeof rec === 'number' ? rec : Number(rec?.updatedAt || 0);
+    if (Number.isFinite(ts) && ts > maxTs) maxTs = ts;
+  }
+  return maxTs;
+}
+
+export function recordLocalBalanceAssetMeta(
+  address?: string | null,
+  networkId?: NetworkId | string | null,
+  symbol?: string | null,
+  ts: number = Date.now(),
+  lastSource?: string
+): void {
+  if (!address || !symbol || !Number.isFinite(ts) || ts <= 0) return;
+  const canon = getCanonicalGameAddressKey(address);
+  const normNet = normalizeNetworkId((networkId || 'base-mainnet') as NetworkId);
+  const upperSym = String(symbol || '').toUpperCase().trim();
+  if (!canon || !upperSym) return;
+  const metaMap = readLocalBalanceAssetMetaMap();
+  if (!metaMap[canon]) metaMap[canon] = {};
+  if (!metaMap[canon][normNet]) metaMap[canon][normNet] = {};
+  const prevTs = Number(metaMap[canon][normNet][upperSym]?.updatedAt || 0);
+  if (ts >= prevTs) {
+    metaMap[canon][normNet][upperSym] = {
+      updatedAt: ts,
+      ...(lastSource ? { lastSource } : {})
+    };
+    writeLocalBalanceAssetMetaMap(metaMap);
+  }
+}
+
+export function mergeServerBalanceMeta(serverMeta?: Record<string, any> | null): boolean {
+  if (!serverMeta || typeof serverMeta !== 'object') return false;
+  const localMap = readLocalBalanceAssetMetaMap();
+  let changed = false;
+  Object.entries(serverMeta).forEach(([accKey, netMap]) => {
+    if (!accKey || !netMap || typeof netMap !== 'object') return;
+    const canon = getCanonicalGameAddressKey(accKey);
+    if (!canon) return;
+    Object.entries(netMap as Record<string, any>).forEach(([rawNet, symMap]) => {
+      if (!symMap || typeof symMap !== 'object') return;
+      const normNet = normalizeNetworkId(rawNet as NetworkId);
+      Object.entries(symMap as Record<string, any>).forEach(([rawSym, rawRec]) => {
+        const upperSym = String(rawSym || '').toUpperCase().trim();
+        if (!upperSym) return;
+        const incomingTs = typeof rawRec === 'number' ? rawRec : Number(rawRec?.updatedAt || 0);
+        if (!Number.isFinite(incomingTs) || incomingTs <= 0) return;
+        const prevTs = Number(localMap[canon]?.[normNet]?.[upperSym]?.updatedAt || 0);
+        if (incomingTs > prevTs) {
+          if (!localMap[canon]) localMap[canon] = {};
+          if (!localMap[canon][normNet]) localMap[canon][normNet] = {};
+          localMap[canon][normNet][upperSym] = {
+            updatedAt: incomingTs,
+            ...(typeof rawRec === 'object' && rawRec?.lastSource ? { lastSource: String(rawRec.lastSource) } : {})
+          };
+          changed = true;
+        }
+      });
+    });
+  });
+  if (changed) writeLocalBalanceAssetMetaMap(localMap);
+  return changed;
+}
+
+export function getIncomingBalanceAssetMetaTs(
+  incomingMeta: Record<string, any> | null | undefined,
+  address: string,
+  networkId: string,
+  symbol: string
+): number {
+  if (!incomingMeta || typeof incomingMeta !== 'object') return 0;
+  const canon = getCanonicalGameAddressKey(address);
+  const normNet = normalizeNetworkId(networkId as NetworkId);
+  const upperSym = String(symbol || '').toUpperCase().trim();
+  const candidates = [canon, address, address.toLowerCase()].filter(Boolean);
+  let maxTs = 0;
+  for (const k of candidates) {
+    const netMap = incomingMeta[k];
+    if (!netMap || typeof netMap !== 'object') continue;
+    const symMap = netMap[normNet] || netMap[networkId];
+    if (!symMap || typeof symMap !== 'object') continue;
+    const rec = symMap[upperSym] ?? symMap[symbol] ?? symMap[upperSym.toLowerCase()];
+    const ts = typeof rec === 'number' ? rec : Number(rec?.updatedAt || 0);
+    if (Number.isFinite(ts) && ts > maxTs) maxTs = ts;
+  }
+  return maxTs;
+}
+
+export function shouldAcceptIncomingBalanceEntry(
+  address: string,
+  networkId: string,
+  symbol: string,
+  incomingEntryTs: number,
+  incomingDocTs?: number
+): boolean {
+  const localAssetTs = getLocalBalanceAssetMetaTs(address, networkId, symbol);
+  if (localAssetTs > 0) {
+    // Strictly require a newer per-asset timestamp when local asset has been mutated (game loss, win, withdrawal, or admin inject).
+    // A document-level updatedAt bump caused by another user/wallet can NEVER resurrect a spent IDR balance.
+    if (incomingEntryTs > 0) {
+      return incomingEntryTs > localAssetTs;
+    }
+    return false;
+  }
+  if (shouldProtectLocalAccountBalances(address, incomingDocTs)) {
+    return false;
+  }
+  return true;
 }
 
 export function shouldProtectLocalAccountBalances(
@@ -1486,8 +1642,29 @@ async function syncGameDeltaToServer(params: {
     });
     if (res.ok) {
       const json: any = await res.json().catch(() => null);
-      if (json?.success && Number(json.serverTime) > 0) {
-        markGameOffsetsSyncedFromServer(params.address, params.deltas, Number(json.serverTime));
+      if (json?.success) {
+        if (Number(json.serverTime) > 0) {
+          markGameOffsetsSyncedFromServer(params.address, params.deltas, Number(json.serverTime));
+        }
+        if (json.balanceMeta && typeof json.balanceMeta === 'object') {
+          mergeServerBalanceMeta(json.balanceMeta);
+        }
+        try {
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent(GAME_DELTA_SERVER_SYNCED_EVENT, {
+                detail: {
+                  address: params.address,
+                  balances: json.balances || null,
+                  balanceMeta: json.balanceMeta || null,
+                  serverTime: Number(json.serverTime || Date.now())
+                }
+              })
+            );
+          }
+        } catch {
+          // ignore
+        }
       }
     }
   } catch {
@@ -1751,9 +1928,11 @@ export async function applyMultiChainGameDelta(params: {
         if (!primaryTarget) {
           primaryTarget = { networkId: asset.networkId, symbol: asset.symbol };
         }
-        // Record persistent offset & mutation timestamp after confirmed local debit
+        // Record persistent offset, per-asset timestamp & mutation timestamp after confirmed local debit
         invalidateBalanceCache(address);
-        recordLocalBalanceMutationTs(address);
+        const debitTs = Date.now();
+        recordLocalBalanceMutationTs(address, debitTs);
+        recordLocalBalanceAssetMeta(address, asset.networkId, asset.symbol, debitTs, 'game_delta');
         if (String(asset.symbol || '').toUpperCase().trim() !== 'IDR') {
           adjustLocalOnChainGameOffset(address, asset.networkId, asset.symbol, -deductTokens);
         }
@@ -1841,7 +2020,9 @@ export async function applyMultiChainGameDelta(params: {
   }
 
   invalidateBalanceCache(address);
-  recordLocalBalanceMutationTs(address);
+  const creditTs = Date.now();
+  recordLocalBalanceMutationTs(address, creditTs);
+  recordLocalBalanceAssetMeta(address, targetNetworkId, targetSymbol, creditTs, 'game_delta');
   if (String(targetSymbol || '').toUpperCase().trim() !== 'IDR') {
     adjustLocalOnChainGameOffset(address, targetNetworkId, targetSymbol, creditTokens);
   }

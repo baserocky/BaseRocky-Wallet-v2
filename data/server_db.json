@@ -2,16 +2,16 @@
   "dbInitialized": true,
   "sectionTimestamps": {
     "campaigns": 1795586103399,
-    "customTokens": 1797652155701,
+    "customTokens": 1797949454400,
     "depositOrders": 1795586103399,
     "withdrawalOrders": 1795586103399,
-    "customFuturesPairs": 1797652155701,
-    "priceOverrides": 1797655195625,
+    "customFuturesPairs": 1797949454400,
+    "priceOverrides": 1797949454400,
     "dapps": 1795586103399,
     "botConfig": 1795586103399,
     "accountBalances": 1795586122763,
-    "qrisConfig": 1797515243399,
-    "systemFeatures": 1797515242478,
+    "qrisConfig": 1797767456373,
+    "systemFeatures": 1797767456373,
     "protocolFee": 1795586103399,
     "futuresConfig": 1795586103399,
     "tokenCreationFees": 1795586122763,
@@ -19,14 +19,15 @@
     "earnConfig": 1797231860437,
     "earnPositions": 1795586103399,
     "loanPositions": 1795586103399,
-    "loanConfig": 1795586122763,
+    "loanConfig": 1797699085590,
     "supportConfig": 1795586103399,
     "supportTickets": 1795586103399,
-    "futuresMarketConfig": 1797655195625,
-    "stockMarketConfig": 1797655195625,
+    "futuresMarketConfig": 1797949454400,
+    "stockMarketConfig": 1797936209984,
     "pulseIndexConfig": 1797494208317,
     "userRtpOverrides": 1795586103399,
-    "limboConfig": 1796383926352
+    "limboConfig": 1796383926352,
+    "aiGuardianConfig": 1797679575300
   },
   "campaigns": [
     {
@@ -74,65 +75,65 @@
   "activeCampaignId": "campaign_baserocky_stage1",
   "customTokens": [
     {
-      "logoUrl": "/baserocky.png",
-      "decimals": 18,
-      "priceUsd": 0.0000536,
       "totalSupply": "1,000,000,000 BROCK",
+      "logoUrl": "/baserocky.png",
       "verified": true,
       "symbol": "BROCK",
-      "change24h": 12.4,
-      "networkId": "base-mainnet",
-      "addedAt": 1788080830608,
+      "name": "BaseRocky Token",
+      "priceUsd": 0.0000536,
       "address": "0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900",
-      "name": "BaseRocky Token"
-    },
-    {
-      "symbol": "KONG",
-      "change24h": 8.5,
-      "totalSupply": "75,000,000,000 KONG",
-      "address": "0x395b00F298F2fA982C944c688c2227d8961726aA",
-      "addedAt": 1788340030608,
-      "verified": true,
-      "logoUrl": "",
+      "addedAt": 1788080830608,
+      "change24h": 12.4,
       "decimals": 18,
-      "name": "King Kong",
-      "networkId": "base-mainnet",
-      "priceUsd": 0.00005
+      "networkId": "base-mainnet"
     },
     {
-      "name": "Hash Token",
-      "change24h": 5.2,
-      "totalSupply": "1,000,000,000 HASH",
-      "address": "0x53951F8704251AcE6f1577c4E0c58e8DfaC4E398",
+      "totalSupply": "75,000,000,000 KONG",
+      "symbol": "KONG",
+      "decimals": 18,
       "addedAt": 1788340030608,
+      "address": "0x395b00F298F2fA982C944c688c2227d8961726aA",
       "priceUsd": 0.00005,
-      "symbol": "HASH",
+      "networkId": "base-mainnet",
+      "name": "King Kong",
+      "logoUrl": "",
+      "change24h": 8.5,
+      "verified": true
+    },
+    {
+      "change24h": 5.2,
+      "priceUsd": 0.00005,
+      "logoUrl": "",
+      "name": "Hash Token",
       "decimals": 18,
       "networkId": "bsc",
+      "symbol": "HASH",
+      "address": "0x53951F8704251AcE6f1577c4E0c58e8DfaC4E398",
+      "addedAt": 1788340030608,
       "verified": true,
-      "logoUrl": ""
+      "totalSupply": "1,000,000,000 HASH"
     },
     {
       "name": "SunWukong Meme",
-      "symbol": "KONG",
       "isNative": false,
-      "decimals": 18,
-      "change24h": 8.5,
       "priceUsd": 0.00005,
-      "networkId": "ethereum",
+      "balance": "0.00",
+      "decimals": 18,
       "address": "0x7777cA5E40c54145D7A94EcFaD38Eb6Eb7371888",
-      "balance": "0.00"
+      "symbol": "KONG",
+      "change24h": 8.5,
+      "networkId": "ethereum"
     },
     {
-      "networkId": "bsc",
-      "priceUsd": 0.00005,
-      "change24h": 5.2,
       "decimals": 18,
-      "name": "HashKey Ecosystem",
+      "isNative": false,
+      "priceUsd": 0.00005,
       "balance": "0.00",
-      "symbol": "HASH",
       "address": "0x9999dA5E40c54145D7A94EcFaD38Eb6Eb7371777",
-      "isNative": false
+      "symbol": "HASH",
+      "networkId": "bsc",
+      "name": "HashKey Ecosystem",
+      "change24h": 5.2
     }
   ],
   "priceOverrides": {
@@ -510,6 +511,13 @@
           "is24x7": true,
           "isPopular": true,
           "updatedAt": 1797651931903
+        },
+        "IHSG": {
+          "symbol": "IHSG",
+          "mode": "live",
+          "is24x7": true,
+          "isPopular": true,
+          "updatedAt": 1797649772980
         }
       },
       "customStocks": [
@@ -697,7 +705,7 @@
           "turnoverRank": 101
         }
       ],
-      "updatedAt": 1797652155701
+      "updatedAt": 1797936209984
     },
     "futuresMarketConfig": {
       "globalAutoSyncEnabled": true,
@@ -1383,9 +1391,9 @@
           "mode": "live",
           "globalSource": "dexscreener",
           "globalSymbol": "BCP7KBTUN1QBJXRSQXQFAZHCHTYFM85WCZDIJOZ1PUMP",
-          "isPopular": true,
+          "isPopular": false,
           "verificationBadge": "none",
-          "updatedAt": 1797605590514
+          "updatedAt": 1797741821632
         },
         "SOY": {
           "symbol": "SOY",
@@ -1413,9 +1421,27 @@
           "isPopular": true,
           "verificationBadge": "none",
           "updatedAt": 1797605645675
+        },
+        "INSTAR": {
+          "symbol": "INSTAR",
+          "mode": "live",
+          "globalSource": "dexscreener",
+          "globalSymbol": "9PXXZHZPLXN8ANM5OYD5ZEMMBNW6K6ULWQHTTWGCPUMP",
+          "isPopular": false,
+          "verificationBadge": "none",
+          "updatedAt": 1797949446007
+        },
+        "THREE": {
+          "symbol": "THREE",
+          "mode": "live",
+          "globalSource": "coingecko",
+          "globalSymbol": "THREE-WS",
+          "isPopular": false,
+          "verificationBadge": "none",
+          "updatedAt": 1797949454369
         }
       },
-      "updatedAt": 1797651550477
+      "updatedAt": 1797949454400
     },
     "pulseIndexConfig": {
       "enabled": true,
@@ -1577,13 +1603,13 @@
       "qrisPayload": "00020101021126570011ID.DANA.WWW011893600915303800709602090380070960303UMI51440014ID.CO.QRIS.WWW0215ID10266637116810303UMI5204899953033605802ID5921Rocky Wallet, Service6008Bengkulu610538228630482BE",
       "instructions": "1. Buka aplikasi M-Banking/E-Wallet\n2. Scan QRIS\n3. Masukkan nominal tepat\n4. Simpan bukti transfer",
       "exchangeRateIdrPerUsd": 18400,
-      "autoCreditEnabled": false,
+      "autoCreditEnabled": true,
       "enabled": true,
-      "updatedAt": 1797515243399
+      "updatedAt": 1797767456373
     },
     "aiGuardianConfig": {
       "enabled": true,
-      "proUpgradeFeeUsd": 2.5,
+      "proUpgradeFeeUsd": 10,
       "deepAuditFeeUsd": 0.25,
       "revokeServiceFeeUsd": 0.15,
       "rescueFeePercent": 0.5,
@@ -1597,8 +1623,25 @@
       "shieldPointsPerScan": 10,
       "totalFeesCollectedUsd": 0,
       "totalRewardsDistributedBrock": 0,
-      "customThreats": [],
-      "updatedAt": 0
+      "customThreats": [
+        {
+          "label": "Known Inferno/Pink Drainer Relay",
+          "source": "builtin",
+          "createdAt": 1730000000000,
+          "address": "0x0000db5c8b030ae20308ac975898e09741e70000",
+          "severity": "critical",
+          "category": "drainer"
+        },
+        {
+          "source": "builtin",
+          "label": "MS Drainer Permit2 Harvester",
+          "severity": "critical",
+          "createdAt": 1730000000000,
+          "category": "drainer",
+          "address": "0x000000003b367d4c05e8d95b5930e8a6b0360000"
+        }
+      ],
+      "updatedAt": 1797679574547
     },
     "tokenCreationFees": {
       "optimism": {
@@ -1752,88 +1795,112 @@
       "devCollateralEvmWallet": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
       "devCollateralSolanaWallet": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
       "devIdrTreasuryLabel": "Kas Likuiditas Pinjaman Developer (IDR)",
-      "initialMaxLtvPercent": 70,
-      "marginCallLtvPercent": 78,
-      "liquidationLtvPercent": 85,
-      "liquidationPenaltyPercent": 5,
+      "initialMaxLtvPercent": 300,
+      "marginCallLtvPercent": 300,
+      "liquidationLtvPercent": 300,
+      "liquidationPenaltyPercent": 100,
       "borrowAssets": {
         "USDT": {
-          "enabled": true,
           "symbol": "USDT",
-          "aprPercent": 9.5,
-          "maxBorrow": 250000,
+          "name": "Tether USD (USDT)",
+          "description": "Pinjaman likuiditas USDT cepat dengan bunga tahunan kompetitif.",
           "minBorrow": 5,
           "networkId": "ethereum",
-          "description": "Pinjaman likuiditas USDT cepat dengan bunga tahunan kompetitif.",
-          "name": "Tether USD (USDT)"
+          "maxBorrow": 250000,
+          "enabled": true,
+          "aprPercent": 20.5
         },
         "USDC": {
           "symbol": "USDC",
           "name": "USD Coin (USDC)",
-          "aprPercent": 8.8,
           "description": "Pinjaman stabil USDC jaringan Base / Ethereum, bebas biaya tersembunyi.",
-          "networkId": "base-mainnet",
           "minBorrow": 5,
+          "networkId": "base-mainnet",
+          "maxBorrow": 250000,
           "enabled": true,
-          "maxBorrow": 250000
+          "aprPercent": 20.8
         },
         "IDR": {
-          "description": "Pinjaman tunai Rupiah langsung masuk ke saldo IDR dompet Anda.",
-          "maxBorrow": 2500000000,
-          "minBorrow": 50000,
-          "aprPercent": 11.5,
-          "enabled": true,
-          "name": "Rupiah Digital (IDR)",
           "symbol": "IDR",
-          "networkId": "base-mainnet"
+          "name": "Rupiah Digital (IDR)",
+          "description": "Pinjaman tunai Rupiah langsung masuk ke saldo IDR dompet Anda.",
+          "minBorrow": 50000,
+          "networkId": "base-mainnet",
+          "maxBorrow": 2500000000,
+          "enabled": true,
+          "aprPercent": 60
         }
       },
       "collateralAssets": {
         "BTC": {
           "minCollateral": 0.0002,
-          "name": "Bitcoin (BTC)",
-          "enabled": true,
           "symbol": "BTC",
+          "name": "Bitcoin (BTC)",
           "networkId": "base-mainnet",
-          "maxLtvPercent": 72
+          "enabled": true,
+          "maxLtvPercent": 75
         },
         "ETH": {
-          "name": "Ethereum (ETH)",
-          "maxLtvPercent": 70,
-          "enabled": true,
+          "minCollateral": 0.005,
           "symbol": "ETH",
+          "name": "Ethereum (ETH)",
           "networkId": "ethereum",
-          "minCollateral": 0.005
+          "enabled": true,
+          "maxLtvPercent": 75
         },
         "BNB": {
-          "enabled": true,
+          "minCollateral": 0.02,
           "symbol": "BNB",
-          "maxLtvPercent": 68,
           "name": "BNB Smart Chain (BNB)",
           "networkId": "bsc",
-          "minCollateral": 0.02
+          "enabled": true,
+          "maxLtvPercent": 80
         },
         "SOL": {
-          "enabled": true,
-          "symbol": "SOL",
           "minCollateral": 0.1,
-          "networkId": "solana",
+          "symbol": "SOL",
           "name": "Solana (SOL)",
-          "maxLtvPercent": 65
+          "networkId": "solana",
+          "enabled": true,
+          "maxLtvPercent": 80
         },
         "BROCK": {
-          "enabled": false,
           "minCollateral": 100,
-          "networkId": "base-mainnet",
+          "symbol": "BROCK",
           "maxLtvPercent": 55,
           "name": "BaseRocky Token (BROCK)",
-          "symbol": "BROCK"
+          "networkId": "base-mainnet",
+          "enabled": false
+        },
+        "USDT": {
+          "minCollateral": 5,
+          "symbol": "USDT",
+          "maxLtvPercent": 80,
+          "name": "Tether USD (USDT)",
+          "networkId": "ethereum",
+          "enabled": true
+        },
+        "USDC": {
+          "minCollateral": 5,
+          "symbol": "USDC",
+          "maxLtvPercent": 80,
+          "name": "USD Coin (USDC)",
+          "networkId": "base-mainnet",
+          "enabled": true
+        },
+        "IDR": {
+          "minCollateral": 50000,
+          "symbol": "IDR",
+          "name": "Rupiah Digital (IDR)",
+          "networkId": "base-mainnet",
+          "enabled": true,
+          "maxLtvPercent": 300
         }
       },
-      "updatedAt": 1794810098474
+      "updatedAt": 1797699085588
     },
     "hideDeveloperMode": true,
-    "updatedAt": 1797652155701
+    "updatedAt": 1797949454400
   },
   "liquidityPools": [
     {
@@ -2098,6 +2165,54 @@
     "lastExecutionAt": 1790133795981
   },
   "customFuturesPairs": [
+    {
+      "priceMovementMode": "organic",
+      "pricePrecision": 7,
+      "creatorEarningsUsd": 0,
+      "isPriceLocked": false,
+      "openInterestUsd": 250000,
+      "contractAddress": "9pxxZhzPLxn8ANm5oYd5zeMMBnW6K6uLWqHTTwGCpump",
+      "verificationBadge": "none",
+      "isCustom": true,
+      "name": "Instar Perpetual",
+      "globalSource": "dexscreener",
+      "fundingRate": 0.00015,
+      "maxLeverage": 100,
+      "creatorFeeSharePercent": 50,
+      "baseSymbol": "INSTAR",
+      "globalSymbol": "9PXXZHZPLXN8ANM5OYD5ZEMMBNW6K6ULWQHTTWGCPUMP",
+      "symbol": "INSTAR/USDT",
+      "isPopular": true,
+      "createdAt": 1797741906010,
+      "networkId": "solana",
+      "logoUrl": "https://cdn.dexscreener.com/cms/images/MaeWx_VYutV8h6HL?width=800&height=800&quality=95&format=auto",
+      "initialPriceUsd": 0.0009565,
+      "volume24hUsd": "$374.0K"
+    },
+    {
+      "isCustom": true,
+      "isPriceLocked": false,
+      "globalSource": "coingecko",
+      "initialPriceUsd": 0.00086541,
+      "baseSymbol": "THREE",
+      "logoUrl": "https://coin-images.coingecko.com/coins/images/102173088/large/Generated_Image_April_29__2026_-_11_39AM.jpg?1777732999",
+      "volume24hUsd": "$1.33M",
+      "priceMovementMode": "organic",
+      "openInterestUsd": 250000,
+      "networkId": "solana",
+      "pricePrecision": 7,
+      "contractAddress": "3zCDpSaueHpJoyaP54zbFihnXh3usic5C6mMKX7aUZ74",
+      "isPopular": true,
+      "createdAt": 1797741810206,
+      "symbol": "THREE/USDT",
+      "name": "three.ws Perpetual",
+      "globalSymbol": "THREE-WS",
+      "verificationBadge": "none",
+      "fundingRate": 0.00015,
+      "creatorFeeSharePercent": 50,
+      "maxLeverage": 20,
+      "creatorEarningsUsd": 0
+    },
     {
       "name": "Raydium Perpetual",
       "fundingRate": 0.00015,
@@ -3777,10 +3892,6 @@
         "USDT": "0.00",
         "CAKE": "0.00"
       },
-      "all": {
-        "USDC": "50.27",
-        "USDT": "180000.00"
-      },
       "optimism": {
         "ETH": "0.00",
         "OP": "0.00"
@@ -3789,8 +3900,7 @@
         "AVAX": "0.00"
       },
       "solana": {
-        "SOL": "0.000995",
-        "USDC": "64412.00"
+        "SOL": "0.000995"
       },
       "polygon": {
         "POL": "0.00005108",
@@ -3810,11 +3920,7 @@
         "DAI": "0.00",
         "ETH": "0.00000122"
       },
-      "all": {
-        "USDC": "50.27"
-      },
       "solana": {
-        "USDC": "64412.00",
         "SOL": "0.000995"
       },
       "bsc": {
@@ -3853,20 +3959,15 @@
     },
     "48jb81gvcubbemlsk3gue7zeqwjexxjwzxhhbne8oqrz": {
       "solana": {
-        "USDC": "64412.00",
         "SOL": "0.0010"
       }
     },
     "0xd6192B52cFdFD3774027f88F2dd6a729800bB435": {
-      "all": {
-        "USDC": "50.27"
-      },
       "optimism": {
         "ETH": "0.00",
         "OP": "0.00"
       },
       "solana": {
-        "USDC": "64412.00",
         "SOL": "0.000995"
       },
       "base-mainnet": {
@@ -3906,6 +4007,7 @@
       }
     }
   },
+  "settlementTransactions": [],
   "gameOffsets": {},
   "walletVaults": {
     "85fce6760c3fb9f21f2d1449a0bb41d4f50691b2276e907d201694ba9bf5c3a2": {
@@ -5922,85 +6024,109 @@
     "devCollateralEvmWallet": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
     "devCollateralSolanaWallet": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
     "devIdrTreasuryLabel": "Kas Likuiditas Pinjaman Developer (IDR)",
-    "initialMaxLtvPercent": 70,
-    "marginCallLtvPercent": 78,
-    "liquidationLtvPercent": 85,
-    "liquidationPenaltyPercent": 5,
+    "initialMaxLtvPercent": 300,
+    "marginCallLtvPercent": 300,
+    "liquidationLtvPercent": 300,
+    "liquidationPenaltyPercent": 100,
     "borrowAssets": {
       "USDT": {
-        "enabled": true,
         "symbol": "USDT",
-        "aprPercent": 9.5,
-        "maxBorrow": 250000,
+        "name": "Tether USD (USDT)",
+        "description": "Pinjaman likuiditas USDT cepat dengan bunga tahunan kompetitif.",
         "minBorrow": 5,
         "networkId": "ethereum",
-        "description": "Pinjaman likuiditas USDT cepat dengan bunga tahunan kompetitif.",
-        "name": "Tether USD (USDT)"
+        "maxBorrow": 250000,
+        "enabled": true,
+        "aprPercent": 20.5
       },
       "USDC": {
         "symbol": "USDC",
         "name": "USD Coin (USDC)",
-        "aprPercent": 8.8,
         "description": "Pinjaman stabil USDC jaringan Base / Ethereum, bebas biaya tersembunyi.",
-        "networkId": "base-mainnet",
         "minBorrow": 5,
+        "networkId": "base-mainnet",
+        "maxBorrow": 250000,
         "enabled": true,
-        "maxBorrow": 250000
+        "aprPercent": 20.8
       },
       "IDR": {
-        "description": "Pinjaman tunai Rupiah langsung masuk ke saldo IDR dompet Anda.",
-        "maxBorrow": 2500000000,
-        "minBorrow": 50000,
-        "aprPercent": 11.5,
-        "enabled": true,
-        "name": "Rupiah Digital (IDR)",
         "symbol": "IDR",
-        "networkId": "base-mainnet"
+        "name": "Rupiah Digital (IDR)",
+        "description": "Pinjaman tunai Rupiah langsung masuk ke saldo IDR dompet Anda.",
+        "minBorrow": 50000,
+        "networkId": "base-mainnet",
+        "maxBorrow": 2500000000,
+        "enabled": true,
+        "aprPercent": 60
       }
     },
     "collateralAssets": {
       "BTC": {
         "minCollateral": 0.0002,
-        "name": "Bitcoin (BTC)",
-        "enabled": true,
         "symbol": "BTC",
+        "name": "Bitcoin (BTC)",
         "networkId": "base-mainnet",
-        "maxLtvPercent": 72
+        "enabled": true,
+        "maxLtvPercent": 75
       },
       "ETH": {
-        "name": "Ethereum (ETH)",
-        "maxLtvPercent": 70,
-        "enabled": true,
+        "minCollateral": 0.005,
         "symbol": "ETH",
+        "name": "Ethereum (ETH)",
         "networkId": "ethereum",
-        "minCollateral": 0.005
+        "enabled": true,
+        "maxLtvPercent": 75
       },
       "BNB": {
-        "enabled": true,
+        "minCollateral": 0.02,
         "symbol": "BNB",
-        "maxLtvPercent": 68,
         "name": "BNB Smart Chain (BNB)",
         "networkId": "bsc",
-        "minCollateral": 0.02
+        "enabled": true,
+        "maxLtvPercent": 80
       },
       "SOL": {
-        "enabled": true,
-        "symbol": "SOL",
         "minCollateral": 0.1,
-        "networkId": "solana",
+        "symbol": "SOL",
         "name": "Solana (SOL)",
-        "maxLtvPercent": 65
+        "networkId": "solana",
+        "enabled": true,
+        "maxLtvPercent": 80
       },
       "BROCK": {
-        "enabled": false,
         "minCollateral": 100,
-        "networkId": "base-mainnet",
+        "symbol": "BROCK",
         "maxLtvPercent": 55,
         "name": "BaseRocky Token (BROCK)",
-        "symbol": "BROCK"
+        "networkId": "base-mainnet",
+        "enabled": false
+      },
+      "USDT": {
+        "minCollateral": 5,
+        "symbol": "USDT",
+        "maxLtvPercent": 80,
+        "name": "Tether USD (USDT)",
+        "networkId": "ethereum",
+        "enabled": true
+      },
+      "USDC": {
+        "minCollateral": 5,
+        "symbol": "USDC",
+        "maxLtvPercent": 80,
+        "name": "USD Coin (USDC)",
+        "networkId": "base-mainnet",
+        "enabled": true
+      },
+      "IDR": {
+        "minCollateral": 50000,
+        "symbol": "IDR",
+        "name": "Rupiah Digital (IDR)",
+        "networkId": "base-mainnet",
+        "enabled": true,
+        "maxLtvPercent": 300
       }
     },
-    "updatedAt": 1794810098474
+    "updatedAt": 1797699085588
   },
   "supportConfig": {
     "telegramUsername": "@xpbased",
@@ -6019,7 +6145,7 @@
   },
   "aiGuardianConfig": {
     "enabled": true,
-    "proUpgradeFeeUsd": 2.5,
+    "proUpgradeFeeUsd": 10,
     "deepAuditFeeUsd": 0.25,
     "revokeServiceFeeUsd": 0.15,
     "rescueFeePercent": 0.5,
@@ -6033,33 +6159,42 @@
     "shieldPointsPerScan": 10,
     "totalFeesCollectedUsd": 0,
     "totalRewardsDistributedBrock": 0,
-    "customThreats": [],
-    "updatedAt": 0
+    "customThreats": [
+      {
+        "label": "Known Inferno/Pink Drainer Relay",
+        "source": "builtin",
+        "createdAt": 1730000000000,
+        "address": "0x0000db5c8b030ae20308ac975898e09741e70000",
+        "severity": "critical",
+        "category": "drainer"
+      },
+      {
+        "source": "builtin",
+        "label": "MS Drainer Permit2 Harvester",
+        "severity": "critical",
+        "createdAt": 1730000000000,
+        "category": "drainer",
+        "address": "0x000000003b367d4c05e8d95b5930e8a6b0360000"
+      }
+    ],
+    "updatedAt": 1797679574547
   },
   "aiGuardianThreats": [
     {
-      "address": "0x0000db5c8b030ae20308ac975898e09741e70000",
       "label": "Known Inferno/Pink Drainer Relay",
-      "category": "drainer",
-      "severity": "critical",
       "source": "builtin",
-      "createdAt": 1730000000000
+      "createdAt": 1730000000000,
+      "address": "0x0000db5c8b030ae20308ac975898e09741e70000",
+      "severity": "critical",
+      "category": "drainer"
     },
     {
-      "address": "0x000000003b367d4c05e8d95b5930e8a6b0360000",
+      "source": "builtin",
       "label": "MS Drainer Permit2 Harvester",
-      "category": "drainer",
       "severity": "critical",
-      "source": "builtin",
-      "createdAt": 1730000000000
-    },
-    {
-      "address": "0x000000000022d473030f116ddee9f6b43ac78ba3",
-      "label": "Uniswap Permit2 Canonical (Verify Spender!)",
-      "category": "malicious_spender",
-      "severity": "medium",
-      "source": "builtin",
-      "createdAt": 1730000000000
+      "createdAt": 1730000000000,
+      "category": "drainer",
+      "address": "0x000000003b367d4c05e8d95b5930e8a6b0360000"
     }
   ],
   "aiGuardianEvents": [],
@@ -6067,5 +6202,5 @@
     "passcodeHash": null,
     "sessions": []
   },
-  "savedAt": 1797652155701
+  "savedAt": 1797949454400
 }

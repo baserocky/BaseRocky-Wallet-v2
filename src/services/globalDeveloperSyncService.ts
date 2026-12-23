@@ -67,7 +67,12 @@ import {
 } from './slotEngineService';
 import { persistAuxDataToDurableStore } from './vaultPersistence';
 import { adminFetch, isAdminSessionActiveSync, parseValidApiJson } from './adminAuthService';
-import { shouldProtectLocalAccountBalances } from './gameWalletBridge';
+import {
+  getIncomingBalanceAssetMetaTs,
+  mergeServerBalanceMeta,
+  shouldAcceptIncomingBalanceEntry,
+  shouldProtectLocalAccountBalances
+} from './gameWalletBridge';
 import {
   firebaseAuth,
   firestoreDb as db,
@@ -283,40 +288,68 @@ function isGenericAccountBalanceKey(key?: string): boolean {
   );
 }
 
+function isFakeLegacyBalanceValue(upperSym: string, valStr: string): boolean {
+  return (
+    (upperSym === 'BROCK' && (valStr === '50000.0000' || valStr === '50000')) ||
+    (upperSym === 'ETH' && (valStr === '0.5000' || valStr === '0.5')) ||
+    (upperSym === 'BNB' && (valStr === '0.5000' || valStr === '0.5')) ||
+    (upperSym === 'USDC' && (valStr === '50.0000' || valStr === '50' || valStr === '64412.00' || valStr === '64412')) ||
+    (upperSym === 'USDT' && (valStr === '25.0000' || valStr === '25' || valStr === '180000.00' || valStr === '180000'))
+  );
+}
+
 function sanitizeAndMergeAccountBalances(
   current: any,
   incoming: any,
-  incomingUpdatedAt?: number
+  incomingUpdatedAt?: number,
+  incomingBalanceMeta?: Record<string, any> | null
 ): Record<string, any> {
   const out: Record<string, any> = {};
-  const protectedKeys = new Set<string>();
-  if (current && typeof current === 'object') {
-    Object.keys(current).forEach((accKey) => {
-      if (!isGenericAccountBalanceKey(accKey) && shouldProtectLocalAccountBalances(accKey, incomingUpdatedAt)) {
-        protectedKeys.add(accKey.toLowerCase());
-      }
-    });
-  }
-  const applySource = (src: any, skipProtected: boolean) => {
+  const acceptedMeta: Record<string, any> = {};
+  const applySource = (src: any, checkIncomingProtection: boolean) => {
     if (!src || typeof src !== 'object') return;
     Object.entries(src).forEach(([accKey, netMap]) => {
-      if (isGenericAccountBalanceKey(accKey)) return;
-      if (skipProtected && (protectedKeys.has(accKey.toLowerCase()) || shouldProtectLocalAccountBalances(accKey, incomingUpdatedAt))) {
-        return;
-      }
-      if (!netMap || typeof netMap !== 'object') return;
-      if (!out[accKey]) out[accKey] = {};
+      if (isGenericAccountBalanceKey(accKey) || !netMap || typeof netMap !== 'object') return;
       Object.entries(netMap as Record<string, any>).forEach(([netKey, tokMap]) => {
-        if (!tokMap || typeof tokMap !== 'object') return;
-        if (!out[accKey][netKey]) out[accKey][netKey] = {};
-        Object.entries(tokMap as Record<string, any>).forEach(([sym, bal]) => {
-          out[accKey][netKey][sym] = String(bal);
+        if (String(netKey || '').toLowerCase() === 'all' || !tokMap || typeof tokMap !== 'object') return;
+        const entries = Object.entries(tokMap as Record<string, any>).sort(([a], [b]) => {
+          const aUpper = a === a.toUpperCase() ? 0 : 1;
+          const bUpper = b === b.toUpperCase() ? 0 : 1;
+          return bUpper - aUpper; // lowercase first so exact uppercase overwrites
+        });
+        entries.forEach(([sym, bal]) => {
+          const upperSym = String(sym || '').toUpperCase().trim();
+          const valStr = String(bal);
+          if (!upperSym || isFakeLegacyBalanceValue(upperSym, valStr)) return;
+          if (checkIncomingProtection) {
+            const incAssetTs = getIncomingBalanceAssetMetaTs(incomingBalanceMeta, accKey, netKey, upperSym);
+            if (!shouldAcceptIncomingBalanceEntry(accKey, netKey, upperSym, incAssetTs, incomingUpdatedAt)) {
+              return;
+            }
+            if (incAssetTs > 0) {
+              const lowerAcc = accKey.toLowerCase();
+              if (!acceptedMeta[lowerAcc]) acceptedMeta[lowerAcc] = {};
+              if (!acceptedMeta[lowerAcc][netKey]) acceptedMeta[lowerAcc][netKey] = {};
+              acceptedMeta[lowerAcc][netKey][upperSym] = { updatedAt: incAssetTs };
+            }
+          }
+          if (!out[accKey]) out[accKey] = {};
+          if (!out[accKey][netKey]) out[accKey][netKey] = {};
+          Object.keys(out[accKey][netKey]).forEach(existingSym => {
+            if (existingSym !== upperSym && existingSym.toUpperCase() === upperSym) {
+              delete out[accKey][netKey][existingSym];
+            }
+          });
+          out[accKey][netKey][upperSym] = valStr;
         });
       });
     });
   };
   applySource(current, false);
   applySource(incoming, true);
+  if (Object.keys(acceptedMeta).length > 0) {
+    mergeServerBalanceMeta(acceptedMeta);
+  }
   return out;
 }
 
@@ -338,6 +371,7 @@ export interface GlobalDeveloperControlPayload {
   depositOrders?: BuyOrderRecord[];
   withdrawalOrders?: WithdrawalOrderRecord[];
   accountBalances?: Record<string, any>;
+  balanceMeta?: Record<string, any>;
   tokenCreationFees?: Record<string, any>;
   slotEngineConfig?: SlotEngineConfig;
   supportConfig?: CustomerSupportConfig;
@@ -1245,10 +1279,15 @@ export const subscribeToDeveloperControl = (
                 const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
                 let currentParsed: any = {};
                 try { if (currentRaw) currentParsed = JSON.parse(currentRaw); } catch {}
-                const merged = sanitizeAndMergeAccountBalances(currentParsed, balData.balances, Number(balData.updatedAt || 0));
+                const merged = sanitizeAndMergeAccountBalances(
+                  currentParsed,
+                  balData.balances,
+                  Number(balData.updatedAt || 0),
+                  balData.balanceMeta
+                );
                 if (setJsonIfChanged(STORAGE_BALANCES_KEY, merged)) {
                   window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
-                  onUpdate({ accountBalances: merged, updatedAt: balData.updatedAt });
+                  onUpdate({ accountBalances: merged, balanceMeta: balData.balanceMeta, updatedAt: balData.updatedAt });
                 }
               }
             }
@@ -1740,7 +1779,12 @@ export const subscribeToDeveloperControl = (
               let currentParsed: any = {};
               try { if (currentRaw) currentParsed = JSON.parse(currentRaw); } catch {}
               const balSecTs = Number((data as any).sectionTimestamps?.accountBalances || data.updatedAt || 0);
-              const merged = sanitizeAndMergeAccountBalances(currentParsed, data.accountBalances, balSecTs);
+              const merged = sanitizeAndMergeAccountBalances(
+                currentParsed,
+                data.accountBalances,
+                balSecTs,
+                (data as any).balanceMeta
+              );
               if (setJsonIfChanged(STORAGE_BALANCES_KEY, merged)) {
                 window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
               }
@@ -2103,10 +2147,16 @@ export const subscribeToDeveloperControl = (
             const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
             let currentParsed: any = {};
             try { if (currentRaw) currentParsed = JSON.parse(currentRaw); } catch {}
-            const merged = sanitizeAndMergeAccountBalances(currentParsed, balData.balances, Number(balData.updatedAt || 0));
-            localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(merged));
-            window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
-            onUpdate({ accountBalances: merged, updatedAt: balData.updatedAt });
+            const merged = sanitizeAndMergeAccountBalances(
+              currentParsed,
+              balData.balances,
+              Number(balData.updatedAt || 0),
+              balData.balanceMeta
+            );
+            if (setJsonIfChanged(STORAGE_BALANCES_KEY, merged)) {
+              window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
+              onUpdate({ accountBalances: merged, balanceMeta: balData.balanceMeta, updatedAt: balData.updatedAt });
+            }
           }
         }
         if (qrisSnap && qrisSnap.exists()) {
@@ -2429,7 +2479,7 @@ export const broadcastDeveloperControlGlobally = async (
       try {
         const curRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
         const curParsed = curRaw ? JSON.parse(curRaw) : {};
-        const merged = sanitizeAndMergeAccountBalances(curParsed, payload.accountBalances);
+        const merged = sanitizeAndMergeAccountBalances(curParsed, payload.accountBalances, nowTs, payload.balanceMeta);
         localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(merged));
         window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
       } catch {}
@@ -2706,9 +2756,10 @@ export const broadcastDeveloperControlGlobally = async (
           });
         }
         if (fullPayload.accountBalances && typeof fullPayload.accountBalances === 'object') {
-          const cleanBal = sanitizeAndMergeAccountBalances({}, fullPayload.accountBalances);
+          const cleanBal = sanitizeAndMergeAccountBalances({}, fullPayload.accountBalances, nowTs, fullPayload.balanceMeta);
           queueClientDoc('accountBalances', 'account_balances', cleanBal, {
             balances: cleanBal,
+            ...(fullPayload.balanceMeta && typeof fullPayload.balanceMeta === 'object' ? { balanceMeta: fullPayload.balanceMeta } : {}),
             updatedAt: nowTs
           });
         }

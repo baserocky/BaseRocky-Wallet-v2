@@ -3,6 +3,7 @@ import { NetworkId, SettlementType, Token } from '../types';
 import { getAllNetworks, normalizeNetworkId } from './networks';
 import { DEFAULT_PRICES, getLivePricesSnapshot, LivePriceData } from './liveMarket';
 import { deriveSolanaAddress } from './solana';
+import { deriveTronAddress } from './tron';
 import { invalidateBalanceCache } from './balanceService';
 import { apiFetch } from './adminAuthService';
 
@@ -630,7 +631,14 @@ function getRawWalletStorageNetworksForAddress(address?: string): Record<string,
     const keys = new Set<string>([address, address.toLowerCase()]);
     if (ethers.isAddress(address)) keys.add(ethers.getAddress(address));
     try {
-      keys.add(deriveSolanaAddress(address));
+      const sol = deriveSolanaAddress(address);
+      if (sol) keys.add(sol);
+    } catch {
+      // ignore
+    }
+    try {
+      const tron = deriveTronAddress(address);
+      if (tron) keys.add(tron);
     } catch {
       // ignore
     }
@@ -642,7 +650,14 @@ function getRawWalletStorageNetworksForAddress(address?: string): Record<string,
         if (!balMap || typeof balMap !== 'object') continue;
         const normNet = normalizeNetworkId(netId as NetworkId);
         if (!out[normNet]) out[normNet] = {};
-        for (const [sym, val] of Object.entries(balMap as Record<string, unknown>)) {
+        const entries = Object.entries(balMap as Record<string, unknown>);
+        // First apply exact uppercase entries, then lowercase fallbacks so stale lowercase keys never shadow updated uppercase balances
+        const sorted = entries.sort(([a], [b]) => {
+          const aUpper = a === a.toUpperCase() ? 0 : 1;
+          const bUpper = b === b.toUpperCase() ? 0 : 1;
+          return aUpper - bUpper;
+        });
+        for (const [sym, val] of sorted) {
           const upper = String(sym || '').toUpperCase().trim();
           const num = parseFloat(String(val || '0').replace(/,/g, ''));
           if (upper && Number.isFinite(num) && num >= 0 && out[normNet][upper] === undefined) {
@@ -901,6 +916,15 @@ function resolveAddressLookupVariants(address?: string | null): string[] {
       if (sol) {
         variants.add(sol);
         variants.add(sol.toLowerCase());
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      const tron = deriveTronAddress(raw);
+      if (tron) {
+        variants.add(tron);
+        variants.add(tron.toLowerCase());
       }
     } catch {
       // ignore
@@ -1696,14 +1720,15 @@ export async function applyMultiChainGameDelta(params: {
       let takenUsd = 0;
       if (asset.symbol === betCurrency && remainingUsd === deltaUsdAbs) {
         const directAmount = Math.abs(deltaCurrencyAmount);
-        deductTokens = Math.min(asset.amount, directAmount);
+        deductTokens = directAmount >= asset.amount * 0.99999 ? asset.amount : Math.min(asset.amount, directAmount);
         takenUsd = deductTokens * asset.priceUsd;
         remainingUsd = Math.max(0, remainingUsd - takenUsd);
       } else {
         const takeUsd = Math.min(asset.valueUsd, remainingUsd);
-        deductTokens = Math.min(asset.amount, takeUsd / asset.priceUsd);
-        takenUsd = takeUsd;
-        remainingUsd = Math.max(0, remainingUsd - takeUsd);
+        const isFullAsset = takeUsd >= asset.valueUsd - 1e-6 || (takeUsd / asset.priceUsd) >= asset.amount * 0.99999;
+        deductTokens = isFullAsset ? asset.amount : Math.min(asset.amount, takeUsd / asset.priceUsd);
+        takenUsd = isFullAsset ? asset.valueUsd : takeUsd;
+        remainingUsd = Math.max(0, remainingUsd - takenUsd);
       }
 
       if (deductTokens > 0) {
@@ -1729,7 +1754,9 @@ export async function applyMultiChainGameDelta(params: {
         // Record persistent offset & mutation timestamp after confirmed local debit
         invalidateBalanceCache(address);
         recordLocalBalanceMutationTs(address);
-        adjustLocalOnChainGameOffset(address, asset.networkId, asset.symbol, -deductTokens);
+        if (String(asset.symbol || '').toUpperCase().trim() !== 'IDR') {
+          adjustLocalOnChainGameOffset(address, asset.networkId, asset.symbol, -deductTokens);
+        }
         appliedDeltas.push({
           networkId: asset.networkId,
           symbol: asset.symbol,
@@ -1815,7 +1842,9 @@ export async function applyMultiChainGameDelta(params: {
 
   invalidateBalanceCache(address);
   recordLocalBalanceMutationTs(address);
-  adjustLocalOnChainGameOffset(address, targetNetworkId, targetSymbol, creditTokens);
+  if (String(targetSymbol || '').toUpperCase().trim() !== 'IDR') {
+    adjustLocalOnChainGameOffset(address, targetNetworkId, targetSymbol, creditTokens);
+  }
 
   await Promise.race([
     syncGameDeltaToServer({

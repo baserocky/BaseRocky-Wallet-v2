@@ -4262,13 +4262,18 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const normNetId = normalizeNetworkId(networkId);
 
       const vaultAccounts = encryptedVault?.accounts || memoryVaultRef.current?.accounts || [];
+      const safeMatchDerived = (addr: string | undefined, target: string): boolean => {
+        if (!addr) return false;
+        try { if (deriveSolanaAddress(addr) === target) return true; } catch {}
+        try { if (deriveTronAddress(addr) === target) return true; } catch {}
+        return false;
+      };
       const matched = !isGenericAccountKey(accAddressKey)
         ? vaultAccounts.find(a =>
             a.id === accAddressKey ||
             (a.address && lowerKey && a.address.toLowerCase() === lowerKey) ||
             (a.address && ethers.isAddress(a.address) && normKey && ethers.getAddress(a.address) === normKey) ||
-            (a.address && deriveSolanaAddress(a.address) === accAddressKey) ||
-            (a.address && deriveTronAddress(a.address) === accAddressKey)
+            safeMatchDerived(a.address, accAddressKey)
           )
         : vaultAccounts.find(a => a.id === accAddressKey);
 
@@ -4306,7 +4311,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (!k || isGenericAccountKey(k) || !parsed[k] || typeof parsed[k] !== 'object') continue;
         const netMap = parsed[k][normNetId] || parsed[k][networkId];
         if (netMap && typeof netMap === 'object') {
-          Object.entries(netMap).forEach(([sym, val]) => {
+          const entries = Object.entries(netMap).sort(([a], [b]) => {
+            const aUpper = a === a.toUpperCase() ? 0 : 1;
+            const bUpper = b === b.toUpperCase() ? 0 : 1;
+            return bUpper - aUpper; // lowercase first so exact uppercase overwrites it
+          });
+          entries.forEach(([sym, val]) => {
             const upper = sym.toUpperCase();
             if (val !== undefined && val !== null) {
               merged[upper] = String(val);
@@ -4351,12 +4361,6 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const normNetId = normalizeNetworkId(networkId);
       const upperSymbol = tokenSymbol.toUpperCase();
 
-      // Check if unchanged to avoid loops
-      const currentVal = parsed[normAccKey]?.[normNetId]?.[upperSymbol];
-      if (currentVal === balanceStr && !broadcast) {
-        return;
-      }
-
       const keysToUpdate = new Set<string>();
       if (!isGenericAccountKey(normAccKey)) keysToUpdate.add(normAccKey);
       if (lowerAccKey && !isGenericAccountKey(lowerAccKey)) keysToUpdate.add(lowerAccKey);
@@ -4377,11 +4381,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       // Link ONLY this account's genuine blockchain address variants (never generic acc_0 / account-1 IDs)
-      const matchedAccount = vaultAccounts.find(a =>
-        (a.address && a.address.toLowerCase() === lowerAccKey) ||
-        (a.address && deriveSolanaAddress(a.address) === effectiveKey) ||
-        (a.address && deriveTronAddress(a.address) === effectiveKey)
-      );
+      const matchedAccount = vaultAccounts.find(a => {
+        if (!a.address) return false;
+        if (a.address.toLowerCase() === lowerAccKey) return true;
+        try { if (deriveSolanaAddress(a.address) === effectiveKey) return true; } catch {}
+        try { if (deriveTronAddress(a.address) === effectiveKey) return true; } catch {}
+        return false;
+      });
       if (matchedAccount?.address) {
         keysToUpdate.add(matchedAccount.address.toLowerCase());
         if (ethers.isAddress(matchedAccount.address)) {
@@ -4397,13 +4403,43 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       if (keysToUpdate.size === 0) return;
 
+      // Only skip writing when EVERY linked address key already has the exact balanceStr and no stale differently-cased duplicates
+      if (!broadcast) {
+        const isAlreadyClean = (netObj: any): boolean => {
+          if (!netObj || typeof netObj !== 'object') return false;
+          if (netObj[upperSymbol] !== balanceStr) return false;
+          return !Object.keys(netObj).some(sym => sym !== upperSymbol && sym.toUpperCase() === upperSymbol);
+        };
+        let allSynced = true;
+        for (const k of keysToUpdate) {
+          if (!isAlreadyClean(parsed[k]?.[normNetId])) {
+            allSynced = false;
+            break;
+          }
+          if (normNetId !== networkId && !isAlreadyClean(parsed[k]?.[networkId])) {
+            allSynced = false;
+            break;
+          }
+        }
+        if (allSynced) return;
+      }
+
+      const writeCleanSymbol = (targetNetObj: Record<string, any>) => {
+        Object.keys(targetNetObj).forEach(existingSym => {
+          if (existingSym !== upperSymbol && existingSym.toUpperCase() === upperSymbol) {
+            delete targetNetObj[existingSym];
+          }
+        });
+        targetNetObj[upperSymbol] = balanceStr;
+      };
+
       keysToUpdate.forEach(k => {
         if (!parsed[k] || typeof parsed[k] !== 'object') parsed[k] = {};
         if (!parsed[k][normNetId] || typeof parsed[k][normNetId] !== 'object') parsed[k][normNetId] = {};
-        parsed[k][normNetId][upperSymbol] = balanceStr;
+        writeCleanSymbol(parsed[k][normNetId]);
         if (normNetId !== networkId) {
           if (!parsed[k][networkId] || typeof parsed[k][networkId] !== 'object') parsed[k][networkId] = {};
-          parsed[k][networkId][upperSymbol] = balanceStr;
+          writeCleanSymbol(parsed[k][networkId]);
         }
       });
 
@@ -7429,7 +7465,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         : Number.isFinite(tokMatchVal) && tokMatchVal > 0
         ? tokMatchVal
         : 0;
-    const rawNext = Math.max(0, currentVal + amountChange);
+    const rawNextUnclamped = Math.max(0, currentVal + amountChange);
+    const rawNext = rawNextUnclamped < 1e-11 ? 0 : rawNextUnclamped;
     let newVal =
       upperSym === 'IDR'
         ? String(Math.round(rawNext))

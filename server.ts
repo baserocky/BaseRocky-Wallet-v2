@@ -7499,29 +7499,41 @@ async function startServer() {
       ) {
         continue;
       }
-      applyServerGameOffsetDelta(cleanAddr, net, sym, deltaAmount, now);
+      if (sym !== 'IDR') {
+        applyServerGameOffsetDelta(cleanAddr, net, sym, deltaAmount, now);
+      }
 
       // Keep existing serverAccountBalances entries (and IDR ledger entries) in sync with game wagers/payouts
       // so /api/config, /api/balances, and /api/admin/players never revert to stale pre-bet amounts.
       const hasExistingEntry = Array.from(matchingBalKeys).some((k) => {
         const netObj = nextBalancesMap?.[k]?.[net];
-        return Boolean(netObj && (netObj[sym] !== undefined || netObj[sym.toLowerCase()] !== undefined));
+        return Boolean(netObj && Object.keys(netObj).some(sk => sk.toUpperCase() === sym));
       });
       if (hasExistingEntry || sym === 'IDR') {
         let basePrev = 0;
         matchingBalKeys.forEach((k) => {
-          const rawVal = nextBalancesMap?.[k]?.[net]?.[sym] ?? nextBalancesMap?.[k]?.[net]?.[sym.toLowerCase()];
+          const netObj = nextBalancesMap?.[k]?.[net];
+          if (!netObj || typeof netObj !== 'object') return;
+          const exactVal = netObj[sym];
+          const fallbackKey = exactVal === undefined ? Object.keys(netObj).find(sk => sk.toUpperCase() === sym) : undefined;
+          const rawVal = exactVal !== undefined ? exactVal : (fallbackKey ? netObj[fallbackKey] : '0');
           const numVal = parseFloat(String(rawVal ?? '0').replace(/,/g, ''));
           if (Number.isFinite(numVal) && numVal > basePrev) {
             basePrev = numVal;
           }
         });
-        const nextNum = Math.max(0, basePrev + deltaAmount);
+        const nextNumRaw = Math.max(0, basePrev + deltaAmount);
+        const nextNum = nextNumRaw < 1e-11 ? 0 : nextNumRaw;
         const nextStr = formatServerDeltaBal(nextNum, sym);
         matchingBalKeys.forEach((k) => {
           if (isGenericAccountBalanceKey(k)) return;
           const accObj = nextBalancesMap[k] && typeof nextBalancesMap[k] === 'object' ? { ...nextBalancesMap[k] } : {};
           const netObj = accObj[net] && typeof accObj[net] === 'object' ? { ...accObj[net] } : {};
+          Object.keys(netObj).forEach(existingSym => {
+            if (existingSym !== sym && existingSym.toUpperCase() === sym) {
+              delete netObj[existingSym];
+            }
+          });
           netObj[sym] = nextStr;
           accObj[net] = netObj;
           nextBalancesMap[k] = accObj;

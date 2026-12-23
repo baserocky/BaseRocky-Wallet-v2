@@ -6989,12 +6989,23 @@ async function startServer() {
       serverBotConfig = { ...serverBotConfig, ...incomingBotConfig };
       markSectionUpdated('botConfig', nowTs);
     }
+    if (Number(req.body?.balanceResetEpoch || 0) > serverBalanceResetEpoch) {
+      serverBalanceResetEpoch = Number(req.body.balanceResetEpoch);
+      serverGameOffsets = {};
+    }
     if (accountBalances && typeof accountBalances === 'object') {
-      serverAccountBalances = mergeIncomingAccountBalancesSafely(
-        accountBalances,
-        incomingBalanceMeta,
-        'admin_config'
-      );
+      if (req.body?.accountBalancesReplaceAll === true) {
+        serverAccountBalances = sanitizeAccountBalances(accountBalances);
+        if (incomingBalanceMeta && typeof incomingBalanceMeta === 'object') {
+          serverBalanceMeta = incomingBalanceMeta;
+        }
+      } else {
+        serverAccountBalances = mergeIncomingAccountBalancesSafely(
+          accountBalances,
+          incomingBalanceMeta,
+          'admin_config'
+        );
+      }
       markSectionUpdated('accountBalances', nowTs);
     }
     if (Array.isArray(customTokens)) {

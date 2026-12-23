@@ -1,4 +1,4 @@
-const CACHE_NAME = 'baserocky-wallet-v22-global-balance-purge';
+const CACHE_NAME = 'baserocky-wallet-v23-cloud-direct-purge';
 // Never precache '/' or '/index.html' eagerly so users never get trapped on stale HTML pointing to old hashed JS chunks.
 const STATIC_ASSETS = [
   '/manifest.json',

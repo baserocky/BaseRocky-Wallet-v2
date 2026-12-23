@@ -60,7 +60,7 @@ import {
   isTokenPriceLocked,
   subscribeToLivePrices
 } from '../services/liveMarket';
-import { globalDeveloperSyncService, broadcastDeveloperControlGlobally, saveQRISConfigGlobally, replaceGlobalAccountBalancesInFirestore, safeMergeWithdrawalOrders, safeMergeDepositOrders } from '../services/globalDeveloperSyncService';
+import { globalDeveloperSyncService, broadcastDeveloperControlGlobally, saveQRISConfigGlobally, replaceGlobalAccountBalancesInFirestore, purgeGlobalAccountBalancesDirect, safeMergeWithdrawalOrders, safeMergeDepositOrders } from '../services/globalDeveloperSyncService';
 import { applyBalanceResetEpochIfNewer, purgeLocalSimulatedBalanceEntry } from '../services/gameWalletBridge';
 import { compressImageFile, compressBase64Image } from '../services/imageCompressor';
 import { buildValidQrisPayload } from '../services/qrisService';
@@ -198,7 +198,10 @@ import {
   AdminAuthStatus,
   adminFetch,
   changeAdminPasscode,
+  clearConfiguredBackendUrl,
+  getActiveBackendOriginLabel,
   getCachedAdminAuthStatus,
+  getConfiguredBackendUrl,
   isAdminSessionActiveSync
 } from '../services/adminAuthService';
 
@@ -4718,6 +4721,174 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         : `+${targetAmt} ${targetSym} (${targetNet}) berhasil disalurkan ke ${walletList.length} dompet (Wallet A & Wallet B).`
     });
     setTimeout(() => setInjectSuccess(false), 3000);
+  };
+
+  // --- Global Fake/Simulated Balance Purge (works even if backend server API returns 404!) ---
+  const executeBalancePurge = async (mode: 'asset' | 'wallet' | 'all') => {
+    const nowTs = Date.now();
+    const targetAddr = (injectAddress || (mode === 'wallet' ? activeAccount?.address || '' : '')).trim();
+    const targetSym = String(injectTokenSymbol || 'USDC').toUpperCase().trim();
+    const targetNet = injectNetwork;
+
+    if (mode === 'wallet' && !targetAddr) {
+      showToast({ type: 'error', title: 'Alamat Kosong', message: 'Pilih atau masukkan alamat dompet dulu.' });
+      return;
+    }
+
+    const targetAddresses: string[] = [];
+    if (targetAddr && mode !== 'all') {
+      targetAddresses.push(targetAddr);
+      try {
+        if (ethers.isAddress(targetAddr)) {
+          const sol = deriveSolanaAddress(targetAddr);
+          if (sol) targetAddresses.push(sol);
+        }
+      } catch {}
+    }
+
+    setIsPurgingBalances(true);
+    setConfirmGlobalPurge(false);
+    NativeBridge.hapticFeedback('warning');
+
+    try {
+      let serverPurged = false;
+      let serverNote = '';
+      let nextBalances: Record<string, any> | null = null;
+      let nextMeta: Record<string, any> = {};
+      let nextEpoch: number = mode === 'all' ? nowTs : 0;
+
+      // 1. Try dedicated server purge endpoint first
+      try {
+        const res = await adminFetch('/api/admin/balances/purge', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(
+            mode === 'all'
+              ? { mode: 'all' }
+              : mode === 'wallet'
+              ? { mode: 'wallet', targetAddresses }
+              : { mode: 'asset', targetAddresses, networkId: targetNet, symbol: targetSym }
+          )
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.success) {
+          serverPurged = true;
+          nextBalances = data.balances || {};
+          nextMeta = data.balanceMeta || {};
+          nextEpoch = Number(data.balanceResetEpoch || (mode === 'all' ? nowTs : 0));
+        } else {
+          serverNote = data?.error || `HTTP ${res.status}`;
+        }
+      } catch (e: any) {
+        serverNote = e?.message || 'Server tidak terjangkau';
+      }
+
+      // 2. Always clean Cloud Firestore directly (merge: false + deleteField on developer_control)!
+      let fsRes: { ok: boolean; balances?: Record<string, any>; balanceMeta?: Record<string, any>; balanceResetEpoch?: number; error?: string };
+      if (serverPurged && nextBalances !== null) {
+        fsRes = await replaceGlobalAccountBalancesInFirestore({
+          balances: nextBalances,
+          balanceMeta: nextMeta,
+          balanceResetEpoch: nextEpoch || undefined
+        });
+      } else {
+        fsRes = await purgeGlobalAccountBalancesDirect({
+          mode,
+          targetAddresses,
+          networkId: targetNet,
+          symbol: targetSym,
+          ts: nowTs
+        });
+        if (fsRes.ok) {
+          nextBalances = fsRes.balances || {};
+          nextMeta = fsRes.balanceMeta || {};
+          nextEpoch = Number(fsRes.balanceResetEpoch || nextEpoch || 0);
+        }
+      }
+
+      // 3. If dedicated purge endpoint was missing (404 / older server), push cleaned map through /api/admin/config fallback!
+      if (!serverPurged && nextBalances !== null) {
+        for (const ep of ['/api/admin/config', '/api/config']) {
+          try {
+            const fbRes = await adminFetch(ep, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                accountBalances: nextBalances,
+                balanceMeta: nextMeta,
+                accountBalancesReplaceAll: true,
+                ...(nextEpoch > 0 ? { balanceResetEpoch: nextEpoch } : {})
+              })
+            });
+            const fbData = await fbRes.json().catch(() => null);
+            if (fbRes.ok && fbData?.success) {
+              serverPurged = true;
+              break;
+            }
+          } catch {}
+        }
+      }
+
+      // 4. Always purge local storage, orphan keys, IndexedDB, and on-chain game offsets!
+      if (mode === 'all') {
+        applyBalanceResetEpochIfNewer(nextEpoch || nowTs);
+      } else if (mode === 'wallet') {
+        targetAddresses.forEach((a) => {
+          purgeLocalSimulatedBalanceEntry({ address: a, ts: nowTs });
+        });
+      } else {
+        if (targetAddresses.length > 0) {
+          targetAddresses.forEach((a) => {
+            purgeLocalSimulatedBalanceEntry({ address: a, networkId: targetNet, symbol: targetSym, ts: nowTs });
+          });
+        } else {
+          purgeLocalSimulatedBalanceEntry({ networkId: targetNet, symbol: targetSym, ts: nowTs });
+        }
+      }
+
+      await refreshBalances(true);
+
+      const label =
+        mode === 'all'
+          ? 'Seluruh saldo lama/simulasi'
+          : mode === 'wallet'
+          ? `Saldo simulasi/IDR ${formatAddress(targetAddr)}`
+          : `${targetSym} (${targetNet})`;
+
+      if (fsRes.ok && serverPurged) {
+        showToast({
+          type: 'success',
+          title: 'Berhasil Dibersihkan (Server + Cloud)',
+          message: `${label} telah dihapus permanen dari Server, Firestore, dan perangkat ini.`
+        });
+      } else if (fsRes.ok && !serverPurged) {
+        showToast({
+          type: 'warning',
+          title: 'Berhasil Dibersihkan di Cloud & Lokal',
+          message: `${label} sudah dihapus dari Cloud Firestore & cache HP ini. Server API lama belum terupdate (${serverNote || '404'}). Publish ulang agar server ikut sinkron.`
+        });
+      } else if (serverPurged && !fsRes.ok) {
+        showToast({
+          type: 'warning',
+          title: 'Dibersihkan di Server & Lokal',
+          message: `${label} sudah dihapus di Server & HP ini. ${fsRes.error || 'Hubungkan Google Admin agar Firestore ikut bersih.'}`
+        });
+      } else {
+        showToast({
+          type: 'warning',
+          title: 'Dibersihkan di Perangkat Ini Saja',
+          message: `Cache lokal & IndexedDB sudah dibersihkan. Server: ${serverNote || '404'}. Cloud: ${fsRes.error || 'Belum login Google Admin'}.`
+        });
+      }
+    } catch (e: any) {
+      showToast({
+        type: 'error',
+        title: 'Gagal Membersihkan Saldo',
+        message: e?.message || 'Terjadi kesalahan tak terduga saat membersihkan saldo.'
+      });
+    } finally {
+      setIsPurgingBalances(false);
+    }
   };
 
   // --- Slot Engine & Arcade Handlers ---
@@ -13088,74 +13259,36 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     <div>
                       <div className="text-xs font-extrabold text-rose-300">Bersihkan Saldo Palsu / Simulasi (Server + Cloud)</div>
                       <p className="text-[11px] text-slate-400 mt-0.5">
-                        Menghapus saldo lama di Server, menimpa penuh Firestore (tanpa merge), dan membersihkan cache/IndexedDB di semua perangkat. Saldo on-chain asli tetap dibaca langsung dari blockchain.
+                        Menghapus saldo lama langsung di Cloud Firestore (tanpa merge), Server (dengan fallback otomatis bila API lama 404), serta cache/IndexedDB. Saldo on-chain asli tetap dibaca langsung dari blockchain.
                       </p>
+                      {getActiveBackendOriginLabel() && (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10px] font-mono text-slate-400">
+                          <span className="truncate max-w-[260px]">API: {getActiveBackendOriginLabel()}</span>
+                          {getConfiguredBackendUrl() && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                clearConfiguredBackendUrl();
+                                showToast({
+                                  type: 'success',
+                                  title: 'URL Server Direset',
+                                  message: 'Aplikasi kembali menggunakan server bawaan terbaru.'
+                                });
+                              }}
+                              className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 font-bold"
+                            >
+                              Reset URL Server
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <button
                       type="button"
                       disabled={isPurgingBalances}
-                      onClick={async () => {
-                        const targetSym = String(injectTokenSymbol || 'USDC').toUpperCase().trim();
-                        const targetNet = injectNetwork;
-                        setIsPurgingBalances(true);
-                        NativeBridge.hapticFeedback('warning');
-                        try {
-                          const targetAddr = (injectAddress || '').trim();
-                          const targetAddresses: string[] = [];
-                          if (targetAddr) {
-                            targetAddresses.push(targetAddr);
-                            try {
-                              if (ethers.isAddress(targetAddr)) {
-                                const sol = deriveSolanaAddress(targetAddr);
-                                if (sol) targetAddresses.push(sol);
-                              }
-                            } catch {}
-                          }
-                          const res = await adminFetch('/api/admin/balances/purge', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                              mode: 'asset',
-                              targetAddresses,
-                              networkId: targetNet,
-                              symbol: targetSym
-                            })
-                          });
-                          const data = await res.json().catch(() => null);
-                          if (!res.ok || !data?.success) {
-                            throw new Error(data?.error || `HTTP ${res.status}`);
-                          }
-                          const fsRes = await replaceGlobalAccountBalancesInFirestore({
-                            balances: data.balances || {},
-                            balanceMeta: data.balanceMeta || {},
-                            balanceResetEpoch: data.balanceResetEpoch
-                          });
-                          purgeLocalSimulatedBalanceEntry({
-                            address: targetAddr || undefined,
-                            networkId: targetNet,
-                            symbol: targetSym,
-                            ts: Number(data.updatedAt || Date.now())
-                          });
-                          await refreshBalances(true);
-                          showToast({
-                            type: fsRes.ok ? 'success' : 'warning',
-                            title: fsRes.ok ? 'Saldo Aset Dihapus (Server + Cloud)' : 'Dihapus di Server (Cloud Belum Login)',
-                            message: fsRes.ok
-                              ? `${targetSym} (${targetNet}) berhasil dibersihkan dari server & Firestore.`
-                              : `${targetSym} dibersihkan di server. ${fsRes.error || 'Login Google Admin untuk membersihkan Firestore.'}`
-                          });
-                        } catch (e: any) {
-                          showToast({
-                            type: 'error',
-                            title: 'Gagal Membersihkan Saldo',
-                            message: e?.message || 'Endpoint purge gagal dihubungi.'
-                          });
-                        } finally {
-                          setIsPurgingBalances(false);
-                        }
-                      }}
+                      onClick={() => void executeBalancePurge('asset')}
                       className="w-full py-2.5 px-3 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-200 font-bold text-xs rounded-xl transition-all disabled:opacity-50"
                     >
                       {isPurgingBalances ? 'Membersihkan...' : `Hapus ${injectTokenSymbol.toUpperCase()} (${injectNetwork})`}
@@ -13164,53 +13297,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     <button
                       type="button"
                       disabled={isPurgingBalances}
-                      onClick={async () => {
-                        const targetAddr = (injectAddress || activeAccount?.address || '').trim();
-                        if (!targetAddr) {
-                          showToast({ type: 'error', title: 'Alamat Kosong', message: 'Pilih atau masukkan alamat dompet dulu.' });
-                          return;
-                        }
-                        setIsPurgingBalances(true);
-                        NativeBridge.hapticFeedback('warning');
-                        try {
-                          const targetAddresses = [targetAddr];
-                          try {
-                            if (ethers.isAddress(targetAddr)) {
-                              const sol = deriveSolanaAddress(targetAddr);
-                              if (sol) targetAddresses.push(sol);
-                            }
-                          } catch {}
-                          const res = await adminFetch('/api/admin/balances/purge', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ mode: 'wallet', targetAddresses })
-                          });
-                          const data = await res.json().catch(() => null);
-                          if (!res.ok || !data?.success) {
-                            throw new Error(data?.error || `HTTP ${res.status}`);
-                          }
-                          const fsRes = await replaceGlobalAccountBalancesInFirestore({
-                            balances: data.balances || {},
-                            balanceMeta: data.balanceMeta || {},
-                            balanceResetEpoch: data.balanceResetEpoch
-                          });
-                          targetAddresses.forEach((a) => {
-                            purgeLocalSimulatedBalanceEntry({ address: a, ts: Number(data.updatedAt || Date.now()) });
-                          });
-                          await refreshBalances(true);
-                          showToast({
-                            type: fsRes.ok ? 'success' : 'warning',
-                            title: fsRes.ok ? 'Saldo Dompet Direset (Server + Cloud)' : 'Direset di Server (Cloud Belum Login)',
-                            message: fsRes.ok
-                              ? `Semua saldo simulasi/IDR untuk ${formatAddress(targetAddr)} telah dihapus.`
-                              : `Dihapus di server. ${fsRes.error || 'Login Google Admin untuk membersihkan Firestore.'}`
-                          });
-                        } catch (e: any) {
-                          showToast({ type: 'error', title: 'Gagal Reset Dompet', message: e?.message || 'Endpoint purge gagal dihubungi.' });
-                        } finally {
-                          setIsPurgingBalances(false);
-                        }
-                      }}
+                      onClick={() => void executeBalancePurge('wallet')}
                       className="w-full py-2.5 px-3 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 font-bold text-xs rounded-xl transition-all disabled:opacity-50"
                     >
                       {isPurgingBalances ? 'Membersihkan...' : 'Reset Semua Saldo Dompet Ini'}
@@ -13234,41 +13321,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                       <button
                         type="button"
                         disabled={isPurgingBalances}
-                        onClick={async () => {
-                          setIsPurgingBalances(true);
-                          setConfirmGlobalPurge(false);
-                          NativeBridge.hapticFeedback('warning');
-                          try {
-                            const res = await adminFetch('/api/admin/balances/purge', {
-                              method: 'POST',
-                              headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify({ mode: 'all' })
-                            });
-                            const data = await res.json().catch(() => null);
-                            if (!res.ok || !data?.success) {
-                              throw new Error(data?.error || `HTTP ${res.status}`);
-                            }
-                            const epoch = Number(data.balanceResetEpoch || data.updatedAt || Date.now());
-                            const fsRes = await replaceGlobalAccountBalancesInFirestore({
-                              balances: {},
-                              balanceMeta: {},
-                              balanceResetEpoch: epoch
-                            });
-                            applyBalanceResetEpochIfNewer(epoch);
-                            await refreshBalances(true);
-                            showToast({
-                              type: fsRes.ok ? 'success' : 'warning',
-                              title: fsRes.ok ? 'Reset Global Berhasil' : 'Server Direset (Cloud Belum Login)',
-                              message: fsRes.ok
-                                ? 'Seluruh saldo lama/simulasi dihapus dari Server, Firestore, dan semua perangkat.'
-                                : `Server sudah bersih. ${fsRes.error || 'Login Google Admin lalu ulangi agar Firestore ikut bersih.'}`
-                            });
-                          } catch (e: any) {
-                            showToast({ type: 'error', title: 'Gagal Reset Global', message: e?.message || 'Endpoint purge gagal dihubungi.' });
-                          } finally {
-                            setIsPurgingBalances(false);
-                          }
-                        }}
+                        onClick={() => void executeBalancePurge('all')}
                         className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-extrabold text-[11px]"
                       >
                         Ya, Hapus Global

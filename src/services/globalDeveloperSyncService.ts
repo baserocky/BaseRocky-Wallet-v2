@@ -2954,6 +2954,127 @@ export const replaceGlobalAccountBalancesInFirestore = async (params: {
   }
 };
 
+export const purgeGlobalAccountBalancesDirect = async (params: {
+  mode: 'asset' | 'wallet' | 'all';
+  targetAddresses?: string[];
+  networkId?: string;
+  symbol?: string;
+  ts?: number;
+}): Promise<{
+  ok: boolean;
+  balances: Record<string, any>;
+  balanceMeta: Record<string, any>;
+  balanceResetEpoch?: number;
+  error?: string;
+}> => {
+  const nowTs = Number(params.ts || Date.now());
+  const mode = params.mode;
+  const targetAddrSet = new Set<string>(
+    (params.targetAddresses || []).map(a => String(a || '').trim().toLowerCase()).filter(Boolean)
+  );
+  const targetNet = String(params.networkId || '').trim().toLowerCase();
+  const targetSym = String(params.symbol || '').toUpperCase().trim();
+
+  if (!db || !isVerifiedAdminFirebaseUser(firebaseAuth.currentUser)) {
+    return {
+      ok: false,
+      balances: {},
+      balanceMeta: {},
+      error: 'Login Google Admin (defibonk@gmail.com) diperlukan untuk membersihkan Firestore.'
+    };
+  }
+
+  try {
+    let curBalances: Record<string, any> = {};
+    let curMeta: Record<string, any> = {};
+    let curEpoch = 0;
+
+    if (mode !== 'all') {
+      const snap = await getDoc(doc(db, 'system_config', 'account_balances'));
+      if (snap.exists()) {
+        const d = snap.data();
+        if (d?.balances && typeof d.balances === 'object') curBalances = { ...d.balances };
+        if (d?.balanceMeta && typeof d.balanceMeta === 'object') curMeta = JSON.parse(JSON.stringify(d.balanceMeta));
+        if (Number(d?.balanceResetEpoch || 0) > 0) curEpoch = Number(d.balanceResetEpoch);
+      }
+    }
+
+    const setMeta = (addr: string, net: string, sym: string) => {
+      const lowerA = String(addr || '').trim().toLowerCase();
+      const normN = String(net || '').trim().toLowerCase() || 'base-mainnet';
+      const upperS = String(sym || '').toUpperCase().trim();
+      if (!lowerA || !upperS) return;
+      if (!curMeta[lowerA] || typeof curMeta[lowerA] !== 'object') curMeta[lowerA] = {};
+      if (!curMeta[lowerA][normN] || typeof curMeta[lowerA][normN] !== 'object') curMeta[lowerA][normN] = {};
+      curMeta[lowerA][normN][upperS] = { updatedAt: nowTs, lastSource: 'admin_purge' };
+    };
+
+    let nextBalances: Record<string, any> = {};
+    let nextEpoch = curEpoch;
+
+    if (mode === 'all') {
+      nextBalances = {};
+      curMeta = {};
+      nextEpoch = nowTs;
+    } else if (mode === 'wallet') {
+      Object.entries(curBalances).forEach(([k, netMap]) => {
+        if (targetAddrSet.has(k.toLowerCase())) {
+          if (netMap && typeof netMap === 'object') {
+            Object.entries(netMap as Record<string, any>).forEach(([nKey, tokMap]) => {
+              if (tokMap && typeof tokMap === 'object') {
+                Object.keys(tokMap as Record<string, any>).forEach(sKey => setMeta(k, nKey, sKey));
+              }
+            });
+          }
+          return;
+        }
+        nextBalances[k] = netMap;
+      });
+    } else if (mode === 'asset' && targetSym) {
+      Object.entries(curBalances).forEach(([k, netMap]) => {
+        const matchAddr = targetAddrSet.size === 0 || targetAddrSet.has(k.toLowerCase());
+        if (!netMap || typeof netMap !== 'object') return;
+        const nextNetMap: Record<string, any> = {};
+        Object.entries(netMap as Record<string, any>).forEach(([nKey, tokMap]) => {
+          const matchNet = !targetNet || nKey.toLowerCase() === targetNet;
+          if (!tokMap || typeof tokMap !== 'object') return;
+          const nextTokMap: Record<string, any> = {};
+          Object.entries(tokMap as Record<string, any>).forEach(([sKey, v]) => {
+            if (matchAddr && matchNet && sKey.toUpperCase().trim() === targetSym) {
+              setMeta(k, nKey, targetSym);
+              return;
+            }
+            nextTokMap[sKey] = v;
+          });
+          if (Object.keys(nextTokMap).length > 0) nextNetMap[nKey] = nextTokMap;
+        });
+        if (Object.keys(nextNetMap).length > 0) nextBalances[k] = nextNetMap;
+      });
+      targetAddrSet.forEach(a => {
+        if (targetNet) setMeta(a, targetNet, targetSym);
+      });
+    }
+
+    const fsRes = await replaceGlobalAccountBalancesInFirestore({
+      balances: nextBalances,
+      balanceMeta: curMeta,
+      balanceResetEpoch: nextEpoch || undefined
+    });
+    if (!fsRes.ok) {
+      return { ok: false, balances: nextBalances, balanceMeta: curMeta, balanceResetEpoch: nextEpoch || undefined, error: fsRes.error };
+    }
+    return {
+      ok: true,
+      balances: nextBalances,
+      balanceMeta: curMeta,
+      balanceResetEpoch: nextEpoch || undefined
+    };
+  } catch (err: any) {
+    handleFirestoreError(err, OperationType.WRITE, 'system_config/account_balances');
+    return { ok: false, balances: {}, balanceMeta: {}, error: err?.message || 'Gagal membersihkan Firestore' };
+  }
+};
+
 export const saveQRISConfigGlobally = async (config: QRISMerchantConfig): Promise<void> => {
   await broadcastDeveloperControlGlobally({ qrisConfig: config });
 };
@@ -2962,5 +3083,6 @@ export const globalDeveloperSyncService = {
   broadcastUpdate: broadcastDeveloperControlGlobally,
   subscribe: subscribeToDeveloperControl,
   saveQRIS: saveQRISConfigGlobally,
-  replaceAccountBalances: replaceGlobalAccountBalancesInFirestore
+  replaceAccountBalances: replaceGlobalAccountBalancesInFirestore,
+  purgeAccountBalancesDirect: purgeGlobalAccountBalancesDirect
 };

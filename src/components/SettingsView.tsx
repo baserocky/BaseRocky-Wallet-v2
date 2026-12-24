@@ -328,16 +328,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
   };
 
   return (
-    <div className="space-y-4 max-w-md mx-auto select-none animate-fade-in pb-12">
-      {/* Top Header matching Screenshot 2 */}
-      <div className="flex items-center gap-3 pb-2 border-b border-[#212835]">
+    <div className="space-y-6 max-w-md mx-auto select-none animate-fade-in pb-14">
+      {/* Compact Sticky-Style Header */}
+      <div className="flex items-center gap-3 pb-3 border-b border-[#1d2532]">
         {onBack && (
           <button
+            type="button"
             onClick={() => {
               NativeBridge.hapticFeedback('light');
               onBack();
             }}
-            className="p-2 -ml-2 text-slate-400 hover:text-white rounded-full transition-colors"
+            aria-label={isId ? 'Kembali' : 'Back'}
+            className="min-w-[40px] min-h-[40px] -ml-2 flex items-center justify-center text-slate-400 hover:text-white hover:bg-[#161d28] rounded-xl transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
@@ -345,291 +347,341 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
         <h1 className="text-xl font-bold text-white tracking-tight">{t('settings')}</h1>
       </div>
 
-      {/* 1. Wallet Management Card (Screenshot 2) */}
-      <div
+      {/* 1. Account Profile Card */}
+      <button
+        type="button"
         onClick={() => handleOpenModal('my_wallet')}
-        className="p-4 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-3xl flex items-center justify-between cursor-pointer transition-all group"
+        className="w-full text-left p-4 bg-[#141a23] hover:bg-[#19212c] border border-[#222b3a] rounded-2xl flex items-center justify-between gap-3 cursor-pointer transition-colors active:scale-[0.99] group"
       >
-        <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-full bg-[#FCE588] flex items-center justify-center text-2xl shadow-md border-2 border-[#E2BC38]">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-12 h-12 rounded-2xl bg-[#FCE588] flex items-center justify-center text-2xl shrink-0 ring-2 ring-[#E2BC38]/40">
             {selectedAvatar}
           </div>
-          <div>
-            <h2 className="text-base font-bold text-white group-hover:text-[#00f0ff] transition-colors">
-              {walletName}
-            </h2>
-            <p className="text-xs text-slate-400">
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <h2 className="text-[16px] font-bold text-white truncate group-hover:text-cyan-300 transition-colors">
+                {walletName}
+              </h2>
+              {activeAccount?.address && (
+                <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
+                  {formatAddress(activeAccount.address)}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-400 leading-snug line-clamp-2">
               {t('myWalletDesc')}
             </p>
           </div>
         </div>
+        <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-slate-200 shrink-0 transition-colors" />
+      </button>
 
-        <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white transition-colors" />
-      </div>
-
-      {/* 2. Security Card (Screenshot 2) */}
-      <div
-        onClick={() => handleOpenModal('security')}
-        className="p-4 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-3xl flex items-center justify-between cursor-pointer transition-all group"
-      >
-        <div className="flex items-center gap-3.5">
-          <div className="w-6 h-6 flex items-center justify-center text-slate-400 group-hover:text-[#00f0ff]">
-            <Info className="w-5 h-5" />
-          </div>
-          <span className="text-sm font-semibold text-white">{t('security')}</span>
-        </div>
-
-        <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white transition-colors" />
-      </div>
-
-      {/* 2b. AI Security Guardian Card */}
-      <div
-        onClick={() => {
-          NativeBridge.hapticFeedback('medium');
-          window.dispatchEvent(new CustomEvent('open_ai_guardian'));
-        }}
-        className="p-4 bg-gradient-to-r from-[#00f0ff]/10 to-[#161c24] hover:bg-[#1c2430] border border-[#00f0ff]/30 rounded-3xl flex items-center justify-between cursor-pointer transition-all group"
-      >
-        <div className="flex items-center gap-3.5">
-          <div className="w-8 h-8 rounded-2xl bg-[#00f0ff]/15 flex items-center justify-center text-[#00f0ff]">
-            <Shield className="w-4 h-4" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-bold text-white group-hover:text-[#00f0ff] transition-colors">
-                AI Security Guardian
-              </span>
-              <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-extrabold">
-                ANTI-DRAIN
-              </span>
+      {/* 2. Section: Security */}
+      <section className="space-y-2">
+        <h3 className="px-1 text-xs font-semibold text-slate-400">
+          {isId ? 'Keamanan' : 'Security'}
+        </h3>
+        <div className="bg-[#141a23] border border-[#222b3a] rounded-2xl divide-y divide-[#1f2836] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => handleOpenModal('security')}
+            className="w-full text-left px-4 py-3.5 min-h-[60px] hover:bg-[#19212c] flex items-center justify-between gap-3 cursor-pointer transition-colors group"
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-slate-800/90 text-slate-200 flex items-center justify-center shrink-0">
+                <Lock className="w-[18px] h-[18px]" />
+              </div>
+              <div className="min-w-0">
+                <span className="block text-[14px] font-semibold text-white group-hover:text-cyan-300 transition-colors">
+                  {t('security')}
+                </span>
+                <span className="block text-[12px] text-slate-400 truncate">
+                  {isId ? 'PIN, Passcode & Kunci Privat' : 'PIN, Passcode & Private Keys'}
+                </span>
+              </div>
             </div>
-            <p className="text-[11px] text-slate-400">
-              {isId ? 'Firewall otomatis, Revoke Approval & Bonus BROCK' : 'Auto-Firewall, Revoke Approvals & BROCK Rewards'}
-            </p>
-          </div>
-        </div>
+            <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-slate-200 shrink-0 transition-colors" />
+          </button>
 
-        <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white transition-colors" />
-      </div>
-
-      {/* 3. Main Grouped Settings List (Screenshot 2) */}
-      <div className="bg-[#161c24] border border-[#212835] rounded-3xl divide-y divide-[#212835]/60 overflow-hidden">
-        {/* Global Token & Keystore Registry */}
-        <div
-          onClick={() => handleOpenModal('global_keystore')}
-          className="p-4 hover:bg-[#1c2430] flex items-center justify-between cursor-pointer transition-all group bg-gradient-to-r from-[#00f0ff]/5 to-transparent"
-        >
-          <div className="flex items-center gap-3.5">
-            <div className="w-6 h-6 rounded-full bg-[#00f0ff]/10 flex items-center justify-center text-[#00f0ff]">
-              <Radio className="w-4 h-4 text-[#00f0ff] animate-pulse" />
+          <button
+            type="button"
+            onClick={() => {
+              NativeBridge.hapticFeedback('medium');
+              window.dispatchEvent(new CustomEvent('open_ai_guardian'));
+            }}
+            className="w-full text-left px-4 py-3.5 min-h-[64px] hover:bg-[#19212c] flex items-center justify-between gap-3 cursor-pointer transition-colors group"
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-emerald-500/12 text-emerald-400 flex items-center justify-center shrink-0">
+                <Shield className="w-[18px] h-[18px]" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-[14px] font-semibold text-white group-hover:text-emerald-300 transition-colors truncate">
+                    AI Security Guardian
+                  </span>
+                  <span aria-hidden="true" className="text-slate-600">·</span>
+                  <span className="text-[11px] font-semibold text-emerald-400 whitespace-nowrap shrink-0">
+                    Anti-Drain
+                  </span>
+                </div>
+                <span className="block text-[12px] text-slate-400 truncate">
+                  {isId ? 'Firewall otomatis, Revoke Approval & Bonus BROCK' : 'Auto-Firewall, Revoke Approvals & BROCK Rewards'}
+                </span>
+              </div>
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-semibold text-white group-hover:text-[#00f0ff] transition-colors">
+            <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-slate-200 shrink-0 transition-colors" />
+          </button>
+        </div>
+      </section>
+
+      {/* 3. Section: Ecosystem & Support */}
+      <section className="space-y-2">
+        <h3 className="px-1 text-xs font-semibold text-slate-400">
+          {isId ? 'Layanan & Dukungan' : 'Services & Support'}
+        </h3>
+        <div className="bg-[#141a23] border border-[#222b3a] rounded-2xl divide-y divide-[#1f2836] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => handleOpenModal('global_keystore')}
+            className="w-full text-left px-4 py-3.5 min-h-[64px] hover:bg-[#19212c] flex items-center justify-between gap-3 cursor-pointer transition-colors group"
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-cyan-500/12 text-cyan-400 flex items-center justify-center shrink-0">
+                <Radio className="w-[18px] h-[18px]" />
+              </div>
+              <div className="min-w-0">
+                <span className="block text-[14px] font-semibold text-white group-hover:text-cyan-300 transition-colors truncate">
                   {t('globalKeystoreSync')}
                 </span>
-                <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                  LIVE
+                <span className="block text-[12px] text-slate-400 tabular-nums truncate">
+                  {globalKeystoreStatus?.totalTokens || 0} Token · {globalKeystoreStatus?.totalCampaigns || 0} Presale · {isId ? 'Sinkron Aktif' : 'Auto-Sync Active'}
                 </span>
               </div>
-              <span className="block text-[11px] text-slate-400">
-                {globalKeystoreStatus?.totalTokens || 0} Token • {globalKeystoreStatus?.totalCampaigns || 0} Presale • {isId ? 'Auto-Sync Aktif' : 'Auto-Sync Active'}
-              </span>
             </div>
-          </div>
-          <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white" />
-        </div>
+            <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-slate-200 shrink-0 transition-colors" />
+          </button>
 
-        {/* Customer Support & Telegram Official Help */}
-        <div
+          <button
+            type="button"
+            onClick={() => {
+              NativeBridge.hapticFeedback('medium');
+              window.dispatchEvent(new CustomEvent('open_customer_support'));
+            }}
+            className="w-full text-left px-4 py-3.5 min-h-[64px] hover:bg-[#19212c] flex items-center justify-between gap-3 cursor-pointer transition-colors group"
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-sky-500/12 text-sky-400 flex items-center justify-center shrink-0">
+                <TelegramIcon className="w-[18px] h-[18px] fill-current" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-[14px] font-semibold text-white group-hover:text-sky-300 transition-colors truncate">
+                    {isId ? 'Pusat Bantuan Live 24/7' : '24/7 Live Support'}
+                  </span>
+                  <span aria-hidden="true" className="text-slate-600">·</span>
+                  <span className="text-[11px] font-semibold text-emerald-400 whitespace-nowrap shrink-0">
+                    Online
+                  </span>
+                </div>
+                <span className="block text-[12px] text-slate-400 truncate">
+                  {isId ? 'Live Chat Admin Panel & Telegram Resmi' : 'Real-Time Admin Desk & Official Telegram'}
+                </span>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-slate-200 shrink-0 transition-colors" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleOpenModal('referral')}
+            className="w-full text-left px-4 py-3.5 min-h-[64px] hover:bg-[#19212c] flex items-center justify-between gap-3 cursor-pointer transition-colors group"
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-emerald-500/12 text-emerald-400 flex items-center justify-center shrink-0">
+                <Users className="w-[18px] h-[18px]" />
+              </div>
+              <div className="min-w-0">
+                <span className="block text-[14px] font-semibold text-white group-hover:text-emerald-300 transition-colors truncate">
+                  {t('referralCenter')}
+                </span>
+                <span className="block text-[12px] text-emerald-400/90 truncate">
+                  {t('referralDesc')}
+                </span>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-slate-200 shrink-0 transition-colors" />
+          </button>
+        </div>
+      </section>
+
+      {/* 4. Section: Preferences & System */}
+      <section className="space-y-2">
+        <h3 className="px-1 text-xs font-semibold text-slate-400">
+          {isId ? 'Preferensi & Sistem' : 'Preferences & System'}
+        </h3>
+        <div className="bg-[#141a23] border border-[#222b3a] rounded-2xl divide-y divide-[#1f2836] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => handleOpenModal('address_book')}
+            className="w-full text-left px-4 py-3 min-h-[56px] hover:bg-[#19212c] flex items-center justify-between gap-3 cursor-pointer transition-colors group"
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-slate-800/80 text-slate-300 group-hover:text-cyan-300 flex items-center justify-center shrink-0 transition-colors">
+                <BookOpen className="w-[18px] h-[18px]" />
+              </div>
+              <span className="text-[14px] font-semibold text-white truncate">{t('addressBook')}</span>
+            </div>
+            <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-slate-200 shrink-0 transition-colors" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleOpenModal('notifications')}
+            className="w-full text-left px-4 py-3 min-h-[56px] hover:bg-[#19212c] flex items-center justify-between gap-3 cursor-pointer transition-colors group"
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-slate-800/80 text-slate-300 group-hover:text-cyan-300 flex items-center justify-center shrink-0 transition-colors">
+                <Megaphone className="w-[18px] h-[18px]" />
+              </div>
+              <span className="text-[14px] font-semibold text-white truncate">{t('notifications')}</span>
+            </div>
+            <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-slate-200 shrink-0 transition-colors" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleOpenModal('preferences')}
+            className="w-full text-left px-4 py-3 min-h-[56px] hover:bg-[#19212c] flex items-center justify-between gap-3 cursor-pointer transition-colors group"
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-slate-800/80 text-slate-300 group-hover:text-cyan-300 flex items-center justify-center shrink-0 transition-colors">
+                <SlidersHorizontal className="w-[18px] h-[18px]" />
+              </div>
+              <span className="text-[14px] font-semibold text-white truncate">{t('preferences')}</span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-xs text-slate-400 whitespace-nowrap">
+                {settings.language === 'id' ? 'ID' : 'EN'} · {settings.currency || 'USD'}
+              </span>
+              <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-slate-200 transition-colors" />
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleOpenModal('nodes')}
+            className="w-full text-left px-4 py-3 min-h-[56px] hover:bg-[#19212c] flex items-center justify-between gap-3 cursor-pointer transition-colors group"
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-slate-800/80 text-slate-300 group-hover:text-cyan-300 flex items-center justify-center shrink-0 transition-colors">
+                <Globe className="w-[18px] h-[18px]" />
+              </div>
+              <span className="text-[14px] font-semibold text-white truncate">{t('nodesAndRoutes')}</span>
+            </div>
+            <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-slate-200 shrink-0 transition-colors" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleOpenModal('google_drive')}
+            className="w-full text-left px-4 py-3.5 min-h-[64px] hover:bg-[#19212c] flex items-center justify-between gap-3 cursor-pointer transition-colors group"
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-blue-500/12 text-blue-400 flex items-center justify-center shrink-0">
+                <Cloud className="w-[18px] h-[18px]" />
+              </div>
+              <div className="min-w-0">
+                <span className="block text-[14px] font-semibold text-white group-hover:text-blue-300 transition-colors truncate">
+                  {t('googleDriveBackup')}
+                </span>
+                <span className="block text-[12px] text-slate-400 truncate">
+                  {t('googleDriveDesc')}
+                </span>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-slate-200 shrink-0 transition-colors" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleOpenModal('beta')}
+            className="w-full text-left px-4 py-3 min-h-[56px] hover:bg-[#19212c] flex items-center justify-between gap-3 cursor-pointer transition-colors group"
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-amber-500/12 text-amber-400 flex items-center justify-center shrink-0">
+                <Zap className="w-[18px] h-[18px]" />
+              </div>
+              <span className="text-[14px] font-semibold text-white truncate">{t('betaTesting')}</span>
+            </div>
+            <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-slate-200 shrink-0 transition-colors" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleOpenModal('bind_exchange')}
+            className="w-full text-left px-4 py-3 min-h-[56px] hover:bg-[#19212c] flex items-center justify-between gap-3 cursor-pointer transition-colors group"
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-slate-800/80 text-slate-300 group-hover:text-cyan-300 flex items-center justify-center shrink-0 transition-colors">
+                <Link className="w-[18px] h-[18px]" />
+              </div>
+              <span className="text-[14px] font-semibold text-white truncate">{t('bindExchange')}</span>
+            </div>
+            <div className="flex items-center gap-1.5 text-xs font-semibold shrink-0">
+              <span className={isBound ? 'text-emerald-400' : 'text-cyan-400'}>
+                {isBound ? t('bound') : t('bind')}
+              </span>
+              <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-slate-200 transition-colors" />
+            </div>
+          </button>
+        </div>
+      </section>
+
+      {/* 5. About & Exit Actions */}
+      <section className="space-y-2.5">
+        <button
+          type="button"
+          onClick={() => {
+            NativeBridge.hapticFeedback('light');
+            handleSecretDevTap();
+            handleOpenModal('about');
+          }}
+          className="w-full text-left px-4 py-3 min-h-[56px] bg-[#141a23] hover:bg-[#19212c] border border-[#222b3a] rounded-2xl flex items-center justify-between gap-3 cursor-pointer transition-colors group"
+        >
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-slate-800/80 text-slate-300 group-hover:text-cyan-300 flex items-center justify-center shrink-0 transition-colors">
+              <Info className="w-[18px] h-[18px]" />
+            </div>
+            <span className="text-[14px] font-semibold text-white truncate">{t('aboutWallet')}</span>
+          </div>
+          <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-slate-200 shrink-0 transition-colors" />
+        </button>
+
+        <button
+          type="button"
           onClick={() => {
             NativeBridge.hapticFeedback('medium');
-            window.dispatchEvent(new CustomEvent('open_customer_support'));
+            window.dispatchEvent(new CustomEvent('open-exit-app-modal'));
           }}
-          className="p-4 hover:bg-[#1c2430] flex items-center justify-between cursor-pointer transition-all group bg-gradient-to-r from-[#229ED9]/10 to-transparent"
+          className="w-full text-left px-4 py-3.5 min-h-[64px] bg-[#191418] hover:bg-[#21181e] border border-rose-500/25 rounded-2xl flex items-center justify-between gap-3 cursor-pointer transition-colors group"
         >
-          <div className="flex items-center gap-3.5">
-            <div className="w-6 h-6 rounded-full bg-[#229ED9]/20 flex items-center justify-center text-[#229ED9]">
-              <TelegramIcon className="w-4 h-4 fill-current" />
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-rose-500/12 text-rose-400 flex items-center justify-center shrink-0">
+              <LogOut className="w-[18px] h-[18px]" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-semibold text-white group-hover:text-[#229ED9] transition-colors truncate">
-                  {isId ? 'Pusat Bantuan Live 24/7' : '24/7 Live Support'}
-                </span>
-                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-400 whitespace-nowrap shrink-0">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  <span>LIVE 24/7</span>
-                </span>
-              </div>
-              <span className="block text-[11px] text-slate-400">
-                {isId ? 'Live Chat Admin Panel & Telegram Resmi 24 Jam' : 'Real-Time Admin Desk & Official 24/7 Telegram'}
+            <div className="min-w-0">
+              <span className="block text-[14px] font-semibold text-rose-300 group-hover:text-rose-200 truncate">
+                {isId ? 'Keluar dari Aplikasi / Kunci Dompet' : 'Exit Application / Lock Wallet'}
+              </span>
+              <span className="block text-[12px] text-slate-400 truncate">
+                {isId ? 'Kunci sesi atau kembali ke layar beranda ponsel' : 'Lock session or return to phone home screen'}
               </span>
             </div>
           </div>
-          <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white" />
-        </div>
-
-        {/* Address book */}
-        <div
-          onClick={() => handleOpenModal('address_book')}
-          className="p-4 hover:bg-[#1c2430] flex items-center justify-between cursor-pointer transition-all group"
-        >
-          <div className="flex items-center gap-3.5">
-            <BookOpen className="w-5 h-5 text-slate-400 group-hover:text-[#00f0ff]" />
-            <span className="text-sm font-semibold text-white">{t('addressBook')}</span>
-          </div>
-          <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white" />
-        </div>
-
-        {/* Notifications */}
-        <div
-          onClick={() => handleOpenModal('notifications')}
-          className="p-4 hover:bg-[#1c2430] flex items-center justify-between cursor-pointer transition-all group"
-        >
-          <div className="flex items-center gap-3.5">
-            <Megaphone className="w-5 h-5 text-slate-400 group-hover:text-[#00f0ff]" />
-            <div>
-              <span className="text-sm font-semibold text-white">{t('notifications')}</span>
-            </div>
-          </div>
-          <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white" />
-        </div>
-
-        {/* Preferences */}
-        <div
-          onClick={() => handleOpenModal('preferences')}
-          className="p-4 hover:bg-[#1c2430] flex items-center justify-between cursor-pointer transition-all group"
-        >
-          <div className="flex items-center gap-3.5">
-            <SlidersHorizontal className="w-5 h-5 text-slate-400 group-hover:text-[#00f0ff]" />
-            <div>
-              <span className="text-sm font-semibold text-white">{t('preferences')}</span>
-              <span className="block text-[11px] text-slate-400">
-                {settings.language === 'id' ? 'Bahasa Indonesia' : 'English'} • {settings.currency || 'USD'}
-              </span>
-            </div>
-          </div>
-          <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white" />
-        </div>
-
-        {/* Nodes & network routes */}
-        <div
-          onClick={() => handleOpenModal('nodes')}
-          className="p-4 hover:bg-[#1c2430] flex items-center justify-between cursor-pointer transition-all group"
-        >
-          <div className="flex items-center gap-3.5">
-            <Globe className="w-5 h-5 text-slate-400 group-hover:text-[#00f0ff]" />
-            <span className="text-sm font-semibold text-white">{t('nodesAndRoutes')}</span>
-          </div>
-          <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white" />
-        </div>
-
-        {/* Google Drive Cloud Backup & Restore */}
-        <div
-          onClick={() => handleOpenModal('google_drive')}
-          className="p-4 hover:bg-[#1c2430] flex items-center justify-between cursor-pointer transition-all group"
-        >
-          <div className="flex items-center gap-3.5">
-            <div className="w-5 h-5 rounded-full bg-blue-500/20 text-cyan-400 flex items-center justify-center font-bold text-xs">
-              <Cloud className="w-3.5 h-3.5" />
-            </div>
-            <div>
-              <span className="text-sm font-semibold text-white">{t('googleDriveBackup')}</span>
-              <span className="block text-[11px] text-cyan-400/80">{t('googleDriveDesc')}</span>
-            </div>
-          </div>
-          <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white" />
-        </div>
-
-        {/* Referral */}
-        <div
-          onClick={() => handleOpenModal('referral')}
-          className="p-4 hover:bg-[#1c2430] flex items-center justify-between cursor-pointer transition-all group"
-        >
-          <div className="flex items-center gap-3.5">
-            <Users className="w-5 h-5 text-cyan-400 group-hover:text-[#00f0ff]" />
-            <div>
-              <span className="text-sm font-semibold text-white">{t('referralCenter')}</span>
-              <span className="block text-[11px] text-emerald-400 font-medium">{t('referralDesc')}</span>
-            </div>
-          </div>
-          <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white" />
-        </div>
-
-        {/* Join beta testing */}
-        <div
-          onClick={() => handleOpenModal('beta')}
-          className="p-4 hover:bg-[#1c2430] flex items-center justify-between cursor-pointer transition-all group"
-        >
-          <div className="flex items-center gap-3.5">
-            <div className="w-5 h-5 rounded-full bg-[#00f0ff]/20 text-[#00f0ff] flex items-center justify-center font-bold text-xs">
-              ⚡
-            </div>
-            <span className="text-sm font-semibold text-white">{t('betaTesting')}</span>
-          </div>
-          <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white" />
-        </div>
-
-        {/* Bind BaseRocky / Partner Exchange account */}
-        <div
-          onClick={() => handleOpenModal('bind_exchange')}
-          className="p-4 hover:bg-[#1c2430] flex items-center justify-between cursor-pointer transition-all group"
-        >
-          <div className="flex items-center gap-3.5">
-            <Link className="w-5 h-5 text-slate-400 group-hover:text-[#00f0ff]" />
-            <span className="text-sm font-semibold text-white">{t('bindExchange')}</span>
-          </div>
-          <div className="flex items-center gap-1.5 text-xs text-[#00f0ff] font-semibold">
-            <span>{isBound ? t('bound') : t('bind')}</span>
-            <ChevronRight className="w-4 h-4" />
-          </div>
-        </div>
-      </div>
-
-      {/* 4. About BaseRocky Wallet Card (Tapping 7x quickly unlocks Developer PIN prompt secretly) */}
-      <div
-        onClick={() => {
-          NativeBridge.hapticFeedback('light');
-          handleSecretDevTap();
-          handleOpenModal('about');
-        }}
-        className="p-4 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-3xl flex items-center justify-between cursor-pointer transition-all group"
-      >
-        <div className="flex items-center gap-3.5">
-          <Info className="w-5 h-5 text-slate-400 group-hover:text-[#00f0ff]" />
-          <div>
-            <span className="text-sm font-semibold text-white">{t('aboutWallet')}</span>
-          </div>
-        </div>
-
-        <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white transition-colors" />
-      </div>
-
-      {/* 5. Keluar dari Aplikasi / Kunci Dompet Card */}
-      <div
-        onClick={() => {
-          NativeBridge.hapticFeedback('medium');
-          window.dispatchEvent(new CustomEvent('open-exit-app-modal'));
-        }}
-        className="p-4 bg-gradient-to-r from-[#1c1822] to-[#161c24] hover:bg-[#201d2a] border border-rose-500/30 rounded-3xl flex items-center justify-between cursor-pointer transition-all group"
-      >
-        <div className="flex items-center gap-3.5">
-          <div className="w-6 h-6 rounded-full bg-rose-500/15 flex items-center justify-center text-rose-400 group-hover:text-rose-300">
-            <LogOut className="w-4 h-4" />
-          </div>
-          <div>
-            <span className="text-sm font-semibold text-rose-300 group-hover:text-rose-200">
-              {isId ? 'Keluar dari Aplikasi / Kunci Dompet' : 'Exit Application / Lock Wallet'}
-            </span>
-            <span className="block text-[11px] text-slate-400">
-              {isId ? 'Kunci sesi atau kembali ke layar beranda ponsel' : 'Lock session or return to phone home screen'}
-            </span>
-          </div>
-        </div>
-
-        <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white transition-colors" />
-      </div>
+          <ChevronRight className="w-4 h-4 text-rose-400/60 group-hover:text-rose-300 shrink-0 transition-colors" />
+        </button>
+      </section>
 
       {/* ================================================================ */}
       {/* MODALS & BOTTOM SHEETS                                           */}

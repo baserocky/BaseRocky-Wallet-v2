@@ -53,8 +53,6 @@ interface HomeViewProps {
   onOpenAiGuardian?: () => void;
 }
 
-type FeedCategory = 'all' | 'stocks' | 'crypto' | 'whale';
-
 interface PromoSlide {
   id: string;
   title: string;
@@ -88,7 +86,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
 }) => {
   const {
     totalPortfolioUsd,
-    livePrices,
     convertCurrency,
     currencySymbol,
     t,
@@ -105,8 +102,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [copiedAddr, setCopiedAddr] = useState(false);
   const [activeSlide, setActiveSlide] = useState(0);
   const [showMoreSheet, setShowMoreSheet] = useState(false);
-  const [feedCategory, setFeedCategory] = useState<FeedCategory>('all');
-  const [showCategoryMenu, setShowCategoryMenu] = useState(false);
   const touchStartXRef = useRef<number | null>(null);
 
   const currentPresale =
@@ -207,102 +202,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const safeSlideIdx = activeSlide >= promoSlides.length ? 0 : activeSlide;
   const activePromo = promoSlides[safeSlideIdx] || promoSlides[0];
-
-  const solLive = livePrices['SOL'] || { priceUsd: 168.8, change24h: 4.12 };
-  const btcLive = livePrices['BTC'] || { priceUsd: 94250.0, change24h: 2.34 };
-  const coinLive = livePrices['COIN'] || { priceUsd: 268.4, change24h: 9.91 };
-  const antLive = livePrices['ANT'] || { priceUsd: 116.05, change24h: -4.85 };
-
-  const feedItems = useMemo(
-    () => [
-      {
-        id: 'ant-index',
-        category: 'stocks' as const,
-        headline: isId
-          ? '5 negara bagian minta penundaan pencantuman Anthropic dalam indeks'
-          : '5 states request delay on Anthropic index inclusion review',
-        ticker: 'ANT',
-        pairSymbol: 'BTC/USDT',
-        badgeText: 'AI',
-        badgeBg: 'bg-white text-black',
-        priceText: `$${antLive.priceUsd.toFixed(2)}`,
-        changePct: antLive.change24h,
-        timeAgo: isId ? '10m yang lalu' : '10m ago',
-        tagLabel: isId ? 'Saham' : 'Stocks'
-      },
-      {
-        id: 'coin-clarity',
-        category: 'crypto' as const,
-        headline: isId
-          ? 'Coinbase uji level support kunci di tengah pembahasan regulasi kripto'
-          : 'Coinbase tests key level as Clarity Act momentum builds',
-        ticker: 'COIN',
-        pairSymbol: 'ETH/USDT',
-        badgeText: 'C',
-        badgeBg: 'bg-blue-600 text-white',
-        priceText: `$${coinLive.priceUsd.toFixed(2)}`,
-        changePct: coinLive.change24h,
-        timeAgo: isId ? '1j yang lalu' : '1h ago',
-        tagLabel: isId ? 'Kripto' : 'Crypto'
-      },
-      {
-        id: 'sol-whale',
-        category: 'whale' as const,
-        headline: isId
-          ? 'Paus lakukan take profit 246K SOL setelah reli pasar multi-pekan'
-          : 'Whale takes profit on 246K SOL following multi-week market rally',
-        ticker: 'SOL',
-        pairSymbol: 'SOL/USDT',
-        badgeText: 'S',
-        badgeBg: 'bg-purple-600 text-white',
-        priceText: `$${solLive.priceUsd.toFixed(2)}`,
-        changePct: solLive.change24h,
-        timeAgo: isId ? '2j yang lalu' : '2h ago',
-        tagLabel: isId ? 'Paus' : 'Whale alert'
-      },
-      {
-        id: 'btc-flow',
-        category: 'crypto' as const,
-        headline: isId
-          ? 'Arus masuk ETF Bitcoin tetap positif di sesi perdagangan Amerika'
-          : 'Bitcoin spot ETF inflows remain steady through US market open',
-        ticker: 'BTC',
-        pairSymbol: 'BTC/USDT',
-        badgeText: '₿',
-        badgeBg: 'bg-amber-500 text-black',
-        priceText: `$${Math.round(btcLive.priceUsd).toLocaleString('en-US')}`,
-        changePct: btcLive.change24h,
-        timeAgo: isId ? '3j yang lalu' : '3h ago',
-        tagLabel: isId ? 'Kripto' : 'Crypto'
-      }
-    ],
-    [antLive.change24h, antLive.priceUsd, btcLive.change24h, btcLive.priceUsd, coinLive.change24h, coinLive.priceUsd, isId, solLive.change24h, solLive.priceUsd]
-  );
-
-  const visibleFeed = useMemo(
-    () =>
-      feedCategory === 'all'
-        ? feedItems
-        : feedItems.filter(item => item.category === feedCategory),
-    [feedCategory, feedItems]
-  );
-
-  const feedFilterLabel =
-    feedCategory === 'all'
-      ? isId
-        ? 'Semua'
-        : 'All'
-      : feedCategory === 'stocks'
-      ? isId
-        ? 'Saham'
-        : 'Stocks'
-      : feedCategory === 'crypto'
-      ? isId
-        ? 'Kripto'
-        : 'Crypto'
-      : isId
-      ? 'Paus'
-      : 'Whales';
 
   const quickActions = [
     {
@@ -634,104 +533,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         )}
       </section>
 
-      {/* 4. Section: Sedang berlangsung / Happening now */}
-      <section className="space-y-4 pt-1" aria-label={isId ? 'Sedang berlangsung' : 'Happening now'}>
-        <div className="flex items-center justify-between relative">
-          <h3 className="text-[14px] font-semibold text-slate-400 tracking-tight">
-            {isId ? 'Sedang berlangsung' : 'Happening now'}
-          </h3>
-
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => {
-                NativeBridge.hapticFeedback('light');
-                setShowCategoryMenu(prev => !prev);
-              }}
-              className="min-h-[32px] inline-flex items-center gap-1 text-[13px] font-medium text-slate-400 hover:text-white transition-colors cursor-pointer"
-            >
-              <span>{feedFilterLabel}</span>
-              <ChevronDown className="w-3.5 h-3.5" />
-            </button>
-
-            {showCategoryMenu && (
-              <div className="absolute right-0 top-9 z-30 w-36 rounded-xl bg-[#1b1f27] border border-[#282e39] shadow-2xl py-1">
-                {(
-                  [
-                    { key: 'all', label: isId ? 'Semua' : 'All' },
-                    { key: 'stocks', label: isId ? 'Saham' : 'Stocks' },
-                    { key: 'crypto', label: isId ? 'Kripto' : 'Crypto' },
-                    { key: 'whale', label: isId ? 'Paus' : 'Whales' }
-                  ] as const
-                ).map(opt => (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    onClick={() => {
-                      NativeBridge.hapticFeedback('light');
-                      setFeedCategory(opt.key);
-                      setShowCategoryMenu(false);
-                    }}
-                    className={`w-full px-3 py-2 text-left text-xs font-medium flex items-center justify-between hover:bg-white/5 cursor-pointer ${
-                      feedCategory === opt.key ? 'text-[#00f0ff] font-semibold' : 'text-slate-200'
-                    }`}
-                  >
-                    <span>{opt.label}</span>
-                    {feedCategory === opt.key && <Check className="w-3.5 h-3.5" />}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="divide-y divide-[#1b2028]">
-          {visibleFeed.map(item => {
-            const isPositive = item.changePct >= 0;
-            return (
-              <article
-                key={item.id}
-                onClick={() => {
-                  NativeBridge.hapticFeedback('light');
-                  onOpenFutures?.(item.pairSymbol);
-                }}
-                className="py-3.5 first:pt-0 space-y-3 cursor-pointer group"
-              >
-                <h4 className="text-[16px] font-bold text-white leading-[1.35] group-hover:text-slate-200 transition-colors">
-                  {item.headline}
-                </h4>
-
-                <div>
-                  <span className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-full bg-[#1a1e24] border border-[#242a33] text-xs tabular-nums">
-                    <span
-                      className={`w-4 h-4 rounded-full ${item.badgeBg} flex items-center justify-center text-[9px] font-black shrink-0`}
-                    >
-                      {item.badgeText}
-                    </span>
-                    <span className="font-bold text-white">{item.ticker}</span>
-                    <span className="text-slate-400 font-medium">{item.priceText}</span>
-                    <span
-                      className={`font-semibold ${
-                        isPositive ? 'text-[#00d182]' : 'text-[#ff3b69]'
-                      }`}
-                    >
-                      {isPositive ? '+' : ''}
-                      {item.changePct.toFixed(2)}%
-                    </span>
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-3 text-[12px] text-slate-500">
-                  <span>{item.timeAgo}</span>
-                  <span>{item.tagLabel}</span>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* 5. Compact Zona Game Showcase (Cleanly Positioned Below Feed) */}
+      {/* 4. Compact Zona Game Showcase */}
       <GamesHubSection
         isId={isId}
         compact

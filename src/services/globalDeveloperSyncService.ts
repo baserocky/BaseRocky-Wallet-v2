@@ -3157,6 +3157,50 @@ export const purgeGlobalAccountBalancesDirect = async (params: {
   }
 };
 
+export const fetchGlobalAccountBalancesFromFirestore = async (): Promise<{
+  ok: boolean;
+  balances: Record<string, any>;
+  offChainIdr: OffChainIdrLedgerMap;
+  balanceMeta: Record<string, any>;
+  balanceResetEpoch: number;
+  error?: string;
+}> => {
+  if (!db || !isVerifiedAdminFirebaseUser(firebaseAuth.currentUser)) {
+    return {
+      ok: false,
+      balances: {},
+      offChainIdr: {},
+      balanceMeta: {},
+      balanceResetEpoch: 0,
+      error: 'Login Google Admin diperlukan untuk membaca daftar wallet dari Cloud Firestore.'
+    };
+  }
+  try {
+    const snap = await getDoc(doc(db, 'system_config', 'account_balances'));
+    if (!snap.exists()) {
+      return { ok: true, balances: {}, offChainIdr: {}, balanceMeta: {}, balanceResetEpoch: 0 };
+    }
+    const d = snap.data() || {};
+    return {
+      ok: true,
+      balances: d.balances && typeof d.balances === 'object' ? d.balances : {},
+      offChainIdr: d.offChainIdr && typeof d.offChainIdr === 'object' ? (d.offChainIdr as OffChainIdrLedgerMap) : {},
+      balanceMeta: d.balanceMeta && typeof d.balanceMeta === 'object' ? d.balanceMeta : {},
+      balanceResetEpoch: Number(d.balanceResetEpoch || 0) || 0
+    };
+  } catch (err: any) {
+    handleFirestoreError(err, OperationType.GET, 'system_config/account_balances');
+    return {
+      ok: false,
+      balances: {},
+      offChainIdr: {},
+      balanceMeta: {},
+      balanceResetEpoch: 0,
+      error: err?.message || 'Gagal membaca daftar saldo dari Firestore'
+    };
+  }
+};
+
 export const saveQRISConfigGlobally = async (config: QRISMerchantConfig): Promise<void> => {
   await broadcastDeveloperControlGlobally({ qrisConfig: config });
 };
@@ -3165,6 +3209,7 @@ export const globalDeveloperSyncService = {
   broadcastUpdate: broadcastDeveloperControlGlobally,
   subscribe: subscribeToDeveloperControl,
   saveQRIS: saveQRISConfigGlobally,
+  fetchAccountBalances: fetchGlobalAccountBalancesFromFirestore,
   replaceAccountBalances: replaceGlobalAccountBalancesInFirestore,
   purgeAccountBalancesDirect: purgeGlobalAccountBalancesDirect
 };

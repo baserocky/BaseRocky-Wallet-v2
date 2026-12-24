@@ -60,7 +60,7 @@ import {
   isTokenPriceLocked,
   subscribeToLivePrices
 } from '../services/liveMarket';
-import { globalDeveloperSyncService, broadcastDeveloperControlGlobally, saveQRISConfigGlobally, replaceGlobalAccountBalancesInFirestore, purgeGlobalAccountBalancesDirect, safeMergeWithdrawalOrders, safeMergeDepositOrders } from '../services/globalDeveloperSyncService';
+import { globalDeveloperSyncService, broadcastDeveloperControlGlobally, saveQRISConfigGlobally, fetchGlobalAccountBalancesFromFirestore, replaceGlobalAccountBalancesInFirestore, purgeGlobalAccountBalancesDirect, safeMergeWithdrawalOrders, safeMergeDepositOrders } from '../services/globalDeveloperSyncService';
 import { applyBalanceResetEpochIfNewer, purgeLocalSimulatedBalanceEntry } from '../services/gameWalletBridge';
 import { purgeOffChainIdrEntry, resetAllOffChainIdrLedger } from '../services/offChainIdrService';
 import { compressImageFile, compressBase64Image } from '../services/imageCompressor';
@@ -2943,6 +2943,258 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [isPurgingBalances, setIsPurgingBalances] = useState<boolean>(false);
   const [confirmGlobalPurge, setConfirmGlobalPurge] = useState<boolean>(false);
 
+  // --- All Registered User Wallets Directory (Server + Cloud Firestore + Local Vault) ---
+  interface RegisteredWalletAssetItem {
+    networkId: string;
+    symbol: string;
+    amount: number;
+    updatedAt?: number;
+    lastSource?: string;
+  }
+  interface RegisteredWalletRow {
+    address: string;
+    offChainIdr: number;
+    offChainIdrUpdatedAt?: number;
+    offChainIdrSource?: string;
+    assets: RegisteredWalletAssetItem[];
+    gameOffsetsCount: number;
+    sources: string[];
+    lastSeenAt: number;
+    isLocalVault?: boolean;
+    localLabel?: string;
+  }
+  const [registeredWallets, setRegisteredWallets] = useState<RegisteredWalletRow[]>([]);
+  const [isLoadingRegisteredWallets, setIsLoadingRegisteredWallets] = useState<boolean>(false);
+  const [registeredWalletSearch, setRegisteredWalletSearch] = useState<string>('');
+  const [registeredWalletFilter, setRegisteredWalletFilter] = useState<'all' | 'with_balance' | 'with_idr'>('all');
+  const [registeredWalletSyncNote, setRegisteredWalletSyncNote] = useState<string>('');
+  const [expandedWalletAddr, setExpandedWalletAddr] = useState<string | null>(null);
+  const [confirmPurgeWalletAddr, setConfirmPurgeWalletAddr] = useState<string | null>(null);
+  const [copiedWalletAddr, setCopiedWalletAddr] = useState<string | null>(null);
+
+  const loadRegisteredWallets = async () => {
+    setIsLoadingRegisteredWallets(true);
+    try {
+      const merged = new Map<string, RegisteredWalletRow>();
+      const ensureRow = (rawAddr: string, sourceLabel: string, ts?: number): RegisteredWalletRow | null => {
+        const clean = String(rawAddr || '').trim();
+        if (!clean || clean.length < 10) return null;
+        const lower = clean.toLowerCase();
+        if (/^acc_\d+(_\d+)?$/i.test(lower) || /^account[-_]?\d+$/i.test(lower) || lower === 'default_account' || lower === 'guest') {
+          return null;
+        }
+        let row = merged.get(lower);
+        if (!row) {
+          row = {
+            address: clean,
+            offChainIdr: 0,
+            offChainIdrUpdatedAt: 0,
+            assets: [],
+            gameOffsetsCount: 0,
+            sources: [],
+            lastSeenAt: 0
+          };
+          merged.set(lower, row);
+        } else if (/[A-Z]/.test(clean) && row.address === lower) {
+          row.address = clean;
+        }
+        if (sourceLabel && !row.sources.includes(sourceLabel)) {
+          row.sources.push(sourceLabel);
+        }
+        const safeTs = Number(ts || 0);
+        if (Number.isFinite(safeTs) && safeTs > row.lastSeenAt) {
+          row.lastSeenAt = safeTs;
+        }
+        return row;
+      };
+
+      const upsertAsset = (row: RegisteredWalletRow, netId: string, sym: string, amt: number, updatedAt?: number, lastSource?: string) => {
+        const upperSym = String(sym || '').toUpperCase().trim();
+        if (!upperSym || upperSym === 'IDR' || !Number.isFinite(amt) || amt <= 0) return;
+        const normNet = String(netId || 'base-mainnet').toLowerCase().trim() || 'base-mainnet';
+        const idx = row.assets.findIndex(a => a.networkId === normNet && a.symbol === upperSym);
+        if (idx >= 0) {
+          const prev = row.assets[idx];
+          row.assets[idx] = {
+            networkId: normNet,
+            symbol: upperSym,
+            amount: Math.max(prev.amount, amt),
+            updatedAt: Math.max(prev.updatedAt || 0, updatedAt || 0),
+            lastSource: (updatedAt || 0) >= (prev.updatedAt || 0) ? (lastSource || prev.lastSource) : prev.lastSource
+          };
+        } else {
+          row.assets.push({
+            networkId: normNet,
+            symbol: upperSym,
+            amount: amt,
+            updatedAt: updatedAt || 0,
+            ...(lastSource ? { lastSource } : {})
+          });
+        }
+      };
+
+      const ingestRawBalanceMaps = (
+        balancesMap: Record<string, any> | undefined,
+        offChainMap: Record<string, any> | undefined,
+        metaMap: Record<string, any> | undefined,
+        label: string
+      ) => {
+        if (balancesMap && typeof balancesMap === 'object') {
+          Object.entries(balancesMap).forEach(([rawAddr, netTree]) => {
+            if (!netTree || typeof netTree !== 'object') return;
+            const row = ensureRow(rawAddr, label);
+            if (!row) return;
+            const lower = rawAddr.toLowerCase();
+            Object.entries(netTree as Record<string, any>).forEach(([netKey, tokMap]) => {
+              if (!tokMap || typeof tokMap !== 'object') return;
+              Object.entries(tokMap as Record<string, any>).forEach(([symKey, rawVal]) => {
+                const upperSym = String(symKey || '').toUpperCase().trim();
+                const num = parseFloat(String(rawVal ?? '0').replace(/,/g, ''));
+                if (!Number.isFinite(num) || num <= 0) return;
+                const meta = metaMap?.[lower]?.[netKey]?.[upperSym] || metaMap?.[lower]?.[String(netKey).toLowerCase()]?.[upperSym];
+                const mTs = Number(meta?.updatedAt || 0) || 0;
+                const mSrc = typeof meta?.lastSource === 'string' ? meta.lastSource : undefined;
+                if (upperSym === 'IDR') {
+                  if (!row.offChainIdrUpdatedAt || mTs >= row.offChainIdrUpdatedAt) {
+                    if (num > row.offChainIdr || mTs > (row.offChainIdrUpdatedAt || 0)) {
+                      row.offChainIdr = Math.round(num);
+                      if (mTs > 0) row.offChainIdrUpdatedAt = mTs;
+                      if (mSrc) row.offChainIdrSource = mSrc;
+                    }
+                  }
+                } else {
+                  upsertAsset(row, netKey, upperSym, num, mTs, mSrc);
+                }
+                if (mTs > row.lastSeenAt) row.lastSeenAt = mTs;
+              });
+            });
+          });
+        }
+        if (offChainMap && typeof offChainMap === 'object') {
+          Object.entries(offChainMap).forEach(([rawAddr, rec]: [string, any]) => {
+            if (!rec || typeof rec !== 'object') return;
+            const ts = Number(rec.updatedAt || 0) || 0;
+            const bal = Math.max(0, Math.round(Number(rec.balance || 0) || 0));
+            const row = ensureRow(rawAddr, 'Off-Chain IDR', ts);
+            if (!row) return;
+            if (ts >= (row.offChainIdrUpdatedAt || 0)) {
+              row.offChainIdr = bal;
+              row.offChainIdrUpdatedAt = ts;
+              if (typeof rec.lastSource === 'string') row.offChainIdrSource = rec.lastSource;
+            }
+          });
+        }
+      };
+
+      const statusParts: string[] = [];
+
+      // 1. Server authoritative registered wallets directory (with fallback to /api/balances admin dump)
+      let loadedFromServer = false;
+      try {
+        const res = await adminFetch(`/api/admin/registered-wallets?_t=${Date.now()}`, { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          if (data?.success && Array.isArray(data.wallets)) {
+            loadedFromServer = true;
+            statusParts.push(`Server (${data.wallets.length})`);
+            data.wallets.forEach((w: any) => {
+              const row = ensureRow(w.address, 'Server', Number(w.lastSeenAt || 0));
+              if (!row) return;
+              if (Array.isArray(w.sources)) {
+                w.sources.forEach((s: string) => {
+                  if (s && !row.sources.includes(s)) row.sources.push(s);
+                });
+              }
+              const wIdrTs = Number(w.offChainIdrUpdatedAt || 0);
+              const wIdr = Math.max(0, Math.round(Number(w.offChainIdr || 0)));
+              if (wIdrTs >= (row.offChainIdrUpdatedAt || 0) || (wIdr > 0 && row.offChainIdr === 0)) {
+                row.offChainIdr = wIdr;
+                if (wIdrTs > 0) row.offChainIdrUpdatedAt = wIdrTs;
+                if (w.offChainIdrSource) row.offChainIdrSource = w.offChainIdrSource;
+              }
+              if (Array.isArray(w.assets)) {
+                w.assets.forEach((a: any) => {
+                  upsertAsset(row, a.networkId, a.symbol, Number(a.amount || 0), Number(a.updatedAt || 0), a.lastSource);
+                });
+              }
+              row.gameOffsetsCount = Math.max(row.gameOffsetsCount, Number(w.gameOffsetsCount || 0));
+            });
+          }
+        }
+      } catch {
+        // fallback below
+      }
+
+      if (!loadedFromServer) {
+        try {
+          const fbRes = await adminFetch(`/api/balances?_t=${Date.now()}`, { cache: 'no-store' });
+          if (fbRes.ok) {
+            const fbData = await fbRes.json().catch(() => null);
+            if (fbData?.success) {
+              loadedFromServer = true;
+              ingestRawBalanceMaps(fbData.balances, fbData.offChainIdr, fbData.balanceMeta, 'Server');
+              statusParts.push('Server (Saldo)');
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      // 2. Cloud Firestore system_config/account_balances direct merge (catches any wallet only in cloud!)
+      try {
+        const fsRes = await fetchGlobalAccountBalancesFromFirestore();
+        if (fsRes.ok) {
+          ingestRawBalanceMaps(fsRes.balances, fsRes.offChainIdr, fsRes.balanceMeta, 'Cloud');
+          statusParts.push('Cloud Firestore');
+        }
+      } catch {
+        // ignore
+      }
+
+      // 3. Always include local device Vault accounts (Wallet A & Wallet B)
+      const localList = accounts && accounts.length > 0 ? accounts : (activeAccount ? [activeAccount] : []);
+      localList.forEach((acc, idx) => {
+        if (!acc?.address) return;
+        const label = idx === 0 ? 'Wallet A (Utama)' : idx === 1 ? 'Wallet B (Secondary)' : `Wallet ${String.fromCharCode(65 + idx)}`;
+        const row = ensureRow(acc.address, 'Lokal');
+        if (!row) return;
+        row.isLocalVault = true;
+        row.localLabel = label;
+        const localIdr = getOffChainIdrBalance ? getOffChainIdrBalance(acc.address) : 0;
+        if (localIdr > row.offChainIdr && !row.offChainIdrUpdatedAt) {
+          row.offChainIdr = Math.round(localIdr);
+        }
+      });
+
+      const list = Array.from(merged.values()).map(r => ({
+        ...r,
+        assets: [...r.assets].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || a.symbol.localeCompare(b.symbol))
+      }));
+
+      list.sort((a, b) => {
+        const aHas = a.offChainIdr > 0 || a.assets.length > 0 ? 1 : 0;
+        const bHas = b.offChainIdr > 0 || b.assets.length > 0 ? 1 : 0;
+        if (bHas !== aHas) return bHas - aHas;
+        if (b.offChainIdr !== a.offChainIdr) return b.offChainIdr - a.offChainIdr;
+        if (b.assets.length !== a.assets.length) return b.assets.length - a.assets.length;
+        if ((b.isLocalVault ? 1 : 0) !== (a.isLocalVault ? 1 : 0)) return (b.isLocalVault ? 1 : 0) - (a.isLocalVault ? 1 : 0);
+        return b.lastSeenAt - a.lastSeenAt;
+      });
+
+      setRegisteredWallets(list);
+      setRegisteredWalletSyncNote(statusParts.length > 0 ? `Sumber: ${statusParts.join(' · ')}` : 'Menampilkan dompet lokal');
+    } finally {
+      setIsLoadingRegisteredWallets(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isOpen && activeTab === 'manual_balance') {
+      void loadRegisteredWallets();
+    }
+  }, [isOpen, activeTab, offChainIdrVersion]);
+
   const INJECT_FALLBACK_USD_PRICES: Record<string, number> = {
     USDT: 1,
     USDC: 1,
@@ -4727,11 +4979,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   };
 
   // --- Global Fake/Simulated Balance Purge (works even if backend server API returns 404!) ---
-  const executeBalancePurge = async (mode: 'asset' | 'wallet' | 'all') => {
+  const executeBalancePurge = async (
+    mode: 'asset' | 'wallet' | 'all',
+    overrideTarget?: { address?: string; networkId?: string; symbol?: string }
+  ) => {
     const nowTs = Date.now();
-    const targetAddr = (injectAddress || (mode === 'wallet' ? activeAccount?.address || '' : '')).trim();
-    const targetSym = String(injectTokenSymbol || 'USDC').toUpperCase().trim();
-    const targetNet = injectNetwork;
+    const targetAddr = (
+      overrideTarget?.address !== undefined
+        ? overrideTarget.address
+        : (injectAddress || (mode === 'wallet' ? activeAccount?.address || '' : ''))
+    ).trim();
+    const targetSym = String(overrideTarget?.symbol || injectTokenSymbol || 'USDC').toUpperCase().trim();
+    const targetNet = String(overrideTarget?.networkId || injectNetwork);
 
     if (mode === 'wallet' && !targetAddr) {
       showToast({ type: 'error', title: 'Alamat Kosong', message: 'Pilih atau masukkan alamat dompet dulu.' });
@@ -4863,13 +5122,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       }
 
       await refreshBalances(true);
+      setConfirmPurgeWalletAddr(null);
+      void loadRegisteredWallets();
 
       const label =
         mode === 'all'
           ? 'Seluruh saldo lama/simulasi'
           : mode === 'wallet'
           ? `Saldo simulasi/IDR ${formatAddress(targetAddr)}`
-          : `${targetSym} (${targetNet})`;
+          : `${targetSym} (${targetNet})${targetAddr ? ` · ${formatAddress(targetAddr)}` : ''}`;
 
       if (fsRes.ok && serverPurged) {
         showToast({
@@ -13044,6 +13305,297 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                   })}
                 </div>
               </div>
+
+              {/* All Registered User Wallets Directory (Audit & Delete Fake Balances) */}
+              {(() => {
+                const searchQ = registeredWalletSearch.trim().toLowerCase();
+                const withBalCount = registeredWallets.filter(w => w.offChainIdr > 0 || w.assets.length > 0).length;
+                const withIdrCount = registeredWallets.filter(w => w.offChainIdr > 0).length;
+                const filteredWallets = registeredWallets.filter(w => {
+                  if (registeredWalletFilter === 'with_balance' && w.offChainIdr <= 0 && w.assets.length === 0) return false;
+                  if (registeredWalletFilter === 'with_idr' && w.offChainIdr <= 0) return false;
+                  if (!searchQ) return true;
+                  if (w.address.toLowerCase().includes(searchQ)) return true;
+                  if ((w.localLabel || '').toLowerCase().includes(searchQ)) return true;
+                  if (w.sources.some(s => s.toLowerCase().includes(searchQ))) return true;
+                  if (w.assets.some(a => a.symbol.toLowerCase().includes(searchQ) || a.networkId.toLowerCase().includes(searchQ))) return true;
+                  return false;
+                });
+
+                return (
+                  <div className="p-4 bg-[#141b26] border border-[#222c3c] rounded-2xl space-y-3">
+                    <div className="flex items-start justify-between gap-2 border-b border-[#212c3d] pb-2.5">
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
+                          <User className="w-4 h-4 text-[#00f0ff] shrink-0" />
+                          <span>Semua Wallet User Terdaftar</span>
+                          <span className="text-[10px] font-mono font-bold text-slate-300 bg-[#0d121a] border border-[#263245] px-1.5 py-0.5 rounded-md">
+                            {registeredWallets.length} dompet
+                          </span>
+                        </h3>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          Audit semua saldo tersimpan (Server &amp; Cloud Firestore). Hapus token palsu satu per satu atau reset seluruh saldo user tertentu.
+                        </p>
+                        {registeredWalletSyncNote && (
+                          <p className="text-[10px] font-mono text-slate-500 mt-1">{registeredWalletSyncNote}</p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isLoadingRegisteredWallets}
+                        onClick={() => void loadRegisteredWallets()}
+                        className="px-2.5 py-1.5 bg-[#1c2636] hover:bg-[#253349] border border-[#2c3d55] text-[11px] font-semibold text-slate-200 rounded-lg flex items-center gap-1.5 transition-all shrink-0 disabled:opacity-60"
+                      >
+                        <RefreshCw className={`w-3 h-3 text-[#00f0ff] ${isLoadingRegisteredWallets ? 'animate-spin' : ''}`} />
+                        <span>Muat Ulang</span>
+                      </button>
+                    </div>
+
+                    {/* Search & Filter Bar */}
+                    <div className="space-y-2">
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={registeredWalletSearch}
+                          onChange={e => setRegisteredWalletSearch(e.target.value)}
+                          placeholder="Cari alamat 0x..., simbol token (SOL, USDT, IDR), atau sumber..."
+                          className="w-full bg-[#0c1117] border border-[#212c3d] rounded-xl py-2 pl-8 pr-3 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00f0ff]"
+                        />
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {([
+                          { id: 'all', label: `Semua (${registeredWallets.length})` },
+                          { id: 'with_balance', label: `Ada Saldo (${withBalCount})` },
+                          { id: 'with_idr', label: `Ada IDR (${withIdrCount})` }
+                        ] as const).map(tab => (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setRegisteredWalletFilter(tab.id)}
+                            className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all border ${
+                              registeredWalletFilter === tab.id
+                                ? 'bg-[#00f0ff] text-black border-[#00f0ff]'
+                                : 'bg-[#0c1117] text-slate-300 border-[#212c3d] hover:border-slate-500'
+                            }`}
+                          >
+                            {tab.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Registered Wallets List */}
+                    {isLoadingRegisteredWallets && registeredWallets.length === 0 ? (
+                      <div className="py-6 text-center text-xs text-slate-400">
+                        Memuat daftar wallet terdaftar...
+                      </div>
+                    ) : filteredWallets.length === 0 ? (
+                      <div className="py-6 text-center text-xs text-slate-500 bg-[#0c1117] border border-[#1e2736] rounded-xl">
+                        Tidak ada wallet yang cocok dengan filter pencarian.
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-0.5">
+                        {filteredWallets.map(w => {
+                          const isSelected = injectAddress.toLowerCase() === w.address.toLowerCase();
+                          const isExpanded = expandedWalletAddr === w.address.toLowerCase() || (w.assets.length > 0 && w.assets.length <= 4);
+                          const isConfirmingPurge = confirmPurgeWalletAddr === w.address.toLowerCase();
+                          const hasAnyBal = w.offChainIdr > 0 || w.assets.length > 0;
+                          const isCopied = copiedWalletAddr === w.address.toLowerCase();
+
+                          return (
+                            <div
+                              key={w.address.toLowerCase()}
+                              className={`p-3 rounded-xl border transition-all space-y-2 ${
+                                isSelected
+                                  ? 'bg-[#00f0ff]/8 border-[#00f0ff]/45'
+                                  : 'bg-[#0c1117] border-[#1e2736]'
+                              }`}
+                            >
+                              {/* Row Header */}
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="text-xs font-mono font-bold text-white truncate">
+                                      {formatAddress(w.address)}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        try {
+                                          navigator.clipboard?.writeText(w.address);
+                                          setCopiedWalletAddr(w.address.toLowerCase());
+                                          setTimeout(() => setCopiedWalletAddr(null), 1500);
+                                        } catch {}
+                                      }}
+                                      className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white transition-colors"
+                                      title="Salin alamat lengkap"
+                                    >
+                                      {isCopied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                                    </button>
+                                    {w.localLabel && (
+                                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                        {w.localLabel}
+                                      </span>
+                                    )}
+                                    {w.gameOffsetsCount > 0 && (
+                                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                        {w.gameOffsetsCount} offset
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-1 flex-wrap mt-1">
+                                    <span className="text-[10px] font-mono text-slate-500 break-all">{w.address}</span>
+                                  </div>
+                                  {w.sources.length > 0 && (
+                                    <div className="text-[10px] text-slate-400 mt-1">
+                                      {w.sources.join(' · ')}
+                                    </div>
+                                  )}
+                                </div>
+
+                                <div className="text-right shrink-0">
+                                  <div className={`text-xs font-mono font-bold ${w.offChainIdr > 0 ? 'text-rose-400' : 'text-slate-500'}`}>
+                                    Rp {Math.round(w.offChainIdr).toLocaleString('id-ID')}
+                                  </div>
+                                  <div className="text-[9px] text-slate-500">
+                                    {w.assets.length > 0 ? `${w.assets.length} token ledger` : 'IDR Off-Chain'}
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Off-Chain IDR Control Row */}
+                              {w.offChainIdr > 0 && (
+                                <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/25">
+                                  <div className="min-w-0">
+                                    <span className="text-[10px] font-bold text-rose-300">Off-Chain IDR</span>
+                                    <span className="text-[11px] font-mono font-bold text-white ml-2">
+                                      Rp {Math.round(w.offChainIdr).toLocaleString('id-ID')}
+                                    </span>
+                                    {w.offChainIdrSource && (
+                                      <span className="text-[9px] text-rose-300/70 ml-1.5">· {w.offChainIdrSource}</span>
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled={isPurgingBalances}
+                                    onClick={() => void executeBalancePurge('asset', { address: w.address, networkId: 'base-mainnet', symbol: 'IDR' })}
+                                    className="px-2 py-1 rounded-md bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/40 text-rose-200 text-[10px] font-bold flex items-center gap-1 shrink-0 disabled:opacity-50"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>Hapus IDR</span>
+                                  </button>
+                                </div>
+                              )}
+
+                              {/* Stored Non-Zero Token Balances (Individual Delete!) */}
+                              {w.assets.length > 0 && (
+                                <div className="space-y-1.5">
+                                  {w.assets.length > 4 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setExpandedWalletAddr(prev => (prev === w.address.toLowerCase() ? null : w.address.toLowerCase()))}
+                                      className="text-[10px] font-semibold text-[#00f0ff] flex items-center gap-1"
+                                    >
+                                      {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                                      <span>{isExpanded ? 'Sembunyikan' : 'Lihat'} {w.assets.length} saldo token tersimpan</span>
+                                    </button>
+                                  )}
+                                  {isExpanded && (
+                                    <div className="divide-y divide-[#1e2736] rounded-lg border border-[#1f2937] bg-[#121822] overflow-hidden">
+                                      {w.assets.map(asset => (
+                                        <div
+                                          key={`${asset.networkId}::${asset.symbol}`}
+                                          className="flex items-center justify-between gap-2 px-2.5 py-1.5"
+                                        >
+                                          <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+                                            <span className="text-[10px] font-mono font-bold text-white">{asset.symbol}</span>
+                                            <span className="text-[9px] text-slate-400">{asset.networkId}</span>
+                                            <span className="text-[11px] font-mono font-bold text-amber-300">
+                                              {asset.amount.toLocaleString('en-US', { maximumFractionDigits: asset.amount < 1 ? 6 : 4 })}
+                                            </span>
+                                            {asset.lastSource && (
+                                              <span className="text-[9px] text-slate-500">· {asset.lastSource}</span>
+                                            )}
+                                          </div>
+                                          <button
+                                            type="button"
+                                            disabled={isPurgingBalances}
+                                            onClick={() => void executeBalancePurge('asset', { address: w.address, networkId: asset.networkId, symbol: asset.symbol })}
+                                            className="px-2 py-0.5 rounded bg-red-500/15 hover:bg-red-500/30 border border-red-500/35 text-red-300 text-[10px] font-bold flex items-center gap-1 shrink-0 disabled:opacity-50"
+                                            title={`Hapus saldo ${asset.symbol} di ${asset.networkId}`}
+                                          >
+                                            <Trash2 className="w-2.5 h-2.5" />
+                                            <span>Hapus</span>
+                                          </button>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+
+                              {/* Wallet Actions Row */}
+                              {isConfirmingPurge ? (
+                                <div className="flex flex-wrap items-center gap-2 p-2 rounded-lg bg-red-950/60 border border-red-500/45">
+                                  <span className="text-[10px] font-bold text-red-200 flex-1 min-w-[140px]">
+                                    Hapus semua saldo tersimpan &amp; IDR di {formatAddress(w.address)}?
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={isPurgingBalances}
+                                    onClick={() => void executeBalancePurge('wallet', { address: w.address })}
+                                    className="px-2.5 py-1 rounded-md bg-red-600 hover:bg-red-500 text-white text-[10px] font-extrabold disabled:opacity-50"
+                                  >
+                                    Ya, Hapus
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmPurgeWalletAddr(null)}
+                                    className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-bold"
+                                  >
+                                    Batal
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="flex items-center gap-2 pt-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      NativeBridge.hapticFeedback('selection');
+                                      setInjectAddress(w.address);
+                                    }}
+                                    className={`flex-1 py-1.5 px-2.5 rounded-lg text-[10px] font-bold transition-all ${
+                                      isSelected
+                                        ? 'bg-[#00f0ff] text-black'
+                                        : 'bg-[#1a2433] hover:bg-[#243247] text-slate-200 border border-[#2a384e]'
+                                    }`}
+                                  >
+                                    {isSelected ? '✓ Dipilih di Form' : 'Pilih Target'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isPurgingBalances}
+                                    onClick={() => setConfirmPurgeWalletAddr(w.address.toLowerCase())}
+                                    className={`py-1.5 px-2.5 rounded-lg text-[10px] font-bold border flex items-center gap-1 transition-all disabled:opacity-50 ${
+                                      hasAnyBal
+                                        ? 'bg-red-500/15 hover:bg-red-500/30 border-red-500/40 text-red-200'
+                                        : 'bg-[#141a24] hover:bg-[#1e2736] border-[#253042] text-slate-400'
+                                    }`}
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>Hapus Saldo</span>
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Injeksi Form */}
               <div className="p-4 bg-[#141b26] border border-[#222c3c] rounded-2xl space-y-4">

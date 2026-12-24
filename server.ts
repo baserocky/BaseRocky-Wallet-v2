@@ -9505,6 +9505,178 @@ async function startServer() {
     });
   });
 
+  app.get('/api/admin/registered-wallets', requireAdminAuth, (_req, res) => {
+    const now = Date.now();
+    interface AggWallet {
+      address: string;
+      sources: Set<string>;
+      lastSeenAt: number;
+      assetMap: Map<string, { networkId: string; symbol: string; amount: number; updatedAt: number; lastSource?: string }>;
+      gameOffsetsCount: number;
+    }
+    const walletMap = new Map<string, AggWallet>();
+
+    const ensureWallet = (raw: any, sourceLabel: string, ts?: number): AggWallet | null => {
+      const s = typeof raw === 'string' ? raw.trim() : '';
+      if (!s || s.length < 10 || isGenericAccountBalanceKey(s)) return null;
+      const lower = s.toLowerCase();
+      let entry = walletMap.get(lower);
+      if (!entry) {
+        entry = {
+          address: s,
+          sources: new Set<string>(),
+          lastSeenAt: 0,
+          assetMap: new Map(),
+          gameOffsetsCount: 0
+        };
+        walletMap.set(lower, entry);
+      } else if (/[A-Z]/.test(s) && entry.address === lower) {
+        entry.address = s;
+      }
+      if (sourceLabel) entry.sources.add(sourceLabel);
+      const safeTs = Number(ts || 0);
+      if (Number.isFinite(safeTs) && safeTs > entry.lastSeenAt) {
+        entry.lastSeenAt = safeTs;
+      }
+      return entry;
+    };
+
+    const getMetaInfo = (lowerAddr: string, normNet: string, upperSym: string): { updatedAt: number; lastSource?: string } => {
+      const m = serverBalanceMeta?.[lowerAddr]?.[normNet]?.[upperSym];
+      if (!m || typeof m !== 'object') return { updatedAt: 0 };
+      return {
+        updatedAt: Number((m as any).updatedAt || 0) || 0,
+        ...(typeof (m as any).lastSource === 'string' ? { lastSource: (m as any).lastSource } : {})
+      };
+    };
+
+    Object.entries(serverAccountBalances || {}).forEach(([rawAddr, netTree]) => {
+      if (!netTree || typeof netTree !== 'object') return;
+      const w = ensureWallet(rawAddr, 'Ledger Saldo');
+      if (!w) return;
+      const lower = rawAddr.toLowerCase();
+      Object.entries(netTree as Record<string, any>).forEach(([rawNet, tokMap]) => {
+        if (!tokMap || typeof tokMap !== 'object') return;
+        const normNet = normalizeServerGameNetworkId(rawNet);
+        Object.entries(tokMap as Record<string, any>).forEach(([rawSym, rawVal]) => {
+          const upperSym = String(rawSym || '').toUpperCase().trim();
+          if (!upperSym || upperSym === 'IDR') return;
+          const num = parseFloat(String(rawVal ?? '0').replace(/,/g, ''));
+          if (!Number.isFinite(num) || num <= 0) return;
+          const meta = getMetaInfo(lower, normNet, upperSym);
+          const aKey = `${normNet}::${upperSym}`;
+          const prev = w.assetMap.get(aKey);
+          if (!prev || num > prev.amount || meta.updatedAt > prev.updatedAt) {
+            w.assetMap.set(aKey, {
+              networkId: normNet,
+              symbol: upperSym,
+              amount: prev ? Math.max(prev.amount, num) : num,
+              updatedAt: meta.updatedAt,
+              ...(meta.lastSource ? { lastSource: meta.lastSource } : {})
+            });
+          }
+          if (meta.updatedAt > w.lastSeenAt) w.lastSeenAt = meta.updatedAt;
+        });
+      });
+    });
+
+    Object.entries(serverOffChainIdrLedger || {}).forEach(([rawAddr, rec]: [string, any]) => {
+      const ts = Number(rec?.updatedAt || 0);
+      ensureWallet(rawAddr, 'Off-Chain IDR', ts);
+    });
+
+    Object.entries(serverPlayerActivities || {}).forEach(([rawAddr, rec]: [string, any]) => {
+      ensureWallet(rec?.walletAddress || rawAddr, 'Game Hub', Number(rec?.lastSeenAt || 0));
+    });
+
+    Object.entries(serverConfig.userRtpOverrides || {}).forEach(([rawAddr, ov]: [string, any]) => {
+      ensureWallet(ov?.walletAddress || rawAddr, 'RTP Override', Number(ov?.updatedAt || 0));
+    });
+
+    (serverDepositOrders || []).forEach((o: any) => {
+      ensureWallet(o?.userAddress, 'Deposit', Number(o?.updatedAt || o?.createdAt || o?.timestamp || 0));
+    });
+
+    (serverWithdrawalOrders || []).forEach((o: any) => {
+      ensureWallet(o?.userAddress, 'Withdraw', Number(o?.updatedAt || o?.createdAt || o?.timestamp || 0));
+    });
+
+    (serverFuturesPositions || []).forEach((p: any) => {
+      ensureWallet(p?.userAddress, 'Futures', Number(p?.updatedAt || p?.openedAt || p?.timestamp || 0));
+    });
+
+    (serverSettlementTransactions || []).forEach((tx: any) => {
+      ensureWallet(tx?.accountAddress || tx?.to, 'Transaksi', Number(tx?.timestamp || 0));
+    });
+
+    (serverUserLiquidityPositions || []).forEach((pos: any) => {
+      ensureWallet(pos?.userAddress || pos?.walletAddress, 'Liquidity/Earn', Number(pos?.updatedAt || pos?.createdAt || 0));
+    });
+
+    Object.entries(serverGameOffsets || {}).forEach(([rawAddr, netObj]) => {
+      const w = ensureWallet(rawAddr, 'Game Offset');
+      if (!w || !netObj || typeof netObj !== 'object') return;
+      let count = 0;
+      Object.values(netObj as Record<string, any>).forEach((tokObj) => {
+        if (!tokObj || typeof tokObj !== 'object') return;
+        count += Object.keys(tokObj as Record<string, any>).length;
+      });
+      w.gameOffsetsCount = Math.max(w.gameOffsetsCount, count);
+    });
+
+    let withBalanceCount = 0;
+    let withIdrCount = 0;
+    let totalOffChainIdr = 0;
+
+    const wallets = Array.from(walletMap.values()).map((w) => {
+      const idrInfo = resolveServerIdrBalanceInfo(w.address);
+      const assets = Array.from(w.assetMap.values()).sort((a, b) => {
+        if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt;
+        return a.symbol.localeCompare(b.symbol);
+      });
+      const offChainIdr = Math.max(0, Math.round(idrInfo.balance || 0));
+      const hasAnyBalance = offChainIdr > 0 || assets.length > 0;
+      if (hasAnyBalance) withBalanceCount += 1;
+      if (offChainIdr > 0) {
+        withIdrCount += 1;
+        totalOffChainIdr += offChainIdr;
+      }
+      const lastSeenAt = Math.max(w.lastSeenAt, Number(idrInfo.updatedAt || 0));
+      return {
+        address: w.address,
+        offChainIdr,
+        offChainIdrUpdatedAt: Number(idrInfo.updatedAt || 0),
+        offChainIdrSource: idrInfo.lastSource || undefined,
+        assets,
+        gameOffsetsCount: w.gameOffsetsCount,
+        sources: Array.from(w.sources),
+        lastSeenAt
+      };
+    });
+
+    wallets.sort((a, b) => {
+      const aHas = a.offChainIdr > 0 || a.assets.length > 0 ? 1 : 0;
+      const bHas = b.offChainIdr > 0 || b.assets.length > 0 ? 1 : 0;
+      if (bHas !== aHas) return bHas - aHas;
+      if (b.offChainIdr !== a.offChainIdr) return b.offChainIdr - a.offChainIdr;
+      if (b.assets.length !== a.assets.length) return b.assets.length - a.assets.length;
+      return b.lastSeenAt - a.lastSeenAt;
+    });
+
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    return res.json({
+      success: true,
+      wallets,
+      summary: {
+        totalWallets: wallets.length,
+        withBalanceCount,
+        withIdrCount,
+        totalOffChainIdr
+      },
+      serverTime: now
+    });
+  });
+
   app.post('/api/admin/manual-balance', requireAdminAuth, async (req, res) => {
     const rawTarget = String(req.body?.targetAddress || '').trim();
     const rawNet = String(req.body?.networkId || 'base-mainnet').trim() || 'base-mainnet';

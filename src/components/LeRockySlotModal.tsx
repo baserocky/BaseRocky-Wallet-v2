@@ -279,31 +279,40 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
       deltaCurrencyAmount: number,
       reason: string,
       preferredTarget?: AppliedAssetTarget | null
-    ): Promise<{ primaryTarget: AppliedAssetTarget | null; deltas: AppliedAssetDeltaItem[] }> => {
+    ): Promise<{ ok: boolean; primaryTarget: AppliedAssetTarget | null; deltas: AppliedAssetDeltaItem[] }> => {
       if (currency === 'DEMO') {
         const deltaIdr = convertGameCurrencyToIdr(deltaCurrencyAmount, 'DEMO', idrPerUsd);
         setDemoBalanceIdr(prev => Math.max(0, Math.round((prev + deltaIdr) * 100) / 100));
-        return { primaryTarget: null, deltas: [] };
+        return { ok: true, primaryTarget: null, deltas: [] };
       }
-      const res = await applyMultiChainGameDelta({
-        address: activeAccount?.address,
-        portfolio: walletPortfolioRef.current,
-        fundingSource: fundingSourceRef.current,
-        betCurrency: currency,
-        deltaCurrencyAmount,
-        idrPerUsd,
-        note: reason,
-        preferredCreditTarget: preferredTarget,
-        manualAdjustUserBalance,
-        refreshBalances
-      });
-      if (res.ok) {
-        setBalanceTick(t => t + 1);
+      if (!activeAccount?.address) {
+        return { ok: false, primaryTarget: null, deltas: [] };
       }
-      return {
-        primaryTarget: res.primaryTarget || null,
-        deltas: res.deltas || []
-      };
+      try {
+        const res = await applyMultiChainGameDelta({
+          address: activeAccount.address,
+          portfolio: walletPortfolioRef.current,
+          fundingSource: fundingSourceRef.current,
+          betCurrency: currency,
+          deltaCurrencyAmount,
+          idrPerUsd,
+          note: reason,
+          preferredCreditTarget: preferredTarget,
+          manualAdjustUserBalance,
+          refreshBalances
+        });
+        if (res.ok) {
+          setBalanceTick(t => t + 1);
+        }
+        return {
+          ok: Boolean(res.ok),
+          primaryTarget: res.primaryTarget || null,
+          deltas: res.deltas || []
+        };
+      } catch (err) {
+        console.warn('Le Rocky balance update warning:', err);
+        return { ok: false, primaryTarget: null, deltas: [] };
+      }
     },
     [activeAccount?.address, idrPerUsd, manualAdjustUserBalance, refreshBalances]
   );
@@ -704,6 +713,8 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
           `Le Rocky Spin (${featureToUse})`
         );
         if (currencyMode !== 'DEMO' && (!stakedRes.ok || stakedRes.deltas.length === 0)) {
+          isSpinningRef.current = false;
+          setIsSpinning(false);
           showToast({
             type: 'error',
             title: isId ? 'Gagal Memotong Saldo' : 'Balance Debit Failed',
@@ -711,7 +722,7 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
               ? 'Saldo tidak mencukupi atau gagal diperbarui. Silakan coba lagi.'
               : 'Insufficient balance or debit failed. Please try again.'
           });
-          return;
+          return null;
         }
         stakedTarget = stakedRes.primaryTarget;
         stakedDeltas = stakedRes.deltas;

@@ -700,12 +700,12 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
       delta: number,
       note: string,
       preferredTarget?: AppliedAssetTarget | null
-    ): Promise<{ primaryTarget: AppliedAssetTarget | null; deltas: AppliedAssetDeltaItem[] }> => {
+    ): Promise<{ ok: boolean; primaryTarget: AppliedAssetTarget | null; deltas: AppliedAssetDeltaItem[] }> => {
       if (mode === 'DEMO') {
         setDemoBalanceIdr(prev => Math.max(0, Math.round(prev + delta)));
-        return { primaryTarget: null, deltas: [] };
+        return { ok: true, primaryTarget: null, deltas: [] };
       }
-      if (!activeAccount?.address) return { primaryTarget: null, deltas: [] };
+      if (!activeAccount?.address) return { ok: false, primaryTarget: null, deltas: [] };
       try {
         const res = await applyMultiChainGameDelta({
           address: activeAccount.address,
@@ -720,10 +720,10 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
           preferredCreditTarget: preferredTarget
         });
         setBalanceTick(v => v + 1);
-        return { primaryTarget: res.primaryTarget, deltas: res.deltas || [] };
+        return { ok: Boolean(res.ok), primaryTarget: res.primaryTarget, deltas: res.deltas || [] };
       } catch (err) {
         console.warn('Chicken balance update warning:', err);
-        return { primaryTarget: null, deltas: [] };
+        return { ok: false, primaryTarget: null, deltas: [] };
       }
     },
     [activeAccount?.address, idrPerUsd, manualAdjustUserBalance, refreshBalances]

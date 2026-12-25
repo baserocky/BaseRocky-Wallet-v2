@@ -24,8 +24,9 @@ import {
   Wallet,
   Globe
 } from 'lucide-react';
-import { StockAsset, NetworkId } from '../types';
+import { StockAsset, NetworkId, FuturesPosition } from '../types';
 import { StockLogo } from './StockLogo';
+import { StockPnlBannerModal } from './StockPnlBannerModal';
 import { PriceChart } from './PriceChart';
 import { StockOrderBook } from './StockOrderBook';
 import { ChartTimeframeModal } from './ChartTimeframeModal';
@@ -80,6 +81,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
     futuresPositions,
     openFuturesPosition,
     closeFuturesPosition,
+    updatePositionTpSl,
     formatCurrency,
     qrisConfig,
     showToast,
@@ -106,6 +108,14 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
     initialStock.region === 'indonesia' || initialStock.exchange === 'IDX' ? '100000' : '50'
   );
   const [leverage, setLeverage] = useState<number>(10);
+  const [enableOrderTpSl, setEnableOrderTpSl] = useState<boolean>(false);
+  const [orderTpInput, setOrderTpInput] = useState<string>('');
+  const [orderSlInput, setOrderSlInput] = useState<string>('');
+  const [editingTpSlPos, setEditingTpSlPos] = useState<FuturesPosition | null>(null);
+  const [editTpInput, setEditTpInput] = useState<string>('');
+  const [editSlInput, setEditSlInput] = useState<string>('');
+  const [isSavingTpSl, setIsSavingTpSl] = useState<boolean>(false);
+  const [pnlBannerState, setPnlBannerState] = useState<{ position: FuturesPosition; isPreview: boolean } | null>(null);
   const [isSubmittingTrade, setIsSubmittingTrade] = useState(false);
   const [closingPosId, setClosingPosId] = useState<string | null>(null);
   const [balTick, setBalTick] = useState(0);
@@ -119,15 +129,24 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
 
   useEffect(() => {
     const onBal = () => setBalTick(v => v + 1);
+    const onPosClosed = (e: any) => {
+      const closedPos: FuturesPosition | undefined = e?.detail?.position;
+      if (!closedPos) return;
+      if ((closedPos.baseSymbol || '').toUpperCase() === currentStock.symbol.toUpperCase()) {
+        setPnlBannerState({ position: closedPos, isPreview: false });
+      }
+    };
     window.addEventListener('baserocky_balances_updated', onBal);
     window.addEventListener(OFFCHAIN_IDR_UPDATED_EVENT, onBal);
     window.addEventListener('storage', onBal);
+    window.addEventListener('baserocky-position-closed', onPosClosed);
     return () => {
       window.removeEventListener('baserocky_balances_updated', onBal);
       window.removeEventListener(OFFCHAIN_IDR_UPDATED_EVENT, onBal);
       window.removeEventListener('storage', onBal);
+      window.removeEventListener('baserocky-position-closed', onPosClosed);
     };
-  }, []);
+  }, [currentStock.symbol]);
 
   const walletAddressKey = activeAccount?.address || activeAccountId || '';
   const liveRateIdr = qrisConfig?.exchangeRateIdrPerUsd || getStockMarketUsdIdrRate() || 16250;
@@ -396,7 +415,14 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
     setClosingPosId(posId);
     NativeBridge.hapticFeedback('medium');
     try {
-      await closeFuturesPosition(posId, closeMarkPrice && closeMarkPrice > 0 ? closeMarkPrice : activeDisplayPriceUsd);
+      const safeClosePrice = closeMarkPrice && Number.isFinite(closeMarkPrice) && closeMarkPrice > 0
+        ? closeMarkPrice
+        : activeDisplayPriceUsd;
+      // Explicitly pass forceLiquidation = false so manual close never triggers phantom liquidation
+      const result = await closeFuturesPosition(posId, safeClosePrice, false);
+      if (result?.position) {
+        setPnlBannerState({ position: result.position, isPreview: false });
+      }
     } catch (err: any) {
       showToast({
         type: 'error',
@@ -405,6 +431,70 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
       });
     } finally {
       setClosingPosId(null);
+    }
+  };
+
+  const handleOpenEditTpSl = (pos: FuturesPosition) => {
+    NativeBridge.hapticFeedback('light');
+    setEditingTpSlPos(pos);
+    setEditTpInput(pos.takeProfitPrice && pos.takeProfitPrice > 0 ? String(pos.takeProfitPrice) : '');
+    setEditSlInput(pos.stopLossPrice && pos.stopLossPrice > 0 ? String(pos.stopLossPrice) : '');
+  };
+
+  const handleSaveEditTpSl = async () => {
+    if (!editingTpSlPos) return;
+    const entry = editingTpSlPos.entryPrice;
+    const isLong = editingTpSlPos.side === 'long';
+    const parsedTp = editTpInput.trim() ? parseFloat(editTpInput) : undefined;
+    const parsedSl = editSlInput.trim() ? parseFloat(editSlInput) : undefined;
+
+    if (parsedTp !== undefined) {
+      if (!Number.isFinite(parsedTp) || parsedTp <= 0) {
+        showToast({ type: 'error', title: isId ? 'TP Tidak Valid' : 'Invalid TP', message: isId ? 'Masukkan harga Take Profit yang valid.' : 'Enter a valid Take Profit price.' });
+        return;
+      }
+      if ((isLong && parsedTp <= entry) || (!isLong && parsedTp >= entry)) {
+        showToast({
+          type: 'error',
+          title: isId ? 'Arah Take Profit Salah' : 'Invalid TP Direction',
+          message: isLong
+            ? (isId ? `Untuk LONG, TP harus di atas harga entry ($${formatStockUsd(entry)}).` : `For LONG, TP must be above entry ($${formatStockUsd(entry)}).`)
+            : (isId ? `Untuk SHORT, TP harus di bawah harga entry ($${formatStockUsd(entry)}).` : `For SHORT, TP must be below entry ($${formatStockUsd(entry)}).`)
+        });
+        return;
+      }
+    }
+
+    if (parsedSl !== undefined) {
+      if (!Number.isFinite(parsedSl) || parsedSl <= 0) {
+        showToast({ type: 'error', title: isId ? 'SL Tidak Valid' : 'Invalid SL', message: isId ? 'Masukkan harga Stop Loss yang valid.' : 'Enter a valid Stop Loss price.' });
+        return;
+      }
+      if ((isLong && parsedSl >= entry) || (!isLong && parsedSl <= entry)) {
+        showToast({
+          type: 'error',
+          title: isId ? 'Arah Stop Loss Salah' : 'Invalid SL Direction',
+          message: isLong
+            ? (isId ? `Untuk LONG, SL harus di bawah harga entry ($${formatStockUsd(entry)}).` : `For LONG, SL must be below entry ($${formatStockUsd(entry)}).`)
+            : (isId ? `Untuk SHORT, SL harus di atas harga entry ($${formatStockUsd(entry)}).` : `For SHORT, SL must be above entry ($${formatStockUsd(entry)}).`)
+        });
+        return;
+      }
+    }
+
+    setIsSavingTpSl(true);
+    try {
+      await updatePositionTpSl(editingTpSlPos.id, parsedTp, parsedSl);
+      NativeBridge.hapticFeedback('success');
+      setEditingTpSlPos(null);
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: isId ? 'Gagal Menyimpan TP/SL' : 'Failed to Save TP/SL',
+        message: err?.message || String(err)
+      });
+    } finally {
+      setIsSavingTpSl(false);
     }
   };
 
@@ -442,6 +532,41 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
     }
 
     const marginUsdFinal = fundingMode === 'IDR' ? amountNum / rateIdr : amountNum;
+    const entryRef = tradeMode === 'perps' ? livePerpsMarkPrice : currentStock.priceUsd;
+    const isLongSide = tradeSide === 'buy';
+    let parsedTp: number | undefined = undefined;
+    let parsedSl: number | undefined = undefined;
+
+    if (enableOrderTpSl) {
+      if (orderTpInput.trim()) {
+        const tpVal = parseFloat(orderTpInput);
+        if (!Number.isFinite(tpVal) || tpVal <= 0 || (isLongSide && tpVal <= entryRef) || (!isLongSide && tpVal >= entryRef)) {
+          showToast({
+            type: 'error',
+            title: isId ? 'Take Profit Tidak Valid' : 'Invalid Take Profit',
+            message: isLongSide
+              ? (isId ? `Untuk LONG, TP harus lebih tinggi dari $${formatStockUsd(entryRef)}.` : `For LONG, TP must be above $${formatStockUsd(entryRef)}.`)
+              : (isId ? `Untuk SHORT, TP harus lebih rendah dari $${formatStockUsd(entryRef)}.` : `For SHORT, TP must be below $${formatStockUsd(entryRef)}.`)
+          });
+          return;
+        }
+        parsedTp = tpVal;
+      }
+      if (orderSlInput.trim()) {
+        const slVal = parseFloat(orderSlInput);
+        if (!Number.isFinite(slVal) || slVal <= 0 || (isLongSide && slVal >= entryRef) || (!isLongSide && slVal <= entryRef)) {
+          showToast({
+            type: 'error',
+            title: isId ? 'Stop Loss Tidak Valid' : 'Invalid Stop Loss',
+            message: isLongSide
+              ? (isId ? `Untuk LONG, SL harus lebih rendah dari $${formatStockUsd(entryRef)}.` : `For LONG, SL must be below $${formatStockUsd(entryRef)}.`)
+              : (isId ? `Untuk SHORT, SL harus lebih tinggi dari $${formatStockUsd(entryRef)}.` : `For SHORT, SL must be above $${formatStockUsd(entryRef)}.`)
+          });
+          return;
+        }
+        parsedSl = slVal;
+      }
+    }
 
     setIsSubmittingTrade(true);
     NativeBridge.hapticFeedback('medium');
@@ -450,17 +575,21 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
       await openFuturesPosition({
         symbol: `${currentStock.symbol}/USDT`,
         baseSymbol: currentStock.symbol,
-        side: tradeSide === 'buy' ? 'long' : 'short',
+        side: isLongSide ? 'long' : 'short',
         leverage: effLeverage,
         marginUsd: marginUsdFinal,
         collateralSymbol: fundingMode === 'IDR' ? 'IDR' : 'USDT',
         fundingMode,
-        customEntryPrice: tradeMode === 'perps' ? livePerpsMarkPrice : currentStock.priceUsd,
+        customEntryPrice: entryRef,
+        takeProfitPrice: parsedTp,
+        stopLossPrice: parsedSl,
         customTradingFeePercent: stockAdminCfg.tradingFeePercent,
         customMaxLeverage: stockAdminCfg.maxLeverage
       });
 
       NativeBridge.hapticFeedback('success');
+      setOrderTpInput('');
+      setOrderSlInput('');
       setIsTradeDrawerOpen(false);
     } catch (err: any) {
       showToast({
@@ -1067,14 +1196,31 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
                             </span>
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          disabled={closingPosId === pos.id}
-                          onClick={() => handleCloseActivePosition(pos.id, liveMarkPrice)}
-                          className="px-3 py-1.5 rounded-lg bg-[#1d2c42] hover:bg-[#ff3b69] text-[10px] font-bold text-white transition-all shrink-0 cursor-pointer"
-                        >
-                          {closingPosId === pos.id ? '...' : (isId ? 'Tutup' : 'Close')}
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setPnlBannerState({ position: { ...pos, markPrice: liveMarkPrice, pnlUsd, pnlPercent: pnlPct }, isPreview: true })}
+                            className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-200 transition-colors cursor-pointer"
+                            title={isId ? 'Lihat & Bagikan Banner PnL' : 'View & Share PnL Banner'}
+                          >
+                            <Share2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditTpSl(pos)}
+                            className="px-2 py-1.5 rounded-lg bg-[#162336] hover:bg-cyan-600/30 border border-cyan-500/30 text-[10px] font-bold text-cyan-200 transition-all cursor-pointer whitespace-nowrap"
+                          >
+                            TP/SL
+                          </button>
+                          <button
+                            type="button"
+                            disabled={closingPosId === pos.id}
+                            onClick={() => handleCloseActivePosition(pos.id, liveMarkPrice)}
+                            className="px-2.5 py-1.5 rounded-lg bg-[#1d2c42] hover:bg-[#ff3b69] text-[10px] font-bold text-white transition-all shrink-0 cursor-pointer"
+                          >
+                            {closingPosId === pos.id ? '...' : (isId ? 'Tutup' : 'Close')}
+                          </button>
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-3 gap-1.5 pt-1.5 border-t border-white/10 text-[10px] font-mono tabular-nums">
@@ -1090,6 +1236,31 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
                           <div className="text-[9px] text-amber-400">Liq</div>
                           <div className="text-amber-300 font-bold truncate">{fmtPrice(pos.liquidationPrice)}</div>
                         </div>
+                      </div>
+
+                      {/* TP / SL Status Row */}
+                      <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/5 text-[10px] font-mono">
+                        <div className="flex items-center gap-3 min-w-0 truncate">
+                          <span className="text-slate-400">
+                            TP:{' '}
+                            <strong className={pos.takeProfitPrice ? 'text-[#00d182]' : 'text-slate-500'}>
+                              {pos.takeProfitPrice ? fmtPrice(pos.takeProfitPrice) : '--'}
+                            </strong>
+                          </span>
+                          <span className="text-slate-400">
+                            SL:{' '}
+                            <strong className={pos.stopLossPrice ? 'text-[#ff5780]' : 'text-slate-500'}>
+                              {pos.stopLossPrice ? fmtPrice(pos.stopLossPrice) : '--'}
+                            </strong>
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditTpSl(pos)}
+                          className="text-[9px] font-sans font-semibold text-cyan-300 hover:text-white shrink-0 cursor-pointer"
+                        >
+                          {pos.takeProfitPrice || pos.stopLossPrice ? (isId ? 'Ubah' : 'Edit') : (isId ? '+ Atur' : '+ Set')}
+                        </button>
                       </div>
                     </div>
                   );
@@ -1337,6 +1508,125 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
               </div>
             </div>
 
+            {/* Optional Market TP / SL Section */}
+            <div className="p-3 bg-[#111823] border border-[#1a2738] rounded-2xl space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#00d182]" />
+                  <span className="text-xs font-bold text-slate-200">
+                    {isId ? 'Take Profit / Stop Loss (TP/SL)' : 'Take Profit / Stop Loss (TP/SL)'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEnableOrderTpSl(prev => !prev)}
+                  className={`w-10 h-5 rounded-full transition-colors p-0.5 cursor-pointer ${
+                    enableOrderTpSl ? 'bg-[#00d182]' : 'bg-neutral-700'
+                  }`}
+                >
+                  <div className={`w-4 h-4 rounded-full bg-white transition-transform ${enableOrderTpSl ? 'translate-x-5' : 'translate-x-0'}`} />
+                </button>
+              </div>
+
+              {enableOrderTpSl && (() => {
+                const refP = activeDisplayPriceUsd > 0 ? activeDisplayPriceUsd : currentStock.priceUsd;
+                const isLong = tradeSide === 'buy';
+                const applyRoiPreset = (roiPct: number, target: 'tp' | 'sl') => {
+                  if (!refP || refP <= 0) return;
+                  const movePct = (roiPct / Math.max(1, effLeverage)) / 100;
+                  const priceVal = isLong
+                    ? (target === 'tp' ? refP * (1 + movePct) : refP * (1 - movePct))
+                    : (target === 'tp' ? refP * (1 - movePct) : refP * (1 + movePct));
+                  const prec = priceVal < 1 ? 5 : 3;
+                  const str = Math.max(0.0001, priceVal).toFixed(prec);
+                  if (target === 'tp') setOrderTpInput(str);
+                  else setOrderSlInput(str);
+                };
+                const tpNum = parseFloat(orderTpInput);
+                const slNum = parseFloat(orderSlInput);
+                const estTpUsd = Number.isFinite(tpNum) && tpNum > 0 && refP > 0
+                  ? ((isLong ? tpNum - refP : refP - tpNum) / refP) * orderNotionalUsd
+                  : null;
+                const estSlUsd = Number.isFinite(slNum) && slNum > 0 && refP > 0
+                  ? ((isLong ? slNum - refP : refP - slNum) / refP) * orderNotionalUsd
+                  : null;
+
+                return (
+                  <div className="space-y-2.5 pt-1 border-t border-white/10">
+                    {/* Take Profit */}
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className="text-[#00d182] font-bold">Take Profit (USD)</span>
+                        {estTpUsd !== null && orderNotionalUsd > 0 && (
+                          <span className="font-mono text-emerald-300">
+                            {estTpUsd >= 0 ? '+' : ''}
+                            {fundingMode === 'IDR'
+                              ? `Rp ${Math.round(estTpUsd * rateIdr).toLocaleString('id-ID')}`
+                              : `$${estTpUsd.toFixed(2)}`}
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="number"
+                        step="any"
+                        value={orderTpInput}
+                        onChange={e => setOrderTpInput(e.target.value)}
+                        placeholder={isLong ? `> $${formatStockUsd(refP)}` : `< $${formatStockUsd(refP)}`}
+                        className="w-full bg-[#0b1119] border border-[#00d182]/35 rounded-xl py-2 px-3 text-white font-mono text-xs focus:outline-none focus:border-[#00d182]"
+                      />
+                      <div className="grid grid-cols-4 gap-1">
+                        {[25, 50, 100, 200].map(pct => (
+                          <button
+                            key={`tp-${pct}`}
+                            type="button"
+                            onClick={() => applyRoiPreset(pct, 'tp')}
+                            className="py-1 rounded-lg bg-[#00d182]/10 hover:bg-[#00d182]/25 text-[#00d182] font-mono text-[9px] font-bold cursor-pointer"
+                          >
+                            +{pct}%
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Stop Loss */}
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className="text-[#ff5780] font-bold">Stop Loss (USD)</span>
+                        {estSlUsd !== null && orderNotionalUsd > 0 && (
+                          <span className="font-mono text-rose-300">
+                            {estSlUsd >= 0 ? '+' : ''}
+                            {fundingMode === 'IDR'
+                              ? `Rp ${Math.round(estSlUsd * rateIdr).toLocaleString('id-ID')}`
+                              : `$${estSlUsd.toFixed(2)}`}
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="number"
+                        step="any"
+                        value={orderSlInput}
+                        onChange={e => setOrderSlInput(e.target.value)}
+                        placeholder={isLong ? `< $${formatStockUsd(refP)}` : `> $${formatStockUsd(refP)}`}
+                        className="w-full bg-[#0b1119] border border-[#ff3b69]/35 rounded-xl py-2 px-3 text-white font-mono text-xs focus:outline-none focus:border-[#ff3b69]"
+                      />
+                      <div className="grid grid-cols-4 gap-1">
+                        {[10, 25, 50, 75].map(pct => (
+                          <button
+                            key={`sl-${pct}`}
+                            type="button"
+                            onClick={() => applyRoiPreset(pct, 'sl')}
+                            className="py-1 rounded-lg bg-[#ff3b69]/10 hover:bg-[#ff3b69]/25 text-[#ff6d91] font-mono text-[9px] font-bold cursor-pointer"
+                          >
+                            -{pct}%
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+
             {/* Estimated Notional & Fee Details */}
             <div className="p-3 bg-[#111823] border border-[#1a2738] rounded-2xl space-y-1.5 text-xs font-mono">
               <div className="flex justify-between text-slate-400 text-[11px]">
@@ -1417,6 +1707,160 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
         initialMarketType="stock"
         initialSymbol={currentStock.symbol}
         initialPairSymbol={currentStock.symbol}
+      />
+
+      {/* 10. EDIT ACTIVE POSITION TP / SL SHEET */}
+      {editingTpSlPos && (() => {
+        const refEntry = editingTpSlPos.entryPrice;
+        const isLong = editingTpSlPos.side === 'long';
+        const isPosIdr = editingTpSlPos.fundingMode === 'IDR' || (editingTpSlPos.collateralTokenSymbol || '').toUpperCase() === 'IDR';
+        const applyEditPreset = (roiPct: number, target: 'tp' | 'sl') => {
+          if (!refEntry || refEntry <= 0) return;
+          const movePct = (roiPct / Math.max(1, editingTpSlPos.leverage)) / 100;
+          const val = isLong
+            ? (target === 'tp' ? refEntry * (1 + movePct) : refEntry * (1 - movePct))
+            : (target === 'tp' ? refEntry * (1 - movePct) : refEntry * (1 + movePct));
+          const str = Math.max(0.0001, val).toFixed(val < 1 ? 5 : 3);
+          if (target === 'tp') setEditTpInput(str);
+          else setEditSlInput(str);
+        };
+        const tpNum = parseFloat(editTpInput);
+        const slNum = parseFloat(editSlInput);
+        const notional = editingTpSlPos.marginUsd * editingTpSlPos.leverage;
+        const estTpUsd = Number.isFinite(tpNum) && tpNum > 0 && refEntry > 0
+          ? ((isLong ? tpNum - refEntry : refEntry - tpNum) / refEntry) * notional
+          : null;
+        const estSlUsd = Number.isFinite(slNum) && slNum > 0 && refEntry > 0
+          ? ((isLong ? slNum - refEntry : refEntry - slNum) / refEntry) * notional
+          : null;
+
+        return (
+          <div className="fixed inset-0 z-[65] bg-black/80 backdrop-blur-sm flex items-end justify-center animate-fade-in" onClick={() => setEditingTpSlPos(null)}>
+            <div className="w-full max-w-md bg-[#0b121e] border-t border-[#1e2f45] rounded-t-3xl p-5 space-y-4 animate-slide-up" onClick={e => e.stopPropagation()}>
+              <div className="w-12 h-1 bg-neutral-700 rounded-full mx-auto -mt-1" />
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-extrabold text-white">
+                    {isId ? `Atur TP / SL • ${editingTpSlPos.baseSymbol}` : `Set TP / SL • ${editingTpSlPos.baseSymbol}`}
+                  </h3>
+                  <p className="text-[10px] font-mono text-slate-400">
+                    {editingTpSlPos.side.toUpperCase()} {editingTpSlPos.leverage}x · Entry ${formatStockUsd(refEntry)} · Liq ${formatStockUsd(editingTpSlPos.liquidationPrice)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingTpSlPos(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-neutral-800"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[#00d182] font-bold">Take Profit (USD)</span>
+                    {estTpUsd !== null && (
+                      <span className="font-mono text-[11px] text-emerald-300">
+                        {estTpUsd >= 0 ? '+' : ''}
+                        {isPosIdr
+                          ? `Rp ${Math.round(estTpUsd * rateIdr).toLocaleString('id-ID')}`
+                          : `$${estTpUsd.toFixed(2)}`}
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    type="number"
+                    step="any"
+                    value={editTpInput}
+                    onChange={e => setEditTpInput(e.target.value)}
+                    placeholder={isLong ? `> $${formatStockUsd(refEntry)}` : `< $${formatStockUsd(refEntry)}`}
+                    className="w-full bg-[#131d2a] border border-[#00d182]/40 rounded-xl py-2.5 px-3 text-white font-mono text-sm focus:outline-none focus:border-[#00d182]"
+                  />
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[25, 50, 100, 200].map(pct => (
+                      <button
+                        key={`edit-tp-${pct}`}
+                        type="button"
+                        onClick={() => applyEditPreset(pct, 'tp')}
+                        className="py-1 rounded-lg bg-[#00d182]/12 hover:bg-[#00d182]/25 text-[#00d182] font-mono text-[10px] font-bold cursor-pointer"
+                      >
+                        +{pct}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[#ff5780] font-bold">Stop Loss (USD)</span>
+                    {estSlUsd !== null && (
+                      <span className="font-mono text-[11px] text-rose-300">
+                        {estSlUsd >= 0 ? '+' : ''}
+                        {isPosIdr
+                          ? `Rp ${Math.round(estSlUsd * rateIdr).toLocaleString('id-ID')}`
+                          : `$${estSlUsd.toFixed(2)}`}
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    type="number"
+                    step="any"
+                    value={editSlInput}
+                    onChange={e => setEditSlInput(e.target.value)}
+                    placeholder={isLong ? `< $${formatStockUsd(refEntry)}` : `> $${formatStockUsd(refEntry)}`}
+                    className="w-full bg-[#131d2a] border border-[#ff3b69]/40 rounded-xl py-2.5 px-3 text-white font-mono text-sm focus:outline-none focus:border-[#ff3b69]"
+                  />
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[10, 25, 50, 75].map(pct => (
+                      <button
+                        key={`edit-sl-${pct}`}
+                        type="button"
+                        onClick={() => applyEditPreset(pct, 'sl')}
+                        className="py-1 rounded-lg bg-[#ff3b69]/12 hover:bg-[#ff3b69]/25 text-[#ff6d91] font-mono text-[10px] font-bold cursor-pointer"
+                      >
+                        -{pct}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditTpInput('');
+                    setEditSlInput('');
+                  }}
+                  className="py-3 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-slate-200 text-xs font-bold cursor-pointer"
+                >
+                  {isId ? 'Hapus TP/SL' : 'Clear TP/SL'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isSavingTpSl}
+                  onClick={handleSaveEditTpSl}
+                  className="py-3 rounded-xl bg-[#00f0ff] hover:bg-[#00d5e6] text-black text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                >
+                  {isSavingTpSl ? (isId ? 'Menyimpan...' : 'Saving...') : (isId ? 'Simpan TP/SL' : 'Save TP/SL')}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* 11. PROFIT / LOSS SHIBA MASCOT TRADE BANNER */}
+      <StockPnlBannerModal
+        isOpen={Boolean(pnlBannerState)}
+        onClose={() => setPnlBannerState(null)}
+        position={pnlBannerState?.position || null}
+        stockName={currentStock.name}
+        rateIdr={rateIdr}
+        isIdxStock={isIdxStock}
+        isId={isId}
+        isPreview={pnlBannerState?.isPreview}
       />
     </div>
   );

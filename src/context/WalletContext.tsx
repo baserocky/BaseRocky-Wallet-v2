@@ -2107,6 +2107,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const interval = setInterval(() => {
       const now = Date.now();
+      // Do NOT tick or auto-liquidate while tab/app is hidden or during foreground resume hold window
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (now < executionHoldUntilRef.current) return;
+
       const latestPositions = futuresPositionsRef.current || [];
       const openStocks = latestPositions.filter(
         p => p.status === 'open' && Boolean(getStockBySymbol((p.baseSymbol || '').toUpperCase().trim()))
@@ -2182,16 +2186,20 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const nextMark = computedMarkByPos.get(pos.id);
           if (!nextMark || nextMark <= 0 || nextMark === pos.markPrice) return pos;
           changed = true;
-          const contractQty = pos.contractQuantity > 0
-            ? pos.contractQuantity
-            : (pos.entryPrice > 0 ? (pos.marginUsd * pos.leverage) / pos.entryPrice : 0);
+          const safeEntry = pos.entryPrice > 0 ? pos.entryPrice : nextMark;
+          const expectedQty = safeEntry > 0 ? (pos.marginUsd * Math.max(1, pos.leverage)) / safeEntry : 0;
+          const rawQty = Number(pos.contractQuantity) || 0;
+          const contractQty = expectedQty > 0 && (rawQty <= 0 || rawQty > expectedQty * 1.08 || rawQty < expectedQty * 0.92)
+            ? expectedQty
+            : (rawQty > 0 ? rawQty : expectedQty);
           const priceDiff = pos.side === 'long'
-            ? (nextMark - pos.entryPrice)
-            : (pos.entryPrice - nextMark);
+            ? (nextMark - safeEntry)
+            : (safeEntry - nextMark);
           const pnlUsd = Number((priceDiff * contractQty).toFixed(4));
           const pnlPercent = pos.marginUsd > 0 ? Number(((pnlUsd / pos.marginUsd) * 100).toFixed(2)) : 0;
           return {
             ...pos,
+            contractQuantity: contractQty,
             markPrice: nextMark,
             pnlUsd,
             pnlPercent
@@ -2211,7 +2219,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (autoClosingIdsRef.current.has(pos.id) || closingInFlightRef.current.has(pos.id)) return;
         const mark = computedMarkByPos.get(pos.id);
         if (!mark || mark <= 0 || !pos.entryPrice || pos.entryPrice <= 0) return;
-        if (now - Number(pos.openedAt || 0) < 3000) return;
+        if (now - Number(pos.openedAt || 0) < 4000) return;
+
+        // Also wait for fresh stock quote after foreground resume before auto-liquidating unlocked stocks
+        const cleanSym = (pos.baseSymbol || '').toUpperCase().trim();
+        const isLockedStock = isTokenPriceLocked(cleanSym);
+        if (!isLockedStock && now - lastResumeAtRef.current < 5000) {
+          return;
+        }
 
         const safeLiqPrice = (
           pos.liquidationPrice > 0 &&
@@ -2221,16 +2236,31 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ? pos.liquidationPrice
           : calculateSafeLiquidationPrice(pos.entryPrice, pos.side, pos.leverage, safeMmPercent);
 
-        const contractQty = pos.contractQuantity > 0
-          ? pos.contractQuantity
-          : (pos.marginUsd * pos.leverage) / pos.entryPrice;
+        const expectedQty = (pos.marginUsd * Math.max(1, pos.leverage)) / pos.entryPrice;
+        const rawQty = Number(pos.contractQuantity) || 0;
+        const contractQty = expectedQty > 0 && (rawQty <= 0 || rawQty > expectedQty * 1.08 || rawQty < expectedQty * 0.92)
+          ? expectedQty
+          : (rawQty > 0 ? rawQty : expectedQty);
         const livePnl = (pos.side === 'long' ? mark - pos.entryPrice : pos.entryPrice - mark) * contractQty;
-        const isEquityDepleted = (pos.marginUsd + livePnl) <= (pos.marginUsd * 0.05);
+        const isEquityDepleted = (pos.marginUsd + livePnl) <= Math.max(0.01, pos.marginUsd * 0.03);
         const hitLiq = pos.side === 'long'
           ? (safeLiqPrice > 0 && safeLiqPrice < pos.entryPrice && mark <= safeLiqPrice)
           : (safeLiqPrice > pos.entryPrice && mark >= safeLiqPrice);
 
         if (hitLiq || isEquityDepleted) {
+          // Require 2-tick confirmation (>=1.8s apart) before auto-liquidating unlocked stocks
+          if (!isLockedStock) {
+            const pending = pendingLiqConfirmRef.current.get(pos.id);
+            if (!pending) {
+              pendingLiqConfirmRef.current.set(pos.id, { firstAt: now, firstPrice: mark });
+              return;
+            }
+            if (now - pending.firstAt < 1800) {
+              return;
+            }
+          }
+
+          pendingLiqConfirmRef.current.delete(pos.id);
           autoClosingIdsRef.current.add(pos.id);
           liqWarningSentRef.current.delete(pos.id);
           closeFuturesPositionRef.current?.(pos.id, mark, true)?.catch(() => {
@@ -2238,9 +2268,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           });
           return;
         }
+        pendingLiqConfirmRef.current.delete(pos.id);
 
         if (pos.takeProfitPrice && pos.takeProfitPrice > 0) {
-          const isTp = pos.side === 'long' ? mark >= pos.takeProfitPrice : mark <= pos.takeProfitPrice;
+          const isTp = pos.side === 'long'
+            ? (pos.takeProfitPrice > pos.entryPrice && mark >= pos.takeProfitPrice)
+            : (pos.takeProfitPrice < pos.entryPrice && mark <= pos.takeProfitPrice);
           if (isTp) {
             autoClosingIdsRef.current.add(pos.id);
             closeFuturesPositionRef.current?.(pos.id, mark, false)?.catch(() => {
@@ -2251,7 +2284,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
 
         if (pos.stopLossPrice && pos.stopLossPrice > 0) {
-          const isSl = pos.side === 'long' ? mark <= pos.stopLossPrice : mark >= pos.stopLossPrice;
+          const isSl = pos.side === 'long'
+            ? (pos.stopLossPrice < pos.entryPrice && mark <= pos.stopLossPrice)
+            : (pos.stopLossPrice > pos.entryPrice && mark >= pos.stopLossPrice);
           if (isSl) {
             autoClosingIdsRef.current.add(pos.id);
             closeFuturesPositionRef.current?.(pos.id, mark, false)?.catch(() => {
@@ -2381,8 +2416,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (now - lastResumeSyncAt < 800) return;
       lastResumeSyncAt = now;
       lastResumeAtRef.current = now;
-      executionHoldUntilRef.current = now + 3500;
+      executionHoldUntilRef.current = now + 4500;
       pendingLiqConfirmRef.current.clear();
+      // Reset stale stock perps mark anchor so resume never jumps from old pre-sleep quote into phantom liquidation
+      lastRealStockQuoteRef.current.clear();
 
       void syncServerPriceOverrides();
       void Promise.allSettled([
@@ -11077,13 +11114,17 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       const safeEntryPrice = Number.isFinite(pos.entryPrice) && pos.entryPrice > 0 ? pos.entryPrice : closePrice;
       const safeMarginUsd = Number.isFinite(pos.marginUsd) && pos.marginUsd > 0 ? pos.marginUsd : 0;
-      const safeLeverage = Number.isFinite(pos.leverage) && pos.leverage > 0 ? pos.leverage : 1;
-      const safeNotionalUsd = Number.isFinite(pos.notionalSizeUsd) && pos.notionalSizeUsd > 0
-        ? pos.notionalSizeUsd
-        : (safeMarginUsd * safeLeverage);
-      const safeContractQty = Number.isFinite(pos.contractQuantity) && pos.contractQuantity > 0
-        ? pos.contractQuantity
-        : (safeEntryPrice > 0 ? safeNotionalUsd / safeEntryPrice : 0);
+      const safeLeverage = Number.isFinite(pos.leverage) && pos.leverage >= 1 ? pos.leverage : 1;
+      const expectedNotionalUsd = safeMarginUsd * safeLeverage;
+      const rawNotionalUsd = Number(pos.notionalSizeUsd) || 0;
+      const safeNotionalUsd = expectedNotionalUsd > 0 && (rawNotionalUsd <= 0 || rawNotionalUsd > expectedNotionalUsd * 1.1 || rawNotionalUsd < expectedNotionalUsd * 0.9)
+        ? expectedNotionalUsd
+        : (rawNotionalUsd > 0 ? rawNotionalUsd : expectedNotionalUsd);
+      const expectedContractQty = safeEntryPrice > 0 ? safeNotionalUsd / safeEntryPrice : 0;
+      const rawContractQty = Number(pos.contractQuantity) || 0;
+      const safeContractQty = expectedContractQty > 0 && (rawContractQty <= 0 || rawContractQty > expectedContractQty * 1.08 || rawContractQty < expectedContractQty * 0.92)
+        ? expectedContractQty
+        : (rawContractQty > 0 ? rawContractQty : expectedContractQty);
 
       // Calculate realized PnL
       const priceDiff = pos.side === 'long'
@@ -11098,8 +11139,24 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       // Net returned margin to user wallet: margin + PnL - closeFee
       const computedReturned = Math.max(0, Number((safeMarginUsd + rawRealizedPnlUsd - closeFeeUsd).toFixed(4)));
 
-      // Check if position was liquidated (hit liquidation boundary OR total loss of margin)
-      const isLiquidated = Boolean(forceLiquidation) || computedReturned <= 0;
+      // Strict Liquidation Guard: verify close price actually hit directional liquidation boundary OR margin truly depleted
+      // Prevents phantom liquidation on profitable / small-drawdown manual closes or stale resume races!
+      const safeLiqPrice = (
+        Number.isFinite(pos.liquidationPrice) &&
+        pos.liquidationPrice > 0 &&
+        ((pos.side === 'long' && pos.liquidationPrice < safeEntryPrice) ||
+         (pos.side === 'short' && pos.liquidationPrice > safeEntryPrice))
+      )
+        ? pos.liquidationPrice
+        : calculateSafeLiquidationPrice(safeEntryPrice, pos.side, safeLeverage, futuresConfig.maintenanceMarginPercent);
+
+      const actuallyHitLiqBoundary = pos.side === 'long'
+        ? (safeLiqPrice > 0 && safeLiqPrice < safeEntryPrice && closePrice <= safeLiqPrice)
+        : (safeLiqPrice > safeEntryPrice && closePrice >= safeLiqPrice);
+      const marginTrulyDepleted = safeMarginUsd > 0 && computedReturned <= Math.max(0.01, safeMarginUsd * 0.02);
+      const isLiquidated =
+        marginTrulyDepleted ||
+        (Boolean(forceLiquidation) && (actuallyHitLiqBoundary || computedReturned <= safeMarginUsd * 0.05));
       const returnedMarginUsd = isLiquidated ? 0 : computedReturned;
       const realizedPnlUsd = isLiquidated ? Math.min(rawRealizedPnlUsd, -safeMarginUsd) : rawRealizedPnlUsd;
 
@@ -11379,6 +11436,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!isLiquidated && realizedPnlUsd > 0) {
         confetti({ particleCount: 80, spread: 80, origin: { y: 0.5 } });
       }
+
+      try {
+        window.dispatchEvent(new CustomEvent('baserocky-position-closed', {
+          detail: { position: updatedPos, pnlUsd: realizedPnlUsd, returnedMarginUsd }
+        }));
+      } catch {}
 
       return { position: updatedPos, pnlUsd: realizedPnlUsd, returnedMarginUsd };
     } finally {

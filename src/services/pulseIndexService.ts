@@ -523,8 +523,8 @@ export const pulseIndexService = {
 
   async reportGameActivity(payload: {
     userAddress: string;
-    gameType: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | 'limbo' | 'chicken';
-    event: 'heartbeat' | 'bet_open' | 'bet_settle' | 'slot_spin' | 'keno_draw' | 'plinko_drop' | 'limbo_roll' | 'chicken_round' | 'idle';
+    gameType: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | 'limbo' | 'chicken' | 'hilo';
+    event: 'heartbeat' | 'bet_open' | 'bet_settle' | 'slot_spin' | 'keno_draw' | 'plinko_drop' | 'limbo_roll' | 'chicken_round' | 'hilo_round' | 'idle';
     activeBet?: PlayerActiveBetInfo | null;
     settledRound?: PlayerRecentRoundLog & {
       volumeIdr?: number;

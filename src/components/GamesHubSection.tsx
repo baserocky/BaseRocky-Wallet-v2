@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { NativeBridge } from '../services/nativeBridge';
-import { ChevronDown, CircleDot, Footprints, Grid3X3, Rocket, Sparkles, TrendingUp } from 'lucide-react';
+import { ChevronDown, CircleDot, Footprints, Grid3X3, Layers, Rocket, Sparkles, TrendingUp } from 'lucide-react';
 import pulseCoverImg from '../assets/images/stake_poster_pulse_1796388595006.jpg';
 import kenoCoverImg from '../assets/images/stake_poster_keno_1796388595008.jpg';
 import plinkoCoverImg from '../assets/images/stake_poster_plinko_1796388594204.jpg';
 import limboCoverImg from '../assets/images/stake_poster_limbo_1796388594388.jpg';
 import chickenCoverImg from '../assets/images/stake_poster_chicken_1796723342590.jpg';
 import leRockyPosterImg from '../assets/images/le_rocky_poster_1797488916883.jpg';
+import hiloCoverImg from '../assets/images/stake_poster_hilo_1798175285371.jpg';
 
 interface GamesHubSectionProps {
   isId: boolean;
@@ -17,13 +18,14 @@ interface GamesHubSectionProps {
   onOpenPlinko?: () => void;
   onOpenLimbo?: () => void;
   onOpenChicken?: () => void;
+  onOpenHiLo?: () => void;
 }
 
 type HubCategoryFilter = 'all' | 'instant' | 'multiplier';
 type HubSortOption = 'popular' | 'max_win' | 'az';
 
 interface HubGameEntry {
-  id: 'lerocky' | 'limbo' | 'pulse' | 'keno' | 'plinko' | 'chicken';
+  id: 'lerocky' | 'limbo' | 'pulse' | 'keno' | 'plinko' | 'chicken' | 'hilo';
   posterTitle: string;
   publisherLabel: string;
   category: 'instant' | 'multiplier';
@@ -46,7 +48,8 @@ export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
   onOpenKeno,
   onOpenPlinko,
   onOpenLimbo,
-  onOpenChicken
+  onOpenChicken,
+  onOpenHiLo
 }) => {
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [categoryFilter, setCategoryFilter] = useState<HubCategoryFilter>('all');
@@ -142,13 +145,28 @@ export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
       bottomScrimClass: 'from-[#042f2e]/95 via-[#0f766e]/65 to-transparent',
       icon: Sparkles,
       onClick: onOpenLeRocky
+    },
+    {
+      id: 'hilo',
+      posterTitle: 'HILO',
+      publisherLabel: 'ROCKY ORIGINALS',
+      category: 'multiplier',
+      popularityRank: 1,
+      maxMultiplierVal: 1_000_000,
+      maxWinLabel: isId ? 'Tanpa Batas' : 'Unlimited',
+      coverSrc: hiloCoverImg,
+      coverAlt: 'HiLo Rocky Originals',
+      fallbackGradient: 'from-[#6d28d9] via-[#4f46e5] to-[#1e1b4b]',
+      bottomScrimClass: 'from-[#1e1042]/95 via-[#3b1b8c]/60 to-transparent',
+      icon: Layers,
+      onClick: onOpenHiLo
     }
   ];
 
   const availableGames = useMemo(
     () => gameEntries.filter(g => typeof g.onClick === 'function'),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isId, onOpenLeRocky, onOpenPulseGame, onOpenKeno, onOpenPlinko, onOpenLimbo, onOpenChicken]
+    [isId, onOpenLeRocky, onOpenPulseGame, onOpenKeno, onOpenPlinko, onOpenLimbo, onOpenChicken, onOpenHiLo]
   );
 
   const visibleGames = useMemo(() => {

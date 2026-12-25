@@ -1362,7 +1362,7 @@ export interface PlayerGameStats {
 
 export interface PlayerActiveBetInfo {
   id: string;
-  gameType: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | 'limbo' | 'chicken';
+  gameType: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | 'limbo' | 'chicken' | 'hilo';
   direction?: 'up' | 'down';
   indexLabel?: string;
   tokenSymbol?: string;
@@ -1381,7 +1381,7 @@ export interface PlayerActiveBetInfo {
 
 export interface PlayerRecentRoundLog {
   id: string;
-  gameType: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | 'limbo' | 'chicken';
+  gameType: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | 'limbo' | 'chicken' | 'hilo';
   direction?: 'up' | 'down';
   indexLabel?: string;
   currency: string;

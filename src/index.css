@@ -1390,6 +1390,167 @@
   animation: megaWinSlam 0.52s cubic-bezier(0.18, 0.92, 0.32, 1.18) forwards;
 }
 
+/* HiLo Card Transition Animations */
+.hilo-card-stage {
+  perspective: 900px;
+}
+
+.hilo-card-3d {
+  transform-style: preserve-3d;
+  -webkit-transform-style: preserve-3d;
+  will-change: transform, opacity;
+}
+
+.hilo-face-front,
+.hilo-face-back {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.hilo-face-back {
+  transform: rotateY(180deg);
+}
+
+.hilo-card-back-pattern {
+  background-color: #13293a;
+  background-image:
+    linear-gradient(135deg, rgba(6, 182, 212, 0.16) 25%, transparent 25%),
+    linear-gradient(225deg, rgba(6, 182, 212, 0.16) 25%, transparent 25%),
+    linear-gradient(45deg, rgba(99, 102, 241, 0.14) 25%, transparent 25%),
+    linear-gradient(315deg, rgba(99, 102, 241, 0.14) 25%, #13293a 25%);
+  background-position: 10px 0, 10px 0, 0 0, 0 0;
+  background-size: 20px 20px;
+}
+
+@keyframes hiloCardFlipIn {
+  0% {
+    transform: translate3d(0, -8px, 0) rotateY(180deg) scale(0.88);
+    opacity: 0.92;
+  }
+  58% {
+    transform: translate3d(0, -2px, 0) rotateY(-10deg) scale(1.045);
+    opacity: 1;
+  }
+  80% {
+    transform: translate3d(0, 0, 0) rotateY(4deg) scale(0.99);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotateY(0deg) scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-hilo-flip-in {
+  animation: hiloCardFlipIn 0.44s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes hiloCardRiseIn {
+  0% {
+    transform: translate3d(0, 14px, 0) scale(0.93);
+    opacity: 0.4;
+  }
+  65% {
+    transform: translate3d(0, -3px, 0) scale(1.02);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-hilo-rise-in {
+  animation: hiloCardRiseIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes hiloCardExitGuess {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(-125%, -24%, 0) rotate(-22deg) scale(0.84);
+    opacity: 0;
+  }
+}
+
+.animate-hilo-exit-guess {
+  animation: hiloCardExitGuess 0.38s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes hiloCardExitSkip {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(135%, -8%, 0) rotate(20deg) scale(0.9);
+    opacity: 0;
+  }
+}
+
+.animate-hilo-exit-skip {
+  animation: hiloCardExitSkip 0.34s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes hiloCardLossShake {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  18% {
+    transform: translate3d(-7px, 0, 0);
+  }
+  38% {
+    transform: translate3d(6px, 0, 0);
+  }
+  58% {
+    transform: translate3d(-4px, 0, 0);
+  }
+  78% {
+    transform: translate3d(2px, 0, 0);
+  }
+}
+
+.animate-hilo-loss-shake {
+  animation: hiloCardLossShake 0.42s ease-out 0.14s both;
+}
+
+@keyframes hiloCardWinGlow {
+  0% {
+    box-shadow: 0 0 0 0 rgba(0, 231, 1, 0.65), 0 20px 35px -10px rgba(0, 0, 0, 0.45);
+  }
+  55% {
+    box-shadow: 0 0 0 10px rgba(0, 231, 1, 0), 0 20px 35px -10px rgba(0, 231, 1, 0.28);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(0, 231, 1, 0), 0 20px 35px -10px rgba(0, 0, 0, 0.45);
+  }
+}
+
+.animate-hilo-win-glow {
+  animation: hiloCardWinGlow 0.56s ease-out forwards;
+}
+
+@keyframes hiloTrailPopIn {
+  0% {
+    transform: translate3d(14px, 0, 0) scale(0.76);
+    opacity: 0;
+  }
+  65% {
+    transform: translate3d(-2px, 0, 0) scale(1.06);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-hilo-trail-pop {
+  animation: hiloTrailPopIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 .font-poster-display {
   font-family: 'Barlow Condensed', 'Oswald', 'Arial Narrow', Impact, sans-serif;
 }

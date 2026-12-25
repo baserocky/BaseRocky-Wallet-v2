@@ -20,6 +20,7 @@ import {
   Gift,
   Grid3X3,
   Landmark,
+  Layers,
   Rocket,
   Scan,
   ShieldCheck,
@@ -48,6 +49,7 @@ interface HomeViewProps {
   onOpenPlinko?: () => void;
   onOpenLimbo?: () => void;
   onOpenChicken?: () => void;
+  onOpenHiLo?: () => void;
   onOpenEarn?: () => void;
   onOpenLoan?: () => void;
   onOpenAiGuardian?: () => void;
@@ -80,6 +82,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenPlinko,
   onOpenLimbo,
   onOpenChicken,
+  onOpenHiLo,
   onOpenEarn,
   onOpenLoan,
   onOpenAiGuardian
@@ -543,6 +546,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         onOpenPlinko={onOpenPlinko}
         onOpenLimbo={onOpenLimbo}
         onOpenChicken={onOpenChicken}
+        onOpenHiLo={onOpenHiLo}
       />
 
       {/* 6. "Lainnya" (More) Clean Bottom Sheet Drawer */}
@@ -725,6 +729,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
               <div className="grid grid-cols-3 gap-2">
                 {[
+                  { id: 'hilo', label: 'HiLo', icon: Layers, onClick: onOpenHiLo },
                   { id: 'chicken', label: 'Chicken', icon: Footprints, onClick: onOpenChicken },
                   { id: 'limbo', label: 'Limbo', icon: Rocket, onClick: onOpenLimbo },
                   { id: 'plinko', label: 'Plinko', icon: CircleDot, onClick: onOpenPlinko },

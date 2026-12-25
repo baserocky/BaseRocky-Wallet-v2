@@ -48,6 +48,7 @@ import { EarnStakingModal } from './components/EarnStakingModal';
 import { LoanModal } from './components/LoanModal';
 import { WhitepaperModal } from './components/WhitepaperModal';
 import { AiGuardianModal } from './components/AiGuardianModal';
+import { BlockExplorerModal } from './components/BlockExplorerModal';
 import { initTradingBotEngines } from './services/tradingBotService';
 import { ToastContainer } from './components/ToastContainer';
 import { Token } from './types';
@@ -122,6 +123,8 @@ const WalletAppContent: React.FC = () => {
   const [showWhitepaperModal, setShowWhitepaperModal] = useState<boolean>(false);
   const [showAiGuardianModal, setShowAiGuardianModal] = useState<boolean>(false);
   const [aiGuardianTab, setAiGuardianTab] = useState<'radar' | 'scanner' | 'approvals' | 'rewards'>('radar');
+  const [showBlockExplorerModal, setShowBlockExplorerModal] = useState<boolean>(false);
+  const [blockExplorerInitial, setBlockExplorerInitial] = useState<{ query?: string; networkId?: string }>({});
 
   // FOMO Real-time Chart state
   const [fomoChartTarget, setFomoChartTarget] = useState<FomoTokenTarget | null>(null);
@@ -165,12 +168,22 @@ const WalletAppContent: React.FC = () => {
     };
     window.addEventListener('open_ai_guardian', handleOpenAiGuardianEvent);
 
+    const handleOpenBlockExplorerEvent = (e: any) => {
+      setBlockExplorerInitial({
+        query: typeof e?.detail?.query === 'string' ? e.detail.query : undefined,
+        networkId: typeof e?.detail?.networkId === 'string' ? e.detail.networkId : undefined
+      });
+      setShowBlockExplorerModal(true);
+    };
+    window.addEventListener('open_block_explorer', handleOpenBlockExplorerEvent);
+
     return () => {
       window.removeEventListener('open-slot-machine', handleOpenSlotEvent);
       window.removeEventListener('open_customer_support', handleOpenSupport);
       window.removeEventListener('open-exit-app-modal', handleOpenExitModalEvent);
       window.removeEventListener('open-whitepaper-modal', handleOpenWhitepaperEvent);
       window.removeEventListener('open_ai_guardian', handleOpenAiGuardianEvent);
+      window.removeEventListener('open_block_explorer', handleOpenBlockExplorerEvent);
     };
   }, []);
 
@@ -858,6 +871,16 @@ const WalletAppContent: React.FC = () => {
         <AiGuardianModal
           initialTab={aiGuardianTab}
           onClose={() => setShowAiGuardianModal(false)}
+        />
+      )}
+
+      {/* Internal Block Explorer (RockyScan) Modal */}
+      {showBlockExplorerModal && (
+        <BlockExplorerModal
+          isOpen={showBlockExplorerModal}
+          onClose={() => setShowBlockExplorerModal(false)}
+          initialQuery={blockExplorerInitial.query}
+          initialNetworkId={blockExplorerInitial.networkId}
         />
       )}
     </div>

@@ -23,6 +23,7 @@ import {
   ChevronRight,
   Shield,
   BookOpen,
+  Blocks,
   Megaphone,
   SlidersHorizontal,
   Globe,
@@ -1318,6 +1319,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             </p>
 
             <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  NativeBridge.hapticFeedback('light');
+                  closeModal();
+                  window.dispatchEvent(new CustomEvent('open_block_explorer'));
+                }}
+                className="w-full py-2.5 bg-[#101c2d] hover:bg-[#172840] border border-[#00f0ff]/35 text-[#00f0ff] font-bold text-xs rounded-full transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Blocks className="w-3.5 h-3.5" />
+                <span>RockyScan Block Explorer</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => {

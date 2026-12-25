@@ -27,7 +27,8 @@ import {
   LogOut,
   Lock,
   Home,
-  FileText
+  FileText,
+  Blocks
 } from 'lucide-react';
 import { NotificationModal } from './NotificationModal';
 import { ExitAppModal } from './ExitAppModal';
@@ -409,6 +410,21 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
               <span>{settings.language === 'id' ? 'Keluar Aplikasi' : 'Exit App'}</span>
             </button>
           </div>
+
+          <button
+            onClick={() => {
+              NativeBridge.hapticFeedback('light');
+              onClose();
+              window.dispatchEvent(new CustomEvent('open_block_explorer'));
+            }}
+            className="w-full py-2.5 px-3 rounded-2xl bg-[#101c2d] hover:bg-[#16273d] border border-[#00f0ff]/30 text-xs font-bold text-[#00f0ff] hover:text-cyan-200 flex items-center justify-between transition-all active:scale-95 cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <Blocks className="w-4 h-4" />
+              <span>RockyScan Block Explorer</span>
+            </span>
+            <ChevronRight className="w-4 h-4" />
+          </button>
 
           <button
             onClick={() => {

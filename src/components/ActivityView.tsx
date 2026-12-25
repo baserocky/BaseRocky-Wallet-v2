@@ -19,7 +19,8 @@ import {
   Layers,
   CircleDollarSign,
   X,
-  Globe
+  Globe,
+  Blocks
 } from 'lucide-react';
 import { formatAddress, deriveSolanaAddress, deriveTronAddress } from '../services/crypto';
 import { SUPPORTED_NETWORKS, getAllNetworks, normalizeNetworkId } from '../services/networks';
@@ -862,6 +863,30 @@ export const ActivityView: React.FC = () => {
             </div>
 
             <div className="pt-2 space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  NativeBridge.hapticFeedback('light');
+                  const targetQuery =
+                    selectedTx.hash && selectedTx.hash.startsWith('0x') && selectedTx.hash.length >= 20
+                      ? selectedTx.hash
+                      : selectedTx.orderId || effectiveAddress;
+                  const targetNet = selectedTx.isOnChain
+                    ? normalizeNetworkId(selectedTx.networkId || (normActiveNetId === 'all' ? 'base-mainnet' : normActiveNetId))
+                    : 'internal';
+                  setSelectedTx(null);
+                  window.dispatchEvent(
+                    new CustomEvent('open_block_explorer', {
+                      detail: { query: targetQuery, networkId: targetNet }
+                    })
+                  );
+                }}
+                className="w-full py-2.5 bg-[#102033] hover:bg-[#172d47] border border-[#00f0ff]/40 text-[#00f0ff] font-bold rounded-full text-xs flex items-center justify-center gap-1.5 transition-all"
+              >
+                <Blocks className="w-3.5 h-3.5" />
+                <span>{settings.language === 'id' ? 'Lihat di RockyScan' : 'View in RockyScan'}</span>
+              </button>
+
               {/* If transaction has an on-chain explorer URL, provide direct view button */}
               {selectedTx.isOnChain && (selectedTx.explorerUrl || selectedTx.hash) ? (
                 <a

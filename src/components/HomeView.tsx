@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Blocks,
   Bot,
   Check,
   ChevronDown,
@@ -713,6 +714,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </div>
                 <span className="text-[11px] font-bold text-[#00f0ff] leading-tight">
                   AI Guardian
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  NativeBridge.hapticFeedback('light');
+                  setShowMoreSheet(false);
+                  window.dispatchEvent(new CustomEvent('open_block_explorer'));
+                }}
+                className="flex flex-col items-center gap-2 text-center cursor-pointer active:scale-95 transition-transform"
+              >
+                <div className="w-12 h-12 rounded-full bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 flex items-center justify-center text-[#00f0ff]">
+                  <Blocks className="w-5 h-5" />
+                </div>
+                <span className="text-[11px] font-bold text-slate-200 leading-tight">
+                  RockyScan
                 </span>
               </button>
             </div>

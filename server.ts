@@ -15673,6 +15673,277 @@ async function startServer() {
   });
 
   // =========================================================================
+  // BASEROCKYSCAN INTERNAL BLOCK EXPLORER API (Sanitized Ledger & Virtual Blocks)
+  // =========================================================================
+  const makeDeterministicExplorerHash = (seed: string): string => {
+    return '0x' + createHash('sha256').update(String(seed || 'baserocky')).digest('hex');
+  };
+
+  const maskExplorerAddress = (addr: unknown): string => {
+    const raw = String(addr || '').trim();
+    if (!raw) return 'System Ledger';
+    if (raw.length <= 12) return raw;
+    return `${raw.slice(0, 6)}...${raw.slice(-4)}`;
+  };
+
+  const buildSanitizedExplorerFeed = () => {
+    const items: any[] = [];
+    const uniqueWallets = new Set<string>();
+
+    (Array.isArray(serverDepositOrders) ? serverDepositOrders : []).forEach((ord: any) => {
+      if (!ord || typeof ord !== 'object') return;
+      const addr = String(ord.userAddress || '').trim();
+      if (addr) uniqueWallets.add(addr.toLowerCase());
+      const orderId = String(ord.orderId || ord.id || '').trim();
+      const timestamp = Number(ord.completedAt || ord.createdAt || Date.now());
+      const targetCrypto = String(ord.targetCrypto || 'IDR').toUpperCase();
+      const rawHash = typeof ord.txHash === 'string' && ord.txHash.startsWith('0x') && ord.txHash.length >= 20
+        ? ord.txHash
+        : makeDeterministicExplorerHash(`dep:${orderId}:${addr}:${ord.createdAt || timestamp}`);
+      const fiatAmount = Number(ord.fiatAmount || 0);
+      const rateUsed = Number(ord.rateUsed || 16350) || 16350;
+      const estUsd = ord.fiatCurrency === 'USD' ? fiatAmount : fiatAmount / rateUsed;
+      items.push({
+        id: String(ord.id || `dep_${orderId}`),
+        orderId: orderId || undefined,
+        txHash: rawHash,
+        type: 'deposit',
+        source: 'internal',
+        status: String(ord.status || 'pending').toLowerCase(),
+        symbol: targetCrypto,
+        amount: String(ord.cryptoAmount || (targetCrypto === 'IDR' ? fiatAmount : '0')),
+        fiatAmount: Number.isFinite(fiatAmount) ? fiatAmount : undefined,
+        fiatCurrency: String(ord.fiatCurrency || 'IDR'),
+        amountUsd: Number.isFinite(estUsd) ? Number(estUsd.toFixed(2)) : 0,
+        networkId: String(ord.targetNetworkId || 'base-mainnet'),
+        from: ord.paymentMethod === 'bank_transfer' ? 'Bank Bridge' : 'QRIS Gateway',
+        to: maskExplorerAddress(addr),
+        walletKey: addr.toLowerCase(),
+        summary: `Deposit ${String(ord.paymentMethod || 'qris').toUpperCase()} → ${targetCrypto}`,
+        timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
+        createdAt: Number(ord.createdAt || timestamp) || Date.now()
+      });
+    });
+
+    (Array.isArray(serverWithdrawalOrders) ? serverWithdrawalOrders : []).forEach((wd: any) => {
+      if (!wd || typeof wd !== 'object') return;
+      const addr = String(wd.userAddress || '').trim();
+      if (addr) uniqueWallets.add(addr.toLowerCase());
+      const orderId = String(wd.orderId || wd.id || '').trim();
+      const timestamp = Number(wd.completedAt || wd.createdAt || Date.now());
+      const symbol = String(wd.tokenSymbol || 'USDT').toUpperCase();
+      const rawHash = typeof wd.txHash === 'string' && wd.txHash.startsWith('0x') && wd.txHash.length >= 20
+        ? wd.txHash
+        : makeDeterministicExplorerHash(`wd:${orderId}:${addr}:${wd.createdAt || timestamp}`);
+      const fiatAmount = Number(wd.fiatAmount || 0);
+      const rate = Number(wd.exchangeRate || 16350) || 16350;
+      const estUsd = wd.fiatCurrency === 'USD' ? fiatAmount : fiatAmount / rate;
+      items.push({
+        id: String(wd.id || `wd_${orderId}`),
+        orderId: orderId || undefined,
+        txHash: rawHash,
+        type: 'withdraw',
+        source: 'internal',
+        status: String(wd.status || 'pending').toLowerCase(),
+        symbol,
+        amount: String(wd.tokenAmount || '0'),
+        fiatAmount: Number.isFinite(fiatAmount) ? fiatAmount : undefined,
+        fiatCurrency: String(wd.fiatCurrency || 'IDR'),
+        amountUsd: Number.isFinite(estUsd) ? Number(estUsd.toFixed(2)) : 0,
+        networkId: String(wd.networkId || 'base-mainnet'),
+        from: maskExplorerAddress(addr),
+        to: wd.destination?.method === 'ewallet' ? 'E-Wallet Payout' : 'Bank Settlement',
+        walletKey: addr.toLowerCase(),
+        summary: `Withdraw ${symbol} (${wd.destination?.method === 'ewallet' ? 'E-Wallet' : 'Bank Transfer'})`,
+        timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
+        createdAt: Number(wd.createdAt || timestamp) || Date.now()
+      });
+    });
+
+    (Array.isArray(serverFuturesPositions) ? serverFuturesPositions : []).forEach((pos: any) => {
+      if (!pos || typeof pos !== 'object') return;
+      const addr = String(pos.userAddress || '').trim();
+      if (addr) uniqueWallets.add(addr.toLowerCase());
+      const posId = String(pos.id || '').trim();
+      const timestamp = Number(pos.closedAt || pos.openedAt || Date.now());
+      const side = String(pos.side || 'LONG').toUpperCase();
+      const leverage = Number(pos.leverage || 1);
+      const pair = String(pos.symbol || pos.baseSymbol || 'BTC/USDT').toUpperCase();
+      const notional = Number(pos.sizeUsd || pos.notionalUsd || (Number(pos.marginUsd || 0) * leverage) || 0);
+      const rawHash = typeof pos.txHash === 'string' && pos.txHash.startsWith('0x') && pos.txHash.length >= 20
+        ? pos.txHash
+        : makeDeterministicExplorerHash(`fut:${posId}:${addr}:${pos.openedAt || timestamp}`);
+      items.push({
+        id: posId || `fut_${timestamp}`,
+        orderId: posId ? posId.slice(0, 14).toUpperCase() : undefined,
+        txHash: rawHash,
+        type: 'futures',
+        source: 'internal',
+        status: String(pos.status || 'open').toLowerCase(),
+        symbol: String(pos.baseSymbol || pair.split('/')[0] || 'PERP').toUpperCase(),
+        amount: String(pos.collateralAmount || pos.marginUsd || '0'),
+        amountUsd: Number.isFinite(notional) ? Number(notional.toFixed(2)) : 0,
+        networkId: 'baserocky-ledger',
+        from: maskExplorerAddress(addr),
+        to: 'BaseRocky Perps Engine',
+        walletKey: addr.toLowerCase(),
+        side,
+        leverage,
+        pair,
+        entryPrice: Number(pos.entryPrice || 0) || undefined,
+        realizedPnlUsd: Number.isFinite(Number(pos.realizedPnlUsd)) ? Number(pos.realizedPnlUsd) : undefined,
+        summary: `${side} ${leverage}x ${pair}`,
+        timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
+        createdAt: Number(pos.openedAt || timestamp) || Date.now()
+      });
+    });
+
+    Object.keys(serverOffChainIdrLedger || {}).forEach((addr) => {
+      if (addr) uniqueWallets.add(addr.toLowerCase());
+    });
+
+    items.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+
+    const BLOCK_SIZE = 3;
+    const BASE_BLOCK_HEIGHT = 104280;
+    const totalBlocks = Math.max(1, Math.ceil(items.length / BLOCK_SIZE));
+    const blocks: any[] = [];
+
+    for (let i = 0; i < totalBlocks; i++) {
+      const slice = items.slice(i * BLOCK_SIZE, (i + 1) * BLOCK_SIZE);
+      const blockNumber = BASE_BLOCK_HEIGHT + (totalBlocks - i);
+      const blockTimestamp = slice[0]?.timestamp || Date.now() - i * 12000;
+      const totalVolumeUsd = slice.reduce((acc, tx) => acc + (Number(tx.amountUsd) || 0), 0);
+      const blockSeed = `br-block:${blockNumber}:${slice.map((t) => t.txHash).join(',')}`;
+      const blockHash = makeDeterministicExplorerHash(blockSeed);
+      const prevHash = makeDeterministicExplorerHash(`br-block-parent:${blockNumber - 1}`);
+      slice.forEach((tx) => {
+        tx.blockNumber = blockNumber;
+      });
+      blocks.push({
+        blockNumber,
+        hash: blockHash,
+        parentHash: prevHash,
+        validator: 'BaseRocky Ledger Node #1',
+        txCount: slice.length,
+        totalVolumeUsd: Number(totalVolumeUsd.toFixed(2)),
+        timestamp: blockTimestamp,
+        status: 'finalized',
+        gasUsed: `${(21000 * Math.max(1, slice.length) + slice.length * 8420).toLocaleString('en-US')}`,
+        txHashes: slice.map((t) => t.txHash)
+      });
+    }
+
+    const publicItems = items.map(({ walletKey, ...rest }) => rest);
+    const totalVolumeUsd = Number(
+      (
+        Number(serverFuturesStats?.totalVolumeUsd || 0) +
+        items
+          .filter((t) => t.type !== 'futures')
+          .reduce((acc, t) => acc + (Number(t.amountUsd) || 0), 0)
+      ).toFixed(2)
+    );
+
+    return {
+      allWithKeys: items,
+      transactions: publicItems.slice(0, 60),
+      blocks: blocks.slice(0, 24),
+      stats: {
+        blockHeight: BASE_BLOCK_HEIGHT + totalBlocks,
+        totalTxs: items.length + Number(serverFuturesStats?.totalTradesCount || 0),
+        liveFeedCount: items.length,
+        totalDeposits: (Array.isArray(serverDepositOrders) ? serverDepositOrders.length : 0),
+        totalWithdrawals: (Array.isArray(serverWithdrawalOrders) ? serverWithdrawalOrders.length : 0),
+        totalFuturesTrades: Number(serverFuturesStats?.totalTradesCount || 0) + (Array.isArray(serverFuturesPositions) ? serverFuturesPositions.length : 0),
+        totalVolumeUsd,
+        trackedWalletsCount: Math.max(uniqueWallets.size, 1),
+        offChainLedgerAccounts: Object.keys(serverOffChainIdrLedger || {}).length,
+        avgBlockTimeSec: 2.0,
+        ledgerFeeUsd: 0
+      }
+    };
+  };
+
+  app.get('/api/explorer/overview', (_req, res) => {
+    try {
+      const feed = buildSanitizedExplorerFeed();
+      return res.json({
+        success: true,
+        explorerName: 'RockyScan',
+        chainName: 'BaseRocky Internal Ledger',
+        generatedAt: Date.now(),
+        stats: feed.stats,
+        blocks: feed.blocks,
+        transactions: feed.transactions
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'Explorer overview unavailable' });
+    }
+  });
+
+  app.get('/api/explorer/search', (req, res) => {
+    try {
+      const rawQuery = String(req.query.q || '').trim();
+      if (!rawQuery || rawQuery.length > 128) {
+        return res.status(400).json({ success: false, error: 'Invalid search query' });
+      }
+      const q = rawQuery.toLowerCase();
+      const feed = buildSanitizedExplorerFeed();
+
+      const matches = feed.allWithKeys
+        .filter((item) => {
+          return (
+            String(item.txHash || '').toLowerCase().includes(q) ||
+            String(item.id || '').toLowerCase().includes(q) ||
+            String(item.orderId || '').toLowerCase().includes(q) ||
+            String(item.walletKey || '').toLowerCase().includes(q) ||
+            String(item.symbol || '').toLowerCase().includes(q) ||
+            String(item.pair || '').toLowerCase().includes(q) ||
+            String(item.blockNumber || '') === q
+          );
+        })
+        .slice(0, 40)
+        .map(({ walletKey, ...rest }) => rest);
+
+      const matchingBlocks = feed.blocks.filter((b) => {
+        return (
+          String(b.blockNumber) === q ||
+          String(b.hash || '').toLowerCase().includes(q)
+        );
+      });
+
+      let addressSummary: any = null;
+      const isFullAddress = /^0x[a-f0-9]{40}$/i.test(rawQuery);
+      if (isFullAddress) {
+        const key = rawQuery.toLowerCase();
+        const addrTxs = feed.allWithKeys.filter((item) => item.walletKey === key);
+        const ledgerKey = Object.keys(serverOffChainIdrLedger || {}).find((k) => k.toLowerCase() === key);
+        const ledgerEntry = ledgerKey ? serverOffChainIdrLedger[ledgerKey] : undefined;
+        addressSummary = {
+          address: rawQuery,
+          maskedAddress: maskExplorerAddress(rawQuery),
+          txCount: addrTxs.length,
+          depositCount: addrTxs.filter((t) => t.type === 'deposit').length,
+          withdrawCount: addrTxs.filter((t) => t.type === 'withdraw').length,
+          futuresCount: addrTxs.filter((t) => t.type === 'futures').length,
+          offChainIdrBalance: ledgerEntry ? Number(ledgerEntry.balance || 0) : 0,
+          lastLedgerUpdate: ledgerEntry?.updatedAt || undefined
+        };
+      }
+
+      return res.json({
+        success: true,
+        query: rawQuery,
+        matches,
+        blocks: matchingBlocks,
+        addressSummary
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'Explorer search failed' });
+    }
+  });
+
+  // =========================================================================
   // AI SECURITY GUARDIAN API (Server-side Gemini + Threat Registry + Fee Ledger)
   // =========================================================================
   app.get('/api/ai-guardian/state', (req, res) => {

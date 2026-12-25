@@ -771,6 +771,7 @@ interface WalletContextType {
     stopLossPrice?: number;
     isDemo?: boolean;
     accountType?: 'demo' | 'real';
+    fundingMode?: 'IDR' | 'ALL_NETWORKS' | 'USDT';
   }) => Promise<FuturesOrder>;
   cancelFuturesLimitOrder: (orderId: string) => Promise<boolean>;
   closeFuturesPosition: (
@@ -2055,7 +2056,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           userAddress: order.userAddress,
           txHash: order.txHash,
           isDemo: orderIsDemo,
-          accountType: orderIsDemo ? 'demo' : 'real'
+          accountType: orderIsDemo ? 'demo' : 'real',
+          fundingMode: orderIsDemo ? undefined : (order.fundingMode || (order.collateralSymbol?.toUpperCase() === 'IDR' ? 'IDR' : undefined)),
+          openMarginIdr: orderIsDemo ? undefined : order.reservedMarginIdr
         };
 
         setFuturesPositions(prev => {
@@ -11432,6 +11435,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     stopLossPrice?: number;
     isDemo?: boolean;
     accountType?: 'demo' | 'real';
+    fundingMode?: 'IDR' | 'ALL_NETWORKS' | 'USDT';
   }): Promise<FuturesOrder> => {
     const {
       symbol,
@@ -11442,11 +11446,18 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       marginUsd,
       collateralSymbol = 'USDT',
       takeProfitPrice,
-      stopLossPrice
+      stopLossPrice,
+      fundingMode
     } = params;
 
     const isIdOrd = getStoredAppLanguage() === 'id';
     const isDemoOrder = params.isDemo ?? (params.accountType === 'demo');
+    const resolvedFundingMode: 'IDR' | 'ALL_NETWORKS' | 'USDT' | undefined = isDemoOrder
+      ? undefined
+      : (fundingMode || (collateralSymbol.toUpperCase() === 'IDR' ? 'IDR' : undefined));
+    const activeIdrRate = Number(qrisConfig?.exchangeRateIdrPerUsd) > 1000
+      ? Number(qrisConfig.exchangeRateIdrPerUsd)
+      : 16350;
 
     const accounts = encryptedVault?.accounts || [];
     const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
@@ -11473,6 +11484,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     let finalCollateralSymbol = collateralSymbol;
+    let finalReservedMarginIdr: number | undefined = undefined;
 
     if (isDemoOrder) {
       finalCollateralSymbol = 'USDT';
@@ -11485,6 +11497,39 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       try {
         localStorage.setItem(STORAGE_DEMO_FUTURES_BAL_KEY, String(newDemoBal));
       } catch {}
+    } else if (resolvedFundingMode === 'IDR') {
+      const idrSourceNet: NetworkId = 'base-mainnet';
+      const bestIdrBal = readOffChainIdrBalanceRaw(userAddress);
+      const requiredIdr = Math.round(marginUsd * activeIdrRate);
+      if (bestIdrBal < requiredIdr) {
+        throw new Error(
+          isIdOrd
+            ? `Saldo Rupiah (IDR) Off-Chain Anda (Rp ${Math.round(bestIdrBal).toLocaleString('id-ID')}) tidak mencukupi untuk margin limit order Rp ${requiredIdr.toLocaleString('id-ID')}.`
+            : `Your Off-Chain IDR balance (Rp ${Math.round(bestIdrBal).toLocaleString('id-ID')}) is insufficient for Rp ${requiredIdr.toLocaleString('id-ID')} limit order margin.`
+        );
+      }
+
+      const nextIdrBal = Math.max(0, Math.round(bestIdrBal - requiredIdr));
+      const nextIdrStr = String(nextIdrBal);
+      invalidateBalanceCache(userAddress);
+      recordLocalBalanceMutationTs(userAddress);
+      saveAccountTokenBalance(userAddress, idrSourceNet, 'IDR', nextIdrStr, true);
+      setTokens(prev =>
+        prev.map(t => {
+          if (t.symbol.toUpperCase() === 'IDR') {
+            return { ...t, balance: nextIdrStr };
+          }
+          return t;
+        })
+      );
+      try {
+        window.dispatchEvent(new CustomEvent('baserocky_balances_updated', {
+          detail: { account: userAddress, networkId: idrSourceNet, symbol: 'IDR', balance: nextIdrStr, source: 'offchain_idr' }
+        }));
+      } catch {}
+
+      finalCollateralSymbol = 'IDR';
+      finalReservedMarginIdr = requiredIdr;
     } else {
       // Check user balance for margin reservation - Smart Multi-Asset Collateral
       let targetCollateral = tokens.find(t => t.symbol.toUpperCase() === collateralSymbol.toUpperCase());
@@ -11564,7 +11609,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       userAddress,
       txHash,
       isDemo: isDemoOrder,
-      accountType: isDemoOrder ? 'demo' : 'real'
+      accountType: isDemoOrder ? 'demo' : 'real',
+      fundingMode: isDemoOrder ? undefined : resolvedFundingMode,
+      reservedMarginIdr: finalReservedMarginIdr
     };
 
     setFuturesOrders(prev => {
@@ -11576,9 +11623,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast({
       type: 'success',
       title: isIdOrd ? `Limit Order ${side.toUpperCase()} Dibuat!` : `${side.toUpperCase()} Limit Order Created!`,
-      message: isIdOrd
-        ? `${symbol} pada $${limitPrice.toLocaleString()} | Margin $${marginUsd.toFixed(2)} (${isDemoOrder ? 'Demo' : 'On-Chain'}).`
-        : `${symbol} at $${limitPrice.toLocaleString()} | Margin $${marginUsd.toFixed(2)} (${isDemoOrder ? 'Demo' : 'On-Chain'}).`,
+      message: resolvedFundingMode === 'IDR' && finalReservedMarginIdr
+        ? (isIdOrd
+            ? `${symbol} pada $${limitPrice.toLocaleString()} | Margin Rp ${finalReservedMarginIdr.toLocaleString('id-ID')} (IDR Off-Chain).`
+            : `${symbol} at $${limitPrice.toLocaleString()} | Margin Rp ${finalReservedMarginIdr.toLocaleString('id-ID')} (Off-Chain IDR).`)
+        : (isIdOrd
+            ? `${symbol} pada $${limitPrice.toLocaleString()} | Margin $${marginUsd.toFixed(2)} (${isDemoOrder ? 'Demo' : 'On-Chain'}).`
+            : `${symbol} at $${limitPrice.toLocaleString()} | Margin $${marginUsd.toFixed(2)} (${isDemoOrder ? 'Demo' : 'On-Chain'}).`),
       duration: 5000
     });
 
@@ -11589,7 +11640,17 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const order = futuresOrders.find(o => o.id === orderId);
     if (!order || order.status !== 'pending') return false;
 
-    // Refund reserved margin (Demo vs On-Chain)
+    const isIdrOrder = !order.isDemo && (order.fundingMode === 'IDR' || order.collateralSymbol?.toUpperCase() === 'IDR');
+    const activeIdrRate = Number(qrisConfig?.exchangeRateIdrPerUsd) > 1000
+      ? Number(qrisConfig.exchangeRateIdrPerUsd)
+      : 16350;
+    const refundedIdrAmount = isIdrOrder
+      ? (order.reservedMarginIdr && order.reservedMarginIdr > 0
+          ? Math.round(order.reservedMarginIdr)
+          : Math.round(order.marginUsd * activeIdrRate))
+      : 0;
+
+    // Refund reserved margin (Demo vs Off-Chain IDR vs On-Chain)
     if (order.isDemo) {
       setDemoFuturesBalance(prev => {
         const next = Number((prev + order.marginUsd).toFixed(2));
@@ -11598,6 +11659,32 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         } catch {}
         return next;
       });
+    } else if (isIdrOrder) {
+      const accounts = encryptedVault?.accounts || [];
+      const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
+      const userAddress = activeAcc?.address ? (ethers.isAddress(activeAcc.address) ? ethers.getAddress(activeAcc.address) : activeAcc.address) : (activeAccountId || 'default_account');
+      if (refundedIdrAmount > 0) {
+        const idrSourceNet: NetworkId = 'base-mainnet';
+        const curIdrBal = readOffChainIdrBalanceRaw(userAddress);
+        const nextIdrBal = Math.max(0, Math.round(curIdrBal + refundedIdrAmount));
+        const nextIdrStr = String(nextIdrBal);
+        invalidateBalanceCache(userAddress);
+        recordLocalBalanceMutationTs(userAddress);
+        saveAccountTokenBalance(userAddress, idrSourceNet, 'IDR', nextIdrStr, true);
+        setTokens(prev =>
+          prev.map(t => {
+            if (t.symbol.toUpperCase() === 'IDR') {
+              return { ...t, balance: nextIdrStr };
+            }
+            return t;
+          })
+        );
+        try {
+          window.dispatchEvent(new CustomEvent('baserocky_balances_updated', {
+            detail: { account: userAddress, networkId: idrSourceNet, symbol: 'IDR', balance: nextIdrStr, source: 'offchain_idr' }
+          }));
+        } catch {}
+      }
     } else {
       const accounts = encryptedVault?.accounts || [];
       const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
@@ -11635,9 +11722,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast({
       type: 'info',
       title: isIdCancel ? 'Limit Order Dibatalkan' : 'Limit Order Cancelled',
-      message: isIdCancel
-        ? `Margin $${order.marginUsd.toFixed(2)} telah dikembalikan ke wallet Anda.`
-        : `$${order.marginUsd.toFixed(2)} margin has been refunded to your wallet.`,
+      message: isIdrOrder
+        ? (isIdCancel
+            ? `Margin Rp ${refundedIdrAmount.toLocaleString('id-ID')} telah dikembalikan ke saldo IDR Off-Chain Anda.`
+            : `Rp ${refundedIdrAmount.toLocaleString('id-ID')} margin has been refunded to your Off-Chain IDR balance.`)
+        : (isIdCancel
+            ? `Margin $${order.marginUsd.toFixed(2)} telah dikembalikan ke wallet Anda.`
+            : `$${order.marginUsd.toFixed(2)} margin has been refunded to your wallet.`),
       duration: 4000
     });
 

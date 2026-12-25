@@ -293,6 +293,8 @@ export interface FuturesOrder {
   txHash?: string;
   isDemo?: boolean;
   accountType?: 'demo' | 'real';
+  fundingMode?: 'IDR' | 'ALL_NETWORKS' | 'USDT';
+  reservedMarginIdr?: number;
 }
 
 export type AssetVerificationBadge = 'none' | 'blue' | 'green' | 'gold';

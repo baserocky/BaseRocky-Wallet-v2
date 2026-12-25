@@ -7,6 +7,7 @@ import {
   syncExternalStockPricesToLiveMarket
 } from './liveMarket';
 import { isServerRpcProxyAvailable } from './networks';
+import { getConfiguredBackendUrl } from './adminAuthService';
 
 const STORAGE_FAVORITES_KEY = 'baserocky_stock_favorites_v1';
 const STORAGE_CUSTOM_PRICES_KEY = 'baserocky_stock_prices_v1';
@@ -2367,14 +2368,16 @@ export async function fetchStockChartPreview(
   region: 'global' | 'indonesia',
   timeframe: '1m' | '15m' | '1H' | '4H' | '1D' | '1W' = '1D'
 ): Promise<StockChartPreviewCandle[]> {
-  if (!isServerRpcProxyAvailable()) return [];
+  const configuredBase = getConfiguredBackendUrl();
+  const baseUrl = configuredBase ? configuredBase.replace(/\/+$/, '') : (isServerRpcProxyAvailable() ? '' : null);
+  if (baseUrl === null) return [];
   try {
     const qs = new URLSearchParams({
       timeframe,
       yahooSymbol,
       region
     });
-    const res = await fetch(`/api/stocks/chart/${encodeURIComponent(symbol)}?${qs.toString()}`, {
+    const res = await fetch(`${baseUrl}/api/stocks/chart/${encodeURIComponent(symbol)}?${qs.toString()}`, {
       cache: 'no-store',
       signal: AbortSignal.timeout(7000)
     });

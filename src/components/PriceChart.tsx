@@ -68,6 +68,7 @@ export interface PriceChartProps {
   volume24hUsd?: number;
   // Market isolation & explicit loading guard
   marketType?: 'futures' | 'stock' | 'spot';
+  marketMode?: 'spot' | 'perps';
   isExternalLoading?: boolean;
   isAdminControlled?: boolean;
   quoteSource?: string;
@@ -145,6 +146,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
   marketCapUsd: externalMarketCap,
   isPumpToken = false,
   marketType = 'spot',
+  marketMode = 'spot',
   isExternalLoading = false,
   isAdminControlled = false,
   quoteSource
@@ -242,9 +244,15 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
 
   const resolvedMarketType: 'futures' | 'stock' | 'spot' =
     marketType === 'futures' ? 'futures' : marketType === 'stock' ? 'stock' : 'spot';
+  const resolvedMarketMode: 'spot' | 'perps' = marketMode === 'perps' ? 'perps' : 'spot';
   const effectiveAdminControlled = Boolean(isAdminControlled) || (resolvedMarketType !== 'stock' && isTokenPriceLocked(symbol));
 
-  const chartScopeKey = `${resolvedMarketType}:${(symbol || 'TOKEN').toUpperCase().trim()}:${activeTimeframe}:${effectiveAdminControlled ? 'locked' : 'live'}:${effectiveAdminControlled ? '' : (pairAddress || '')}:${effectiveAdminControlled ? '' : (networkId || '')}`;
+  const getChartSeedSym = () =>
+    resolvedMarketType === 'stock'
+      ? (resolvedMarketMode === 'perps' ? `STOCK:PERPS:${symbol || 'TOKEN'}` : `STOCK:${symbol || 'TOKEN'}`)
+      : (symbol || 'TOKEN');
+
+  const chartScopeKey = `${resolvedMarketType}:${resolvedMarketMode}:${(symbol || 'TOKEN').toUpperCase().trim()}:${activeTimeframe}:${effectiveAdminControlled ? 'locked' : 'live'}:${effectiveAdminControlled ? '' : (pairAddress || '')}:${effectiveAdminControlled ? '' : (networkId || '')}`;
   const [isChartLoading, setIsChartLoading] = useState<boolean>(true);
   const fetchSeqRef = useRef<number>(0);
   const loadedScopeRef = useRef<string>('');
@@ -257,7 +265,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
   // Initialize with deterministic seed placeholders while async loading overlay guards visual transitions
   const [candles, setCandles] = useState<ChartCandle[]>(() =>
     generateDeterministicPriceSeries(
-      resolvedMarketType === 'stock' ? `STOCK:${symbol || 'TOKEN'}` : (symbol || 'TOKEN'),
+      getChartSeedSym(),
       hasValidCurrentPrice ? currentTokenPrice : 1,
       change24h || 0,
       activeTimeframe
@@ -291,7 +299,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     }
 
     const loadCandles = (isBackgroundRefresh = false) => {
-      const seedSym = resolvedMarketType === 'stock' ? `STOCK:${symbol || 'TOKEN'}` : (symbol || 'TOKEN');
+      const seedSym = getChartSeedSym();
       const initPrice = latestPriceRef.current > 0 ? latestPriceRef.current : (hasValidCurrentPrice ? currentTokenPrice : 1);
 
       if (!isBackgroundRefresh) {
@@ -324,7 +332,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
         effectiveAdminControlled ? undefined : pairAddress,
         networkId,
         contractAddress,
-        { marketType: resolvedMarketType, signal: ac.signal, isAdminControlled: effectiveAdminControlled }
+        { marketType: resolvedMarketType, marketMode: resolvedMarketMode, signal: ac.signal, isAdminControlled: effectiveAdminControlled }
       )
         .then(async (res) => {
           if (!isBackgroundRefresh) {
@@ -455,15 +463,18 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
 
     loadCandles(false);
     const shouldPollLiveCandles =
-      resolvedMarketType !== 'stock' &&
       !effectiveAdminControlled &&
       !isTokenPriceLocked(symbol);
+    const pollMs = resolvedMarketType === 'stock'
+      ? (isSubMinuteTf ? 10_000 : 12_000)
+      : (isSubMinuteTf ? (intervalMs <= 1000 ? 1500 : 3000) : (pairAddress ? 3500 : 4000));
     const refreshTimer = shouldPollLiveCandles
       ? setInterval(() => {
           if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
           if (isSubMinuteTf && loadedSeriesSourceRef.current !== 'binance') return;
+          if (resolvedMarketType === 'stock' && loadedSeriesIsRealRef.current && Date.now() - lastSurgeRefetchAtRef.current < 10_000) return;
           loadCandles(true);
-        }, isSubMinuteTf ? (intervalMs <= 1000 ? 1500 : 3000) : (pairAddress ? 3500 : 4000))
+        }, pollMs)
       : null;
 
     const handleResumeChart = () => {
@@ -516,8 +527,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
 
       // If synthetic fallback initialized at a distant anchor (> 15%) before quote settled, rebase cleanly instead of cliffing
       if (!loadedSeriesIsRealRef.current && !effectiveAdminControlled && relMove > 0.15) {
-        const seedSym = resolvedMarketType === 'stock' ? `STOCK:${symbol || 'TOKEN'}` : (symbol || 'TOKEN');
-        return generateDeterministicPriceSeries(seedSym, currentTokenPrice, change24h || 0, activeTimeframe);
+        return generateDeterministicPriceSeries(getChartSeedSym(), currentTokenPrice, change24h || 0, activeTimeframe);
       }
 
       const volIncrement = Math.max(1, Math.round(relMove * Math.max(120, last.volume * 0.35)));
@@ -796,7 +806,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       periodChange: parseFloat(pChange.toFixed(2)),
       maxVolume: maxVol || 100
     };
-  }, [candles, effectiveLivePrice, change24h, binaryStrikePrice, priceMode, mcapMultiplier, activeIndicator]);
+  }, [candles, effectiveLivePrice, change24h, binaryStrikePrice, priceMode, mcapMultiplier, activeIndicator, intervalMs]);
 
   const isPositive = (hoverIndex !== null ? periodChange : change24h) >= 0;
   const neonGreen = '#00ffa3';

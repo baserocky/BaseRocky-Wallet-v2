@@ -867,14 +867,35 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
                 {isId ? item.id : item.en}
               </button>
             ))}
-            <button
-              type="button"
-              onClick={() => setIsTimeframeModalOpen(true)}
-              className="px-2 py-1 rounded-xl text-slate-400 hover:text-white flex items-center gap-0.5 text-xs font-medium"
-            >
-              <span>{isId ? 'Lainnya' : 'More'}</span>
-              <ChevronDown className="w-3 h-3" />
-            </button>
+            {(() => {
+              const quickKeys = ['15m', '1H', '4H', '1D', '1W'];
+              const isCustomActive = !quickKeys.includes(String(chartTimeframe));
+              const customLabel = isCustomActive
+                ? (String(chartTimeframe) === '1s' || String(chartTimeframe) === '1d' ? (isId ? '1d' : '1s')
+                  : String(chartTimeframe) === '5s' || String(chartTimeframe) === '5d' ? (isId ? '5d' : '5s')
+                  : String(chartTimeframe) === '15s' || String(chartTimeframe) === '15d' ? (isId ? '15d' : '15s')
+                  : String(chartTimeframe) === '2H' || String(chartTimeframe) === '2h' || String(chartTimeframe) === '2j' ? (isId ? '2j' : '2h')
+                  : String(chartTimeframe) === '6H' || String(chartTimeframe) === '6h' || String(chartTimeframe) === '6j' ? (isId ? '6j' : '6h')
+                  : String(chartTimeframe) === '8H' || String(chartTimeframe) === '8h' || String(chartTimeframe) === '8j' ? (isId ? '8j' : '8h')
+                  : String(chartTimeframe) === '12H' || String(chartTimeframe) === '12h' || String(chartTimeframe) === '12j' ? (isId ? '12j' : '12h')
+                  : String(chartTimeframe) === '3D' || String(chartTimeframe) === '3d' || String(chartTimeframe) === '3H' ? (isId ? '3H' : '3D')
+                  : String(chartTimeframe))
+                : (isId ? 'Lainnya' : 'More');
+              return (
+                <button
+                  type="button"
+                  onClick={() => setIsTimeframeModalOpen(true)}
+                  className={`px-2 py-1 rounded-xl flex items-center gap-0.5 text-xs font-bold transition-all ${
+                    isCustomActive
+                      ? 'bg-[#182333] text-[#00f0ff] border border-[#23354d] shadow-sm'
+                      : 'text-slate-400 hover:text-white font-medium'
+                  }`}
+                >
+                  <span>{customLabel}</span>
+                  <ChevronDown className="w-3 h-3" />
+                </button>
+              );
+            })()}
           </div>
 
           <div className="flex items-center gap-1 text-slate-400">
@@ -900,8 +921,10 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
         {/* 4. REAL-TIME CANDLESTICK / LINE CHART (Auto-switches between Futures 24x7 Mark vs Spot Exchange Price) */}
         <div className="px-2 py-1">
           <PriceChart
-            key={`stock-chart-${currentStock.symbol}-${tradeMode}`}
+            key={`stock-chart-${currentStock.symbol}`}
             marketType="stock"
+            marketMode={tradeMode}
+            quoteSource={tradeMode === 'perps' ? 'auto' : 'yahoo'}
             symbol={currentStock.symbol}
             currentPrice={activeDisplayPriceUsd}
             change24h={currentStock.change24h}

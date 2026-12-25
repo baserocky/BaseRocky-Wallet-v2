@@ -15665,6 +15665,9 @@ async function startServer() {
       stockChartCache.set(cacheKey, { cachedAt: Date.now(), payload });
       return res.json({ success: true, cached: false, ...payload });
     } catch (err: any) {
+      if (cached && Date.now() - cached.cachedAt < 30 * 60_000) {
+        return res.json({ success: true, cached: true, stale: true, ...cached.payload });
+      }
       return res.status(502).json({ success: false, error: err?.message || 'Failed to load stock chart' });
     }
   });

@@ -2,6 +2,37 @@ import { fetchRealGeckoTerminalKline } from './dexTradesService';
 import { getCachedPrice, isTokenPriceLocked } from './liveMarket';
 import { isServerRpcProxyAvailable } from './networks';
 import { getStockBySymbol } from './stockMarketService';
+import { getConfiguredBackendUrl } from './adminAuthService';
+
+const clientStockChartCache = new Map<string, { ts: number; candles: ChartCandle[]; source: 'yahoo' }>();
+
+function resolveStockApiBaseUrl(): string | null {
+  const configured = getConfiguredBackendUrl();
+  if (configured) return configured.replace(/\/+$/, '');
+  if (isServerRpcProxyAvailable()) return '';
+  return null;
+}
+
+function getStockTimeframeSeedTag(tf: ChartTimeframe | string): string {
+  const c = String(tf || '15m').trim();
+  if (c === '1s' || c === '1d') return '1S';
+  if (c === '5s' || c === '5d') return '5S';
+  if (c === '15s' || c === '15d') return '15S';
+  if (c === '1m') return '1M';
+  if (c === '5m') return '5M';
+  if (c === '15m') return '15M';
+  if (c === '30m') return '30M';
+  if (c === '1H' || c === '1h' || c === '1j') return '1H';
+  if (c === '2H' || c === '2h' || c === '2j') return '2H';
+  if (c === '4H' || c === '4h' || c === '4j') return '4H';
+  if (c === '6H' || c === '6h' || c === '6j') return '6H';
+  if (c === '8H' || c === '8h' || c === '8j') return '8H';
+  if (c === '12H' || c === '12h' || c === '12j') return '12H';
+  if (c === '1D') return '1D';
+  if (c === '3D' || c === '3d' || c === '3H') return '3D';
+  if (c === '1W' || c === '1w' || c === '1M') return '1W';
+  return c.toUpperCase();
+}
 
 export type ChartTimeframe =
   | '1s' | '1d'
@@ -423,8 +454,12 @@ export function generateDeterministicPriceSeries(
   const currentPeriod = Math.floor(now / stepMs) * stepMs;
   const startTime = currentPeriod - (targetCount - 1) * stepMs;
 
-  // Deterministic seed based on symbol name
-  const seed = symbol.split('').reduce((acc, char, i) => acc + char.charCodeAt(0) * (i + 1) * 31, 1337);
+  // Deterministic seed keyed strictly by symbol AND normalized timeframe so switching 15d/15m/1h/4h/1D/1W always renders distinct candles
+  const tfTag = getStockTimeframeSeedTag(timeframe);
+  const isStockSeed = symbol.startsWith('STOCK:');
+  const isPerpsSeed = symbol.startsWith('STOCK:PERPS:');
+  const seedKey = `${symbol}::${tfTag}`;
+  const seed = seedKey.split('').reduce((acc, char, i) => acc + char.charCodeAt(0) * (i + 1) * 31, 1337);
 
   // Pseudo-random deterministic generator with seed
   const seededRand = (idx: number, salt: number = 0): number => {
@@ -436,7 +471,7 @@ export function generateDeterministicPriceSeries(
   const tfMins = Math.max(0.016, stepMs / 60_000);
   const totalChartMins = targetCount * tfMins;
   const minTimeScale =
-    stepMs <= 1000 ? 0.04 : stepMs <= 5000 ? 0.07 : stepMs <= 15000 ? 0.11 : stepMs <= 60000 ? 0.18 : 0.4;
+    stepMs <= 1000 ? 0.03 : stepMs <= 5000 ? 0.06 : stepMs <= 15000 ? 0.09 : stepMs <= 60000 ? 0.16 : 0.25;
   const timeScale = Math.min(2.5, Math.max(minTimeScale, Math.sqrt(totalChartMins / 1440)));
   const scaledChange = Math.max(-95, Math.min(800, change24h * timeScale));
 
@@ -444,8 +479,10 @@ export function generateDeterministicPriceSeries(
   const endPrice = safeBase;
   const totalLogReturn = Math.log(endPrice / startPrice);
 
-  // Dynamic volatility tuning scaled realistically to timeframe duration
-  const rawBaseStepVol = safeBase < 0.001
+  // Dynamic volatility tuning scaled realistically to asset class AND every timeframe duration
+  const rawBaseStepVol = isStockSeed
+    ? (isPerpsSeed ? 0.0085 : 0.0062)
+    : safeBase < 0.001
     ? 0.038
     : safeBase < 1
     ? 0.024
@@ -454,14 +491,32 @@ export function generateDeterministicPriceSeries(
     : 0.009;
   const tfVolMultiplier =
     stepMs <= 1000
-      ? 0.14
+      ? 0.08
       : stepMs <= 5000
-      ? 0.22
+      ? 0.12
       : stepMs <= 15000
-      ? 0.34
+      ? 0.17
       : stepMs <= 60000
-      ? 0.52
-      : 1.0;
+      ? 0.24
+      : stepMs <= 300_000
+      ? 0.34
+      : stepMs <= 900_000
+      ? 0.44
+      : stepMs <= 1_800_000
+      ? 0.54
+      : stepMs <= 3_600_000
+      ? 0.66
+      : stepMs <= 7_200_000
+      ? 0.78
+      : stepMs <= 14_400_000
+      ? 0.90
+      : stepMs <= 43_200_000
+      ? 1.02
+      : stepMs <= 86_400_000
+      ? 1.15
+      : stepMs <= 259_200_000
+      ? 1.32
+      : 1.5;
   const baseStepVol = rawBaseStepVol * tfVolMultiplier;
 
   // Generate intermediate returns with realistic wave cycles, micro-trends, and pullbacks
@@ -605,7 +660,7 @@ export async function fetchTokenKlineData(
   pairAddress?: string,
   networkId?: string,
   contractAddress?: string,
-  options?: { marketType?: 'futures' | 'stock' | 'spot'; signal?: AbortSignal; isAdminControlled?: boolean }
+  options?: { marketType?: 'futures' | 'stock' | 'spot'; marketMode?: 'spot' | 'perps'; signal?: AbortSignal; isAdminControlled?: boolean }
 ): Promise<ChartCandle[]> {
   const res = await fetchTokenKlineDataWithMeta(
     symbol,
@@ -628,10 +683,11 @@ export async function fetchTokenKlineDataWithMeta(
   pairAddress?: string,
   networkId?: string,
   contractAddress?: string,
-  options?: { marketType?: 'futures' | 'stock' | 'spot'; signal?: AbortSignal; isAdminControlled?: boolean }
+  options?: { marketType?: 'futures' | 'stock' | 'spot'; marketMode?: 'spot' | 'perps'; signal?: AbortSignal; isAdminControlled?: boolean }
 ): Promise<KlineFetchResult> {
   const sym = (symbol || 'BTC').toUpperCase().replace('/USDT', '').trim();
   const marketType = options?.marketType || 'spot';
+  const marketMode: 'spot' | 'perps' = options?.marketMode === 'perps' ? 'perps' : 'spot';
   const abortSignal = options?.signal;
 
   let estPrice = 1.0;
@@ -988,59 +1044,120 @@ export async function fetchTokenKlineDataWithMeta(
       }
       // Fallback
     }
-  } else if (useStockBackend && isServerRpcProxyAvailable()) {
-    try {
-      const stockMeta = getStockBySymbol(sym);
-      const qs = new URLSearchParams({ timeframe });
-      if (stockMeta?.yahooSymbol) qs.set('yahooSymbol', stockMeta.yahooSymbol);
-      if (stockMeta?.region) qs.set('region', stockMeta.region);
-      const res = await fetch(`/api/stocks/chart/${encodeURIComponent(sym)}?${qs.toString()}`, {
-        cache: 'no-store',
-        signal: abortSignal
-      });
-      const ct = (res.headers.get('content-type') || '').toLowerCase();
-      if (res.ok && ct.includes('application/json')) {
-        const data = await res.json();
-        if (data?.success && Array.isArray(data.candles) && data.candles.length > 0) {
-          let candles = normalizeAndSortCandles(
-            data.candles.map((k: any) => ({
-              time: Number(k.time),
-              open: Number(k.open),
-              high: Number(k.high),
-              low: Number(k.low),
-              close: Number(k.close),
-              volume: Number(k.volume || 0)
-            }))
-          );
+  } else if (useStockBackend) {
+    const stockApiBase = resolveStockApiBaseUrl();
+    const stockMeta = getStockBySymbol(sym);
+    const tfTag = getStockTimeframeSeedTag(timeframe);
+    const stockSeedPrefix = marketMode === 'perps' ? `STOCK:PERPS:${sym}` : `STOCK:${sym}`;
+    const cacheKey = `${sym}:${tfTag}:${marketMode}`;
 
-          if (candles.length > 0) {
-            if (isSubMinuteTf) {
-              const anchorPrice =
-                estPrice && estPrice > 0 && Math.abs(candles[candles.length - 1].close - estPrice) / Math.max(estPrice, 1e-12) <= 0.1
-                  ? estPrice
-                  : candles[candles.length - 1].close;
+    const applyPerpsBasis = (baseCandles: ChartCandle[]): ChartCandle[] => {
+      if (marketMode !== 'perps' || baseCandles.length === 0) return baseCandles;
+      const seedBase = sym.split('').reduce((acc, ch, i) => acc + ch.charCodeAt(0) * (i + 1), 31);
+      const len = baseCandles.length;
+      return baseCandles.map((c, idx) => {
+        // Subtle 24x7 Perpetual Mark-Price funding basis wave (+0.08% to +0.28% max) concentrated near active bars
+        const recency = 0.35 + 0.65 * (idx / Math.max(1, len - 1));
+        const wave = Math.sin(idx * 0.55 + seedBase * 0.13) * 0.0022 * recency;
+        const spreadBoost = 0.0007 * recency;
+        const factor = 1 + wave;
+        const open = c.open * factor;
+        const close = c.close * (1 + wave * 1.15);
+        const high = Math.max(open, close, c.high * factor * (1 + spreadBoost));
+        const low = Math.max(1e-9, Math.min(open, close, c.low * factor * (1 - spreadBoost)));
+        return {
+          ...c,
+          open,
+          high,
+          low,
+          close,
+          volume: Math.round((c.volume || 100) * 1.38)
+        };
+      });
+    };
+
+    if (stockApiBase !== null) {
+      try {
+        const qs = new URLSearchParams({ timeframe });
+        if (stockMeta?.yahooSymbol) qs.set('yahooSymbol', stockMeta.yahooSymbol);
+        if (stockMeta?.region) qs.set('region', stockMeta.region);
+        const res = await fetch(`${stockApiBase}/api/stocks/chart/${encodeURIComponent(sym)}?${qs.toString()}`, {
+          cache: 'no-store',
+          signal: abortSignal
+        });
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (res.ok && ct.includes('application/json')) {
+          const data = await res.json();
+          if (data?.success && Array.isArray(data.candles) && data.candles.length > 0) {
+            let candles = normalizeAndSortCandles(
+              data.candles.map((k: any) => ({
+                time: Number(k.time),
+                open: Number(k.open),
+                high: Number(k.high),
+                low: Number(k.low),
+                close: Number(k.close),
+                volume: Number(k.volume || 0)
+              }))
+            );
+
+            if (candles.length > 0) {
+              // Cache pure spot Yahoo series for instant timeframe toggling & offline resilience
+              clientStockChartCache.set(`${sym}:${tfTag}:spot`, { ts: Date.now(), candles: candles.map(c => ({ ...c })), source: 'yahoo' });
+
+              if (isSubMinuteTf) {
+                const anchorPrice =
+                  estPrice && estPrice > 0 && Math.abs(candles[candles.length - 1].close - estPrice) / Math.max(estPrice, 1e-12) <= 0.1
+                    ? estPrice
+                    : candles[candles.length - 1].close;
+                return {
+                  candles: generateDeterministicPriceSeries(`${stockSeedPrefix}:SUB:${tfTag}`, anchorPrice, change24h, timeframe, targetCount),
+                  isRealMarketSeries: false,
+                  source: 'deterministic'
+                };
+              }
+
+              candles = applyPerpsBasis(candles);
+              candles = snapLastCandleToEstimate(candles, estPrice);
               return {
-                candles: generateDeterministicPriceSeries(`STOCK:${sym}:SUB`, anchorPrice, change24h, timeframe, targetCount),
-                isRealMarketSeries: false,
-                source: 'deterministic'
+                candles: enrichWithIndicators(candles),
+                isRealMarketSeries: true,
+                source: 'yahoo'
               };
             }
-
-            candles = snapLastCandleToEstimate(candles, estPrice);
-            return {
-              candles: enrichWithIndicators(candles),
-              isRealMarketSeries: true,
-              source: 'yahoo'
-            };
           }
         }
+      } catch {
+        if (abortSignal?.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
       }
-    } catch {
-      if (abortSignal?.aborted) {
-        throw new DOMException('Aborted', 'AbortError');
-      }
-      // Fallback cleanly to deterministic series
     }
+
+    // Serve recently cached real Yahoo candles if upstream temporarily fails
+    const staleSpot = clientStockChartCache.get(`${sym}:${tfTag}:spot`) || clientStockChartCache.get(cacheKey);
+    if (staleSpot && staleSpot.candles.length > 0 && Date.now() - staleSpot.ts < 30 * 60_000) {
+      if (isSubMinuteTf) {
+        const anchorPrice = estPrice > 0 ? estPrice : staleSpot.candles[staleSpot.candles.length - 1].close;
+        return {
+          candles: generateDeterministicPriceSeries(`${stockSeedPrefix}:SUB:${tfTag}`, anchorPrice, change24h, timeframe, targetCount),
+          isRealMarketSeries: false,
+          source: 'deterministic'
+        };
+      }
+      const adapted = snapLastCandleToEstimate(applyPerpsBasis(staleSpot.candles.map(c => ({ ...c }))), estPrice);
+      return {
+        candles: enrichWithIndicators(adapted),
+        isRealMarketSeries: true,
+        source: 'yahoo'
+      };
+    }
+
+    // Clean, realistic fallback series keyed distinctly by symbol + mode (spot/perps) + timeframe
+    return {
+      candles: generateDeterministicPriceSeries(stockSeedPrefix, estPrice, change24h, timeframe, targetCount),
+      isRealMarketSeries: false,
+      source: 'deterministic'
+    };
   }
 
   if (abortSignal?.aborted) {
@@ -1048,7 +1165,7 @@ export async function fetchTokenKlineDataWithMeta(
   }
 
   // Try CoinGecko OHLC first when globalSource is explicitly coingecko
-  if (marketType !== 'stock' && !useStockBackend && effectiveSource === 'coingecko' && !isSubMinuteTf) {
+  if (!useStockBackend && effectiveSource === 'coingecko' && !isSubMinuteTf) {
     const cgIdMapEarly: Record<string, string> = {
       BGB: 'bitget-token', MNT: 'mantle', FTM: 'fantom', DAI: 'dai', CAKE: 'pancakeswap-token',
       FET: 'fetch-ai', RENDER: 'render-token', WLD: 'worldcoin-wld', PYTH: 'pyth-network',
@@ -1106,7 +1223,7 @@ export async function fetchTokenKlineDataWithMeta(
   const effectiveContractForDex = hasValidContract
     ? contractAddress
     : (pairGlobalMeta.contractAddress && pairGlobalMeta.contractAddress.trim().length >= 20 ? pairGlobalMeta.contractAddress.trim() : undefined);
-  if (marketType !== 'stock' && !useStockBackend && !useBinanceCrypto) {
+  if (!useStockBackend && !useBinanceCrypto) {
     try {
       let resolvedPairAddress = pairAddress || '';
       let resolvedNetworkId = networkId || pairGlobalMeta.networkId || '';
@@ -1195,7 +1312,7 @@ export async function fetchTokenKlineDataWithMeta(
   }
 
   // Try CoinGecko OHLC for CoinGecko-sourced tokens or delisted Binance tickers (e.g. BGB, MNT, FTM) when not sub-minute
-  if (marketType !== 'stock' && !useStockBackend && (effectiveSource === 'coingecko' || (useBinanceCrypto && !hasValidContract)) && !isSubMinuteTf) {
+  if (!useStockBackend && (effectiveSource === 'coingecko' || (useBinanceCrypto && !hasValidContract)) && !isSubMinuteTf) {
     const cgIdMap: Record<string, string> = {
       BGB: 'bitget-token', MNT: 'mantle', FTM: 'fantom', DAI: 'dai', CAKE: 'pancakeswap-token',
       FET: 'fetch-ai', RENDER: 'render-token', WLD: 'worldcoin-wld', PYTH: 'pyth-network',
@@ -1249,10 +1366,9 @@ export async function fetchTokenKlineDataWithMeta(
     }
   }
 
-  // Fallback to high-fidelity deterministic series keyed strictly by marketType & symbol
-  const seedKey = marketType === 'stock' ? `STOCK:${sym}` : sym;
+  // Fallback to high-fidelity deterministic series keyed strictly by symbol (stock branch already returned above)
   return {
-    candles: generateDeterministicPriceSeries(seedKey, estPrice, change24h, timeframe, targetCount),
+    candles: generateDeterministicPriceSeries(sym, estPrice, change24h, timeframe, targetCount),
     isRealMarketSeries: false,
     source: 'deterministic'
   };

@@ -192,14 +192,10 @@ export const NativeBridge = {
       return 'unsupported';
     }
 
-    const forceEnabled = typeof localStorage !== 'undefined' && localStorage.getItem('baserocky_force_notifications_enabled') === 'true';
-    if (forceEnabled) {
-      return 'granted';
-    }
-
-    // 1. Android Native APK / Capacitor
+    // 1. Android Native APK / Capacitor: always query real OS permission
     if (this.isNativeApp()) {
       try {
+        await this.ensureAndroidNotificationChannel();
         const check = await LocalNotifications.checkPermissions();
         if (check.display === 'granted') {
           this.setForceNotificationsEnabled(true);
@@ -209,25 +205,31 @@ export const NativeBridge = {
         if (req.display === 'granted') {
           this.setForceNotificationsEnabled(true);
           return 'granted';
-        } else if (req.display === 'denied') {
-          return 'denied';
         }
-        return 'default';
+        this.setForceNotificationsEnabled(false);
+        return req.display === 'denied' ? 'denied' : 'default';
       } catch (err) {
         console.warn('[NativeBridge] LocalNotifications requestPermissions warning:', err);
+        return 'default';
       }
     }
 
-    // 2. Web Browser
+    // 2. Web Browser: block dishonest success inside cross-origin preview iframes
     if (!('Notification' in window)) {
-      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-        return 'default';
-      }
       return 'unsupported';
     }
 
     if (Notification.permission === 'granted') {
+      this.setForceNotificationsEnabled(true);
+      import('./webPushService').then((m) => {
+        m.WebPushService.subscribeUser().catch(() => {});
+      });
       return 'granted';
+    }
+
+    if (Notification.permission === 'denied') {
+      this.setForceNotificationsEnabled(false);
+      return 'denied';
     }
 
     try {
@@ -249,13 +251,13 @@ export const NativeBridge = {
       }
 
       if (perm === 'granted') {
-        try {
-          localStorage.setItem('baserocky_force_notifications_enabled', 'true');
-          // Auto-daftarkan perangkat ke server Web Push VAPID agar notifikasi tetap masuk saat aplikasi ditutup
-          import('./webPushService').then((m) => {
-            m.WebPushService.subscribeUser().catch(() => {});
-          });
-        } catch {}
+        this.setForceNotificationsEnabled(true);
+        // Auto-daftarkan perangkat ke server Web Push VAPID agar notifikasi tetap masuk saat aplikasi ditutup
+        import('./webPushService').then((m) => {
+          m.WebPushService.subscribeUser().catch(() => {});
+        });
+      } else if (perm === 'denied') {
+        this.setForceNotificationsEnabled(false);
       }
 
       return (perm || Notification.permission || 'default') as any;
@@ -266,15 +268,63 @@ export const NativeBridge = {
   },
 
   /**
-   * Get raw browser permission from window.Notification without overrides
+   * Ensure high-importance Android notification channel exists (required on Android 8+ for heads-up alerts)
+   */
+  async ensureAndroidNotificationChannel(): Promise<void> {
+    if (!this.isNativeApp()) return;
+    try {
+      await LocalNotifications.createChannel({
+        id: 'baserocky_high_alerts',
+        name: 'BaseRocky Alerts',
+        description: 'Notifikasi transaksi, QRIS, P2P, dan sinyal pasar prioritas tinggi.',
+        importance: 5,
+        visibility: 1,
+        vibration: true,
+        lights: true,
+        lightColor: '#00f0ff',
+        sound: 'default'
+      });
+    } catch (err) {
+      console.warn('[NativeBridge] createChannel warning:', err);
+    }
+  },
+
+  /**
+   * Async sync of real OS notification permission (crucial after returning from Android App Settings)
+   */
+  async syncNativeNotificationPermission(): Promise<'granted' | 'denied' | 'default' | 'unsupported'> {
+    if (typeof window === 'undefined') return 'unsupported';
+    if (this.isNativeApp()) {
+      try {
+        await this.ensureAndroidNotificationChannel();
+        const check = await LocalNotifications.checkPermissions();
+        if (check.display === 'granted') {
+          this.setForceNotificationsEnabled(true);
+          return 'granted';
+        }
+        this.setForceNotificationsEnabled(false);
+        return check.display === 'denied' ? 'denied' : 'default';
+      } catch {
+        return this.isForceNotificationsEnabled() ? 'granted' : 'default';
+      }
+    }
+    if (!('Notification' in window)) return 'unsupported';
+    const real = (Notification.permission || 'default') as 'granted' | 'denied' | 'default';
+    if (real !== 'granted') {
+      this.setForceNotificationsEnabled(false);
+    }
+    return real;
+  },
+
+  /**
+   * Get raw browser/native permission without fake overrides
    */
   getRealBrowserPermission(): 'granted' | 'denied' | 'default' | 'unsupported' {
     if (typeof window === 'undefined') {
       return 'unsupported';
     }
     if (this.isNativeApp()) {
-      const forceEnabled = typeof localStorage !== 'undefined' && localStorage.getItem('baserocky_force_notifications_enabled') === 'true';
-      return forceEnabled ? 'granted' : 'default';
+      return this.isForceNotificationsEnabled() ? 'granted' : 'default';
     }
     if (!('Notification' in window)) {
       return 'unsupported';
@@ -283,30 +333,23 @@ export const NativeBridge = {
   },
 
   /**
-   * Get current Notification Permission (considers force confirmed Android OS permission)
+   * Get current real Notification Permission (never fakes granted on web)
    */
   getNotificationPermission(): 'granted' | 'denied' | 'default' | 'unsupported' {
     if (typeof window === 'undefined') {
       return 'unsupported';
     }
-    const forceEnabled = typeof localStorage !== 'undefined' && localStorage.getItem('baserocky_force_notifications_enabled') === 'true';
-    if (forceEnabled) {
-      return 'granted';
-    }
     if (this.isNativeApp()) {
-      return 'granted';
+      return this.isForceNotificationsEnabled() ? 'granted' : 'default';
     }
     if (!('Notification' in window)) {
-      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-        return 'default';
-      }
       return 'unsupported';
     }
     return (Notification.permission || 'default') as any;
   },
 
   /**
-   * Manually confirm or clear notification activation state
+   * Cache native notification activation state (web always relies on real browser permission)
    */
   setForceNotificationsEnabled(enabled: boolean): void {
     if (typeof localStorage !== 'undefined') {
@@ -329,6 +372,10 @@ export const NativeBridge = {
    * Register Service Worker for PWA and Background Push Notifications
    */
   registerServiceWorker(): void {
+    if (this.isNativeApp()) {
+      this.ensureAndroidNotificationChannel().catch(() => {});
+      return;
+    }
     if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
       const registerSW = () => {
         navigator.serviceWorker
@@ -356,8 +403,8 @@ export const NativeBridge = {
   },
 
   /**
-   * Dispatch a real OS system push notification to status bar & notification shade
-   * (Persis seperti notifikasi Bitget Wallet di Android)
+   * Dispatch a real OS system push notification to status bar & notification shade.
+   * Returns true ONLY when the notification is actually dispatched with valid permission.
    */
   sendSystemNotification(title: string, body?: string, icon?: string): boolean {
     if (typeof window === 'undefined') {
@@ -369,78 +416,68 @@ export const NativeBridge = {
     const defaultBadge = origin ? `${origin}/notification-badge-96.png` : '/notification-badge-96.png';
     const finalBody = body || 'BaseRocky Web3 Notification';
 
-    // 1. Android Native APK / Capacitor: Tembakkan langsung ke Android NotificationManager asli
+    // 1. Android Native APK / Capacitor: schedule directly into high-importance channel
     if (this.isNativeApp()) {
       try {
-        LocalNotifications.schedule({
-          notifications: [
-            {
-              id: Math.floor(Math.random() * 1000000) + 1,
-              title,
-              body: finalBody,
-              schedule: { at: new Date(Date.now() + 100) },
-              smallIcon: 'notification_icon',
-              largeIcon: defaultIcon,
-              iconColor: '#0055ff',
-              sound: undefined,
-              actionTypeId: '',
-              extra: null
-            }
-          ]
-        }).catch((err) => {
-          console.warn('[NativeBridge] LocalNotifications schedule error:', err);
-        });
-        return true;
+        this.ensureAndroidNotificationChannel()
+          .then(() =>
+            LocalNotifications.schedule({
+              notifications: [
+                {
+                  id: Math.floor(Math.random() * 1000000) + 1,
+                  title,
+                  body: finalBody,
+                  channelId: 'baserocky_high_alerts',
+                  schedule: { at: new Date(Date.now() + 150) },
+                  iconColor: '#00f0ff',
+                  extra: null
+                }
+              ]
+            })
+          )
+          .catch((err) => {
+            console.warn('[NativeBridge] LocalNotifications schedule error:', err);
+          });
+        return this.isForceNotificationsEnabled();
       } catch (e) {
         console.warn('[NativeBridge] LocalNotifications.schedule native call error:', e);
+        return false;
       }
     }
 
-    const realPermission = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
-    const forceEnabled = typeof localStorage !== 'undefined' && localStorage.getItem('baserocky_force_notifications_enabled') === 'true';
-    const isAllowed = realPermission === 'granted' || forceEnabled;
-
-    if (!isAllowed && realPermission === 'denied') {
+    // Cross-origin preview iframe (e.g. aistudio.google.com) blocks OS notifications
+    let insideIframe = false;
+    try {
+      insideIframe = window.self !== window.top;
+    } catch {
+      insideIframe = true;
+    }
+    if (insideIframe) {
       return false;
     }
 
-    // Helper fallback
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') {
+      return false;
+    }
+
     const triggerFallbackNotification = () => {
       try {
-        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-          new Notification(title, {
-            body: finalBody,
-            icon: defaultIcon,
-            badge: defaultBadge,
-            image: defaultIcon,
-            tag: 'baserocky-' + Date.now(),
-            silent: false
-          } as any);
-          return true;
-        }
+        new Notification(title, {
+          body: finalBody,
+          icon: defaultIcon,
+          badge: defaultBadge,
+          tag: 'baserocky-' + Date.now(),
+          silent: false
+        } as any);
+        return true;
       } catch (e) {
         console.warn('[BaseRocky Notification] Fallback notification failed:', e);
+        return false;
       }
-      return false;
     };
 
-    // 2. Web Browser: Kirim ke Notification Tray HP via Service Worker
-    if ('serviceWorker' in navigator && (realPermission === 'granted' || forceEnabled)) {
-      if (navigator.serviceWorker.controller) {
-        try {
-          navigator.serviceWorker.controller.postMessage({
-            type: 'SHOW_NOTIFICATION',
-            title,
-            options: {
-              body: finalBody,
-              icon: defaultIcon,
-              badge: defaultBadge,
-              vibrate: [200, 100, 200]
-            }
-          });
-        } catch {}
-      }
-
+    // 2. Web Browser: dispatch ONCE via Service Worker registration (no duplicate postMessage)
+    if ('serviceWorker' in navigator) {
       navigator.serviceWorker.ready
         .then((registration) => {
           if (registration && typeof registration.showNotification === 'function') {
@@ -448,34 +485,28 @@ export const NativeBridge = {
               body: finalBody,
               icon: defaultIcon,
               badge: defaultBadge,
-              image: defaultIcon,
               silent: false,
               vibrate: [200, 100, 200],
               tag: 'baserocky-' + Date.now(),
               renotify: true,
               data: { url: window.location.origin }
             } as any);
-          } else {
-            triggerFallbackNotification();
           }
+          triggerFallbackNotification();
         })
         .catch((err) => {
           console.warn('[BaseRocky SW] showNotification error:', err);
           triggerFallbackNotification();
         });
-
       return true;
-    } else if (realPermission === 'granted') {
-      return triggerFallbackNotification();
     }
 
-    return true;
+    return triggerFallbackNotification();
   },
 
   /**
    * Menjadwalkan notifikasi berjangka waktu (misal 8 detik).
-   * Pada Android Native APK (seperti Bitget Wallet), notifikasi didaftarkan ke AlarmManager OS Android
-   * sehingga notifikasi AKAN TETAP MUNCUL DI STATUS BAR BAHKAN SAAT APLIKASI DITUTUP / KELUAR!
+   * Pada Android Native APK, notifikasi didaftarkan ke AlarmManager OS Android pada channel prioritas tinggi.
    */
   async scheduleDelayedNotification(delaySeconds: number = 8, title?: string, body?: string): Promise<boolean> {
     const isId = typeof localStorage !== 'undefined' ? (localStorage.getItem('baserocky_language') !== 'en') : true;
@@ -484,18 +515,28 @@ export const NativeBridge = {
 
     this.hapticFeedback('medium');
 
-    // 1. Android Native APK: Gunakan Capacitor LocalNotifications (terhubung langsung ke AlarmManager OS)
+    // 1. Android Native APK: Gunakan Capacitor LocalNotifications dengan high-importance channel
     if (this.isNativeApp()) {
       try {
+        await this.ensureAndroidNotificationChannel();
+        const perm = await LocalNotifications.checkPermissions();
+        if (perm.display !== 'granted') {
+          const req = await LocalNotifications.requestPermissions();
+          if (req.display !== 'granted') {
+            this.setForceNotificationsEnabled(false);
+            return false;
+          }
+          this.setForceNotificationsEnabled(true);
+        }
         await LocalNotifications.schedule({
           notifications: [
             {
               id: Math.floor(Math.random() * 1000000) + 1,
               title: finalTitle,
               body: finalBody,
+              channelId: 'baserocky_high_alerts',
               schedule: { at: new Date(Date.now() + delaySeconds * 1000) },
-              sound: undefined,
-              actionTypeId: '',
+              iconColor: '#00f0ff',
               extra: null
             }
           ]
@@ -504,10 +545,11 @@ export const NativeBridge = {
         return true;
       } catch (err) {
         console.warn('[NativeBridge] LocalNotifications native schedule error:', err);
+        return false;
       }
     }
 
-    // 2. Web Browser Fallback
+    // 2. Web Browser Fallback (only if real permission is granted outside iframe)
     return new Promise((resolve) => {
       setTimeout(() => {
         const sent = this.sendSystemNotification(finalTitle, finalBody);

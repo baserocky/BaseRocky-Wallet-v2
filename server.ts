@@ -122,6 +122,37 @@ async function broadcastPushNotification(payload: { title: string; body: string;
   return { sent: sentCount, failed: staleEndpoints.length };
 }
 
+const pushSelfTestRateLimits = new Map<string, number>();
+
+async function sendPushToSingleEndpoint(
+  endpoint: string,
+  payload: { title: string; body: string; url?: string; tag?: string; icon?: string; badge?: string }
+): Promise<{ sent: number; failed: number; notFound?: boolean }> {
+  const subRecord = pushSubscriptions.find((s) => s.subscription?.endpoint === endpoint);
+  if (!subRecord) {
+    return { sent: 0, failed: 0, notFound: true };
+  }
+  const payloadString = JSON.stringify({
+    icon: '/notification-logo.png',
+    badge: '/notification-badge-96.png',
+    url: '/',
+    tag: 'push-test-' + Date.now(),
+    ...payload
+  });
+  try {
+    await webpush.sendNotification(subRecord.subscription, payloadString);
+    return { sent: 1, failed: 0 };
+  } catch (error: any) {
+    if (error?.statusCode === 404 || error?.statusCode === 410) {
+      pushSubscriptions = pushSubscriptions.filter((s) => s.subscription?.endpoint !== endpoint);
+      savePushSubscriptions();
+    } else {
+      console.warn('[WebPush] Single send error:', error?.message || error);
+    }
+    return { sent: 0, failed: 1 };
+  }
+}
+
 // In-Memory persistent server store (survives client reloads)
 interface ServerPresaleCampaign {
   id: string;
@@ -5362,11 +5393,12 @@ async function startServer() {
     return { token: rawToken, expiresAt };
   };
 
-  app.post('/api/push/send-test', requireAdminAuth, async (req, res) => {
-    const { title, body, delaySeconds } = req.body;
-    const finalTitle = title || 'BTC breaks out';
-    const finalBody = body || 'BTC breaks above $81,000, now at $81,014.';
-    const delay = Number(delaySeconds) || 0;
+  app.post('/api/push/send-test', async (req, res) => {
+    const isAdmin = isAdminAuthenticated(req);
+    const { title, body, delaySeconds, endpoint } = req.body || {};
+    const finalTitle = String(title || 'BTC breaks out').trim().slice(0, 100);
+    const finalBody = String(body || 'BTC breaks above $81,000, now at $81,014.').trim().slice(0, 240);
+    const delay = Math.max(0, Math.min(15, Number(delaySeconds) || 0));
 
     if (pushSubscriptions.length === 0) {
       return res.status(400).json({
@@ -5375,30 +5407,59 @@ async function startServer() {
       });
     }
 
-    if (delay > 0) {
-      console.log(`[WebPush] Scheduling background push in ${delay} seconds for ${pushSubscriptions.length} device(s). User can now CLOSE the app.`);
-      setTimeout(async () => {
-        console.log(`[WebPush] Executing background push to ${pushSubscriptions.length} device(s)...`);
-        await broadcastPushNotification({
-          title: finalTitle,
-          body: finalBody,
-          url: '/'
+    // Non-admin callers may only send a rate-limited test push to their own registered endpoint
+    const targetEndpoint = typeof endpoint === 'string' ? endpoint.trim() : '';
+    if (!isAdmin) {
+      if (!targetEndpoint || !/^https:\/\//i.test(targetEndpoint)) {
+        return res.status(401).json({
+          success: false,
+          error: 'Endpoint langganan perangkat diperlukan untuk tes notifikasi.'
         });
+      }
+      const matched = pushSubscriptions.some((s) => s.subscription?.endpoint === targetEndpoint);
+      if (!matched) {
+        return res.status(404).json({
+          success: false,
+          error: 'Perangkat ini belum terdaftar untuk Push Notification di server.'
+        });
+      }
+      const lastTs = pushSelfTestRateLimits.get(targetEndpoint) || 0;
+      if (Date.now() - lastTs < 5000) {
+        return res.status(429).json({
+          success: false,
+          error: 'Tunggu beberapa detik sebelum mengirim tes notifikasi lagi.'
+        });
+      }
+      pushSelfTestRateLimits.set(targetEndpoint, Date.now());
+    }
+
+    const dispatch = () =>
+      isAdmin && !targetEndpoint
+        ? broadcastPushNotification({ title: finalTitle, body: finalBody, url: '/' })
+        : sendPushToSingleEndpoint(targetEndpoint, { title: finalTitle, body: finalBody, url: '/' });
+
+    if (delay > 0) {
+      console.log(`[WebPush] Scheduling background push in ${delay}s (${isAdmin && !targetEndpoint ? 'broadcast' : 'single-device'}).`);
+      setTimeout(async () => {
+        await dispatch();
       }, delay * 1000);
 
       return res.json({
         success: true,
         message: `Notifikasi server dijadwalkan dalam ${delay} detik. Segera tutup aplikasi / kunci layar HP Anda!`,
         scheduledIn: delay,
-        registeredDevices: pushSubscriptions.length
+        registeredDevices: isAdmin && !targetEndpoint ? pushSubscriptions.length : 1
       });
     }
 
-    const result = await broadcastPushNotification({
-      title: finalTitle,
-      body: finalBody,
-      url: '/'
-    });
+    const result = await dispatch();
+    if (result.sent === 0) {
+      return res.status(502).json({
+        success: false,
+        error: 'Push server gagal mengirim ke perangkat. Coba daftarkan ulang izin notifikasi.',
+        ...result
+      });
+    }
 
     res.json({
       success: true,

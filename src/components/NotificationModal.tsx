@@ -93,7 +93,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
   useEffect(() => {
     if (!isOpen) return;
     const syncPerm = async () => {
-      const p = NativeBridge.getNotificationPermission();
+      const p = await NativeBridge.syncNativeNotificationPermission();
       setPermissionState(p);
       setRealBrowserPerm(NativeBridge.getRealBrowserPermission());
       const inIframe = WebPushService.isInsideIframe();
@@ -154,75 +154,108 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
     setIsRequestingPerm(true);
     NativeBridge.hapticFeedback('medium');
     try {
+      if (!NativeBridge.isNativeApp() && WebPushService.isInsideIframe()) {
+        showToast({
+          type: 'warning',
+          title: isId ? 'Buka di Browser Chrome Langsung' : 'Open Directly in Chrome',
+          message: isId
+            ? 'Pratinjau iFrame AI Studio memblokir izin notifikasi HP. Salin tautan & buka langsung di Chrome atau gunakan APK.'
+            : 'The AI Studio preview iFrame blocks phone notification permissions. Copy the link & open directly in Chrome or use the APK.'
+        });
+        return;
+      }
+
       const perm = await NativeBridge.requestNotificationPermission();
       setPermissionState(perm);
+      setRealBrowserPerm(NativeBridge.getRealBrowserPermission());
       if (perm === 'granted') {
-        NativeBridge.setForceNotificationsEnabled(true);
         handleUpdateNotifSettings({ pushNotifications: true, enabled: true });
-        showToast({
-          type: 'success',
-          title: isId ? 'Notifikasi HP Berhasil Aktif! 🎉' : 'Phone Notifications Enabled! 🎉',
-          message: isId ? 'Pemberitahuan P2P, deposit QRIS, dan sinyal pasar kini aktif di layar HP Anda.' : 'P2P alerts, QRIS deposits, and market signals are now active on your phone.'
-        });
-        NativeBridge.playNotificationSound('success');
-        NativeBridge.sendSystemNotification(
+        const sent = NativeBridge.sendSystemNotification(
           isId ? '🎉 BaseRocky Notifikasi Aktif!' : '🎉 BaseRocky Notifications Active!',
           isId ? 'Notifikasi handphone Anda telah berhasil terhubung dan siap menerima pesan transaksi.' : 'Your phone notifications are connected and ready to receive transaction alerts.'
         );
+        if (sent) {
+          NativeBridge.playNotificationSound('success');
+          showToast({
+            type: 'success',
+            title: isId ? 'Notifikasi HP Berhasil Aktif! 🎉' : 'Phone Notifications Enabled! 🎉',
+            message: isId ? 'Pemberitahuan P2P, deposit QRIS, dan sinyal pasar kini aktif di layar HP Anda.' : 'P2P alerts, QRIS deposits, and market signals are now active on your phone.'
+          });
+        }
       } else {
         showToast({
-          type: 'info',
-          title: isId ? 'Izin Status Android' : 'Android Permission Status',
-          message: isId ? 'Jika notifikasi sudah diaktifkan di Setelan HP Anda (seperti di Pengaturan Aplikasi), silakan tekan tombol "Saya Sudah Izinkan di Setelan HP" di bawah.' : 'If notifications are already enabled in your phone Settings, tap "I Already Allowed in Phone Settings" below.'
+          type: 'warning',
+          title: isId ? 'Izin Notifikasi Belum Aktif' : 'Notification Permission Required',
+          message: isId
+            ? 'Izin notifikasi masih diblokir atau belum diberikan. Buka ikon gembok di bilah alamat Chrome / Setelan Aplikasi Android lalu pilih "Izinkan".'
+            : 'Notification permission is still blocked or unset. Open Chrome Site Settings / Android App Settings and choose "Allow".'
         });
       }
-    } catch (err) {
+    } catch {
       showToast({
         type: 'warning',
         title: isId ? 'Izin Notifikasi' : 'Notification Permission',
-        message: isId ? 'Tidak dapat menampilkan pop-up browser. Anda dapat langsung mengonfirmasi izin di bawah.' : 'Could not trigger browser prompt. You can confirm permission below.'
+        message: isId ? 'Tidak dapat menampilkan pop-up izin browser. Buka aplikasi langsung di Chrome atau APK.' : 'Could not trigger browser permission prompt. Open the app directly in Chrome or APK.'
       });
     } finally {
       setIsRequestingPerm(false);
     }
   };
 
-  const handleForceConfirmPermission = () => {
-    NativeBridge.hapticFeedback('success');
-    NativeBridge.setForceNotificationsEnabled(true);
-    setPermissionState('granted');
+  const handleForceConfirmPermission = async () => {
+    NativeBridge.hapticFeedback('medium');
+    if (!NativeBridge.isNativeApp() && WebPushService.isInsideIframe()) {
+      showToast({
+        type: 'warning',
+        title: isId ? 'Terblokir Pratinjau iFrame' : 'Blocked by iFrame Preview',
+        message: isId
+          ? 'Notifikasi tidak bisa dikirim dari dalam pratinjau aistudio.google.com. Buka langsung di tab Chrome baru atau APK Android.'
+          : 'Notifications cannot be sent from inside the aistudio.google.com preview. Open directly in Chrome or the Android APK.'
+      });
+      return;
+    }
+
+    const realPerm = await NativeBridge.syncNativeNotificationPermission();
+    setPermissionState(realPerm);
+    setRealBrowserPerm(NativeBridge.getRealBrowserPermission());
+
+    if (realPerm !== 'granted') {
+      showToast({
+        type: 'warning',
+        title: isId ? 'Izin Asli HP Belum Terdeteksi' : 'Real Phone Permission Not Granted',
+        message: isId
+          ? 'Sistem HP/browser masih melaporkan izin notifikasi belum aktif. Pastikan sakelar Notifikasi untuk situs/aplikasi ini sudah "Izinkan".'
+          : 'The phone OS/browser still reports notifications are not allowed. Please turn on the Notification toggle in Settings.'
+      });
+      return;
+    }
+
     handleUpdateNotifSettings({ pushNotifications: true, enabled: true });
-    showToast({
-      type: 'success',
-      title: isId ? 'Notifikasi Android Dikonfirmasi! 🚀' : 'Android Notifications Confirmed! 🚀',
-      message: isId ? 'Status notifikasi HP telah diaktifkan. Mengirimkan notifikasi tes ke layar & status bar HP Anda...' : 'Phone notifications activated. Sending test alert to your lock screen & status bar...'
-    });
     NativeBridge.playNotificationSound('success');
-    NativeBridge.sendSystemNotification(
+    const sent = NativeBridge.sendSystemNotification(
       isId ? '🎉 BaseRocky Wallet Aktif!' : '🎉 BaseRocky Wallet Active!',
       isId ? 'Pemberitahuan P2P, QRIS, & sinyal bot kini langsung muncul di status bar & layar kunci HP.' : 'P2P alerts, QRIS, and bot signals now appear directly in your status bar & lock screen.'
     );
+    showToast({
+      type: sent ? 'success' : 'warning',
+      title: sent
+        ? (isId ? 'Notifikasi Android Aktif! 🚀' : 'Android Notifications Active! 🚀')
+        : (isId ? 'Gagal Mengirim Notifikasi' : 'Failed to Dispatch Notification'),
+      message: sent
+        ? (isId ? 'Izin OS terverifikasi. Notifikasi tes dikirim ke status bar & layar kunci HP Anda.' : 'OS permission verified. Test alert sent to your status bar & lock screen.')
+        : (isId ? 'Periksa ulang izin notifikasi di Setelan HP Anda.' : 'Please re-check notification permissions in phone Settings.')
+    });
   };
 
   const handleSendTestNotification = async () => {
-    NativeBridge.hapticFeedback('success');
-    NativeBridge.playNotificationSound('success');
-
-    // Minta izin jika masih default
-    await NativeBridge.requestNotificationPermission();
+    NativeBridge.hapticFeedback('medium');
 
     const notifTitle = isId ? 'BTC Melonjak Naik' : 'BTC breaks out';
     const notifBody = isId
       ? 'BTC menembus di atas $81.000, sekarang di harga $81.014.'
       : 'BTC breaks above $81,000, now at $81,014.';
 
-    // 1. Dispatch real OS / ServiceWorker notification to status bar
-    NativeBridge.sendSystemNotification(
-      notifTitle,
-      notifBody
-    );
-
-    // 2. Simpan ke riwayat lokal
+    // Simpan ke riwayat lokal
     NotificationService.saveNotifications([
       {
         id: 'notif-' + Date.now(),
@@ -236,11 +269,52 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
       ...NotificationService.getStoredNotifications().slice(0, 99)
     ]);
 
-    showToast({
-      type: 'success',
-      title: isId ? 'Notifikasi Terkirim! 🚀' : 'Notification Sent! 🚀',
-      message: isId ? 'Periksa status bar dan bilah notifikasi HP Anda.' : 'Check your phone status bar and notification tray.'
-    });
+    // Cek apakah dibuka di dalam iframe pratinjau
+    if (!NativeBridge.isNativeApp() && WebPushService.isInsideIframe()) {
+      showToast({
+        type: 'warning',
+        title: isId ? 'Disimpan di Riwayat • Diblokir iFrame' : 'Saved to History • Blocked by iFrame',
+        message: isId
+          ? 'Notifikasi tidak bisa muncul di status bar selama masih dibuka lewat preview aistudio.google.com. Buka di Chrome langsung atau APK Android.'
+          : 'Notifications cannot appear in the phone status bar inside the aistudio.google.com preview. Open directly in Chrome or the Android APK.'
+      });
+      return;
+    }
+
+    // Minta izin asli jika masih default
+    const perm = await NativeBridge.requestNotificationPermission();
+    setPermissionState(perm);
+    setRealBrowserPerm(NativeBridge.getRealBrowserPermission());
+
+    if (perm !== 'granted') {
+      showToast({
+        type: 'warning',
+        title: isId ? 'Izin Notifikasi HP Belum Aktif' : 'Phone Permission Not Enabled',
+        message: isId
+          ? 'Riwayat tersimpan di aplikasi, tetapi izin notifikasi HP belum diaktifkan. Tekan "Izinkan" di Setelan Chrome / Aplikasi Android.'
+          : 'Saved to in-app history, but phone notification permission is not allowed yet. Enable it in Chrome / Android App Settings.'
+      });
+      return;
+    }
+
+    // Kirim notifikasi OS asli dan cek hasil sebenarnya
+    const sent = NativeBridge.sendSystemNotification(notifTitle, notifBody);
+    if (sent) {
+      NativeBridge.playNotificationSound('success');
+      showToast({
+        type: 'success',
+        title: isId ? 'Notifikasi Terkirim! 🚀' : 'Notification Sent! 🚀',
+        message: isId ? 'Periksa status bar dan bilah notifikasi HP Anda.' : 'Check your phone status bar and notification tray.'
+      });
+    } else {
+      showToast({
+        type: 'warning',
+        title: isId ? 'Gagal Mengirim ke Status Bar HP' : 'Could Not Send to Status Bar',
+        message: isId
+          ? 'Notifikasi tersimpan di riwayat aplikasi, namun sistem HP menolak pengiriman. Pastikan tidak diblokir di Pengaturan.'
+          : 'Saved in app history, but your device blocked delivery. Please check your notification settings.'
+      });
+    }
   };
 
   const handleBackgroundTest = async () => {

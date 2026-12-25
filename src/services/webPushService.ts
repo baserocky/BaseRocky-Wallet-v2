@@ -247,9 +247,17 @@ export const WebPushService = {
       const finalTitle = title || (isId ? 'BTC Melonjak Naik' : 'BTC breaks out');
       const finalBody = body || (isId ? 'BTC menembus di atas $81.000, sekarang di harga $81.014.' : 'BTC breaks above $81,000, now at $81,014.');
 
-      // 1. Android Native APK / Capacitor: Tembakkan ke AlarmManager OS Android asli (seperti Bitget Wallet)
+      // 1. Android Native APK / Capacitor: Tembakkan ke AlarmManager OS Android asli (channel prioritas tinggi)
       if (NativeBridge.isNativeApp()) {
-        await NativeBridge.scheduleDelayedNotification(delaySeconds, finalTitle, finalBody);
+        const scheduled = await NativeBridge.scheduleDelayedNotification(delaySeconds, finalTitle, finalBody);
+        if (!scheduled) {
+          return {
+            success: false,
+            message: isId
+              ? 'Izin notifikasi Android belum diaktifkan. Aktifkan di Pengaturan Aplikasi HP terlebih dahulu.'
+              : 'Android notification permission is not granted. Enable it in your phone App Settings first.'
+          };
+        }
         return {
           success: true,
           message: isId
@@ -270,12 +278,16 @@ export const WebPushService = {
 
       // 2. Web Browser jika PushManager tidak didukung
       if (!this.isSupported()) {
-        await NativeBridge.scheduleDelayedNotification(delaySeconds, finalTitle, finalBody);
+        const scheduled = await NativeBridge.scheduleDelayedNotification(delaySeconds, finalTitle, finalBody);
         return {
-          success: true,
-          message: isId
-            ? `Notifikasi browser dijadwalkan dalam ${delaySeconds} detik.`
-            : `Browser notification scheduled in ${delaySeconds} seconds.`
+          success: scheduled,
+          message: scheduled
+            ? isId
+              ? `Notifikasi browser dijadwalkan dalam ${delaySeconds} detik.`
+              : `Browser notification scheduled in ${delaySeconds} seconds.`
+            : isId
+              ? 'Izin notifikasi browser belum aktif.'
+              : 'Browser notification permission is not enabled.'
         };
       }
 
@@ -291,7 +303,8 @@ export const WebPushService = {
         body: JSON.stringify({
           title: finalTitle,
           body: finalBody,
-          delaySeconds
+          delaySeconds,
+          endpoint: subResult.subscription?.endpoint
         })
       });
 

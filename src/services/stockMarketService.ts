@@ -1250,7 +1250,7 @@ export function normalizeStockMarketConfig(raw?: Partial<StockMarketAdminConfig>
     enabled: src.enabled !== false,
     globalAutoSyncEnabled: src.globalAutoSyncEnabled !== false,
     tradingFeePercent:
-      typeof src.tradingFeePercent === 'number' && Number.isFinite(src.tradingFeePercent) && src.tradingFeePercent >= 0
+      typeof src.tradingFeePercent === 'number' && Number.isFinite(src.tradingFeePercent) && src.tradingFeePercent >= 0 && src.tradingFeePercent <= 0.5
         ? Number(src.tradingFeePercent.toFixed(4))
         : 0.08,
     maxLeverage:

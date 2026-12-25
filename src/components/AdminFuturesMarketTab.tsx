@@ -395,7 +395,11 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
     try {
       const nextFutCfg: FuturesConfig = {
         ...futuresConfig,
-        tradingFeePercent: Math.max(0, Math.min(5, parseFloat(feeInput) || 0.08)),
+        tradingFeePercent: (() => {
+          const parsed = parseFloat(feeInput);
+          if (!Number.isFinite(parsed) || parsed < 0 || parsed > 0.5) return 0.08;
+          return Number(parsed.toFixed(4));
+        })(),
         liquidationFeePercent: Math.max(0, Math.min(10, parseFloat(liqFeeInput) || 0.5)),
         maxLeverage: Math.max(1, Math.min(200, Math.round(parseFloat(maxLevInput) || 100))),
         minMarginUsd: Math.max(0.5, parseFloat(minMarginInput) || 1),
@@ -1077,12 +1081,12 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
         {/* Futures Economic Parameters */}
         <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5 items-end bg-[#090e16] border border-[#192434] rounded-xl p-3">
           <div className="space-y-1">
-            <label className="text-[10px] font-semibold text-slate-300">Fee Trading (%)</label>
+            <label className="text-[10px] font-semibold text-slate-300">Fee Trading (%) <span className="text-slate-500 font-normal">≤0.5</span></label>
             <input
               type="number"
               step="0.01"
               min="0"
-              max="5"
+              max="0.5"
               value={feeInput}
               onChange={(e) => setFeeInput(e.target.value)}
               className="w-full bg-[#111926] border border-[#223147] rounded-lg px-2.5 py-1.5 text-xs text-white font-mono tabular-nums focus:outline-none focus:border-[#00f0ff]"

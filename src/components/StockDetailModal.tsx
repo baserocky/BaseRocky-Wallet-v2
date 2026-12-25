@@ -357,13 +357,15 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
   const syncedTimeStr = lastSyncedAt.toTimeString().slice(0, 8);
 
   const effLeverage = tradeMode === 'perps' ? Math.min(leverage, stockAdminCfg.maxLeverage || 50) : 1;
-  const effFeeRate = (stockAdminCfg.tradingFeePercent ?? 0.08) / 100;
-  const feeMultiplier = 1 + effLeverage * effFeeRate;
+  const rawStockFeePct = Number(stockAdminCfg.tradingFeePercent);
+  const safeStockFeePct = Number.isFinite(rawStockFeePct) && rawStockFeePct >= 0 && rawStockFeePct <= 0.5 ? rawStockFeePct : 0.08;
+  const effFeeRate = safeStockFeePct / 100;
+  const feeMultiplier = 1 + Math.min(0.15, effLeverage * effFeeRate);
   const parsedInputAmount = parseFloat(tradeAmountUsd || '0');
   const safeInputAmount = Number.isFinite(parsedInputAmount) && parsedInputAmount > 0 ? parsedInputAmount : 0;
   const orderMarginUsd = fundingMode === 'IDR' ? safeInputAmount / rateIdr : safeInputAmount;
   const orderNotionalUsd = orderMarginUsd * effLeverage;
-  const orderFeeUsd = orderNotionalUsd * effFeeRate;
+  const orderFeeUsd = Number(Math.min(orderNotionalUsd * effFeeRate, orderMarginUsd * 0.15).toFixed(4));
   const orderTotalUsd = orderMarginUsd + orderFeeUsd;
   const orderFeeIdr = Math.round(orderFeeUsd * rateIdr);
   const orderNotionalIdr = Math.round(orderNotionalUsd * rateIdr);

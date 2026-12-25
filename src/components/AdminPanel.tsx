@@ -3615,7 +3615,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       liquidationFeePercent: futuresConfig?.liquidationFeePercent ?? 0.50,
       supportedPairs: futuresConfig?.supportedPairs ?? ['BTC/USDT', 'ETH/USDT', 'SOL/USDT', 'BROCK/USDT', 'BNB/USDT', 'DOGE/USDT', 'XAUT/USDT', 'ARB/USDT'],
       ...(futuresConfig || {}),
-      tradingFeePercent: futuresFeePercent,
+      tradingFeePercent: (!Number.isFinite(futuresFeePercent) || futuresFeePercent < 0 || futuresFeePercent > 0.5) ? 0.08 : Number(futuresFeePercent.toFixed(4)),
       feeRecipientAddress: futuresFeeRecipient,
       maxLeverage: futuresMaxLeverage,
       minMarginUsd: futuresMinMarginUsd,

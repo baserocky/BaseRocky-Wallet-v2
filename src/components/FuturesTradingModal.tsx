@@ -41,7 +41,12 @@ import {
   AlertTriangle,
   ExternalLink
 } from 'lucide-react';
-import { useWallet, calculateSafeLiquidationPrice } from '../context/WalletContext';
+import {
+  useWallet,
+  calculateSafeLiquidationPrice,
+  clampFuturesTradingFeePercent,
+  computeSafeTradeFeeUsd
+} from '../context/WalletContext';
 import { DEFAULT_PRICES, FUTURES_PAIRS_CATALOG, LivePriceData, isTokenPriceLocked, fetchLiveCryptoPrices, upsertRealTimeDexQuote } from '../services/liveMarket';
 import { findDexPair, getPinnedDexPair } from '../services/dexTradesService';
 import { fetchMarketOrderBookAndTrades, MarketLiveTrade, MarketOrderBookTradesSnapshot } from '../services/orderBookTradesService';
@@ -1213,9 +1218,13 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     );
   }, [effectivePrice, leverage, orderSide, futuresConfig?.maintenanceMarginPercent, numericMargin]);
 
-  // Developer protocol fee on open (e.g. 0.08%)
-  const devFeePercent = futuresConfig?.tradingFeePercent ?? 0.08;
-  const devOpenFeeUsd = (notionalSizeUsd * devFeePercent) / 100;
+  // Developer protocol fee on open (clamped 0..0.50%, default 0.08%, capped at 15% of margin)
+  const devFeePercent = clampFuturesTradingFeePercent(futuresConfig?.tradingFeePercent);
+  const effectiveFeeFactor = 1 + Math.min(0.15, (leverage * devFeePercent) / 100);
+  const maxUsableMarginUsd = availableCollateralBalanceUsd > 0
+    ? Math.max(0, (availableCollateralBalanceUsd / effectiveFeeFactor) * 0.999)
+    : 0;
+  const devOpenFeeUsd = computeSafeTradeFeeUsd(notionalSizeUsd, numericMargin, devFeePercent);
   const totalMarginWithFee = numericMargin + devOpenFeeUsd;
 
   // Filtered pairs for dropdown
@@ -1228,20 +1237,20 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     );
   }, [pairSearchQuery, futuresPairsList]);
 
-  // Slider change handler
+  // Slider change handler (fee-aware so 25/50/75/100% NEVER fail with insufficient balance)
   const handleSliderChange = (pct: number) => {
     setSliderPercentage(pct);
-    if (availableCollateralBalanceUsd <= 0 || effectivePrice <= 0) {
+    if (maxUsableMarginUsd <= 0 || effectivePrice <= 0 || pct <= 0) {
       setAmountInput('0');
       return;
     }
 
     if (amountUnit === 'BASE') {
-      const maxQty = (availableCollateralBalanceUsd * leverage) / effectivePrice;
+      const maxQty = (maxUsableMarginUsd * leverage) / effectivePrice;
       const qty = maxQty * (pct / 100);
       setAmountInput(qty >= 1 ? qty.toFixed(4) : qty.toFixed(6));
     } else {
-      const margin = availableCollateralBalanceUsd * (pct / 100);
+      const margin = maxUsableMarginUsd * (pct / 100);
       setAmountInput(margin >= 10 ? Math.floor(margin).toString() : margin.toFixed(2));
     }
   };
@@ -1296,14 +1305,16 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
       }
     } else if (isUsingIdrCollateral) {
       // Real Off-Chain IDR Mode: verify dedicated Rupiah balance
-      const requiredIdr = Math.round(totalMarginWithFee * effectiveRateIdr);
+      const reqMarginIdr = Math.round(numericMargin * effectiveRateIdr);
+      const reqFeeIdr = Math.round(devOpenFeeUsd * effectiveRateIdr);
+      const requiredIdr = reqMarginIdr + reqFeeIdr;
       if (offChainIdrBalance <= 0 || offChainIdrBalance < requiredIdr) {
         showToast({
           type: 'error',
           title: isId ? 'Saldo IDR Off-Chain Tidak Cukup' : 'Insufficient Off-Chain IDR Balance',
           message: isId
-            ? `Saldo Rupiah (IDR) Anda Rp ${Math.round(offChainIdrBalance).toLocaleString('id-ID')} tidak mencukupi. Dibutuhkan Rp ${requiredIdr.toLocaleString('id-ID')} (Margin + Fee).`
-            : `Your Off-Chain IDR balance (Rp ${Math.round(offChainIdrBalance).toLocaleString('id-ID')}) is insufficient. Need Rp ${requiredIdr.toLocaleString('id-ID')}.`
+            ? `Saldo Rp ${Math.round(offChainIdrBalance).toLocaleString('id-ID')} kurang. Dibutuhkan Rp ${requiredIdr.toLocaleString('id-ID')} (Margin Rp ${reqMarginIdr.toLocaleString('id-ID')} + Fee Rp ${reqFeeIdr.toLocaleString('id-ID')}).`
+            : `Balance Rp ${Math.round(offChainIdrBalance).toLocaleString('id-ID')} insufficient. Need Rp ${requiredIdr.toLocaleString('id-ID')} (Margin Rp ${reqMarginIdr.toLocaleString('id-ID')} + Fee Rp ${reqFeeIdr.toLocaleString('id-ID')}).`
         });
         return;
       }
@@ -1807,19 +1818,22 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                           key={`ask-${idx}`}
                           type="button"
                           onClick={() => handleSelectOrderBookPrice(ask.price, 'ask', rowKey)}
-                          className={`relative w-full flex items-center justify-between gap-1 py-[3px] px-1 rounded-[4px] overflow-hidden whitespace-nowrap tabular-nums text-left transition-colors ${
+                          className={`relative w-full flex items-center justify-between gap-1 py-[3px] px-1 rounded-[2px] overflow-hidden whitespace-nowrap tabular-nums text-left transition-colors ${
                             isFlashed ? 'bg-[#fa3481]/30 ring-1 ring-[#fa3481]/70' : 'hover:bg-neutral-800/60'
-                          } ${ask.isWhale ? 'border-l-2 border-amber-400/90' : 'border-l-2 border-transparent'}`}
+                          }`}
                           title={isId ? 'Klik untuk isi Harga Limit' : 'Click to set Limit Price'}
                         >
+                          {ask.isWhale && (
+                            <span className="absolute left-0 top-0 bottom-0 w-[2px] bg-amber-400/90 pointer-events-none z-20" />
+                          )}
                           <div
                             className="absolute right-0 top-0 bottom-0 bg-[#fa3481]/16 pointer-events-none transition-all duration-300"
                             style={{ width: `${ask.depthPct}%` }}
                           />
-                          <span className="text-[10.5px] leading-none text-[#fa3481] font-bold z-10 min-w-0 truncate">
+                          <span className={`text-[10px] leading-none text-[#fa3481] font-bold z-10 min-w-0 truncate ${ask.isWhale ? 'pl-1' : ''}`}>
                             {formatOrderBookPrice(ask.price, prec)}
                           </span>
-                          <span className={`text-[10px] leading-none z-10 shrink-0 ${ask.isWhale ? 'text-amber-200 font-bold' : 'text-neutral-300'}`}>
+                          <span className={`text-[9.5px] leading-none z-10 shrink-0 ${ask.isWhale ? 'text-amber-200 font-bold' : 'text-neutral-300'}`}>
                             {orderBookDisplayUnit === 'usd'
                               ? formatCompactUsd(ask.usdValue || ask.price * ask.amount)
                               : formatOrderBookAmount(ask.amount)}
@@ -1830,25 +1844,24 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                   </div>
 
                   {/* Mid Price, Spread, Liquidity & Buy/Sell Pressure Bar */}
-                  <div className="my-2 px-1.5 py-1.5 rounded-xl bg-[#111620] border border-neutral-800/90 space-y-1">
-                    <div className="flex items-baseline justify-between gap-1">
-                      <div className={`text-[14px] font-extrabold font-mono leading-tight tabular-nums truncate ${isPositive ? 'text-[#00d182]' : 'text-[#fa3481]'}`}>
-                        <LivePriceFlash price={currentPrice} resetKey={currentPairMeta.baseSymbol}>
-                          {formatOrderBookPrice(currentPrice, currentPairMeta.pricePrecision ?? (currentPrice >= 1 ? 2 : currentPrice >= 0.01 ? 4 : 6))}
-                        </LivePriceFlash>
-                      </div>
-                      <span className="text-[8.5px] font-mono text-neutral-400 shrink-0 whitespace-nowrap">
-                        {orderBookTicks.spreadPct > 0 ? `Spr ${orderBookTicks.spreadPct.toFixed(2)}%` : 'Live'}
-                      </span>
+                  <div className="my-2 px-1.5 py-1.5 rounded-xl bg-[#111620] border border-neutral-800/90 space-y-1 overflow-hidden">
+                    <div className={`text-[13px] font-extrabold font-mono leading-tight tabular-nums whitespace-nowrap overflow-hidden text-ellipsis ${isPositive ? 'text-[#00d182]' : 'text-[#fa3481]'}`}>
+                      <LivePriceFlash price={currentPrice} resetKey={currentPairMeta.baseSymbol}>
+                        {formatOrderBookPrice(currentPrice, currentPairMeta.pricePrecision ?? (currentPrice >= 1 ? 2 : currentPrice >= 0.01 ? 4 : 6))}
+                      </LivePriceFlash>
                     </div>
 
-                    <div className="flex items-center justify-between text-[8.5px] font-mono text-neutral-500">
+                    <div className="flex items-center justify-between gap-1 text-[8.5px] font-mono text-neutral-400">
                       <span className="truncate">
-                        {marketSnapshot && marketSnapshot.liquidityUsd > 0
-                          ? `Liq ${formatDisplayCompact(marketSnapshot.liquidityUsd)}`
-                          : `Mark ${formatDisplayPrice(currentPrice)}`}
+                        {orderBookTicks.spreadPct > 0 ? `Spr ${orderBookTicks.spreadPct.toFixed(2)}%` : 'Live'}
                       </span>
                       <span className="text-[#00e5ff] shrink-0 font-bold">{Math.round(buyRatioNum)}% B</span>
+                    </div>
+
+                    <div className="text-[8px] font-mono text-neutral-500 truncate">
+                      {marketSnapshot && marketSnapshot.liquidityUsd > 0
+                        ? `Liq ${formatDisplayCompact(marketSnapshot.liquidityUsd)}`
+                        : `Mark ${formatDisplayPrice(currentPrice)}`}
                     </div>
 
                     {/* Visual Buy / Sell Depth Pressure Bar */}
@@ -1875,19 +1888,22 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                           key={`bid-${idx}`}
                           type="button"
                           onClick={() => handleSelectOrderBookPrice(bid.price, 'bid', rowKey)}
-                          className={`relative w-full flex items-center justify-between gap-1 py-[3px] px-1 rounded-[4px] overflow-hidden whitespace-nowrap tabular-nums text-left transition-colors ${
+                          className={`relative w-full flex items-center justify-between gap-1 py-[3px] px-1 rounded-[2px] overflow-hidden whitespace-nowrap tabular-nums text-left transition-colors ${
                             isFlashed ? 'bg-[#00e5ff]/30 ring-1 ring-[#00e5ff]/70' : 'hover:bg-neutral-800/60'
-                          } ${bid.isWhale ? 'border-l-2 border-amber-400/90' : 'border-l-2 border-transparent'}`}
+                          }`}
                           title={isId ? 'Klik untuk isi Harga Limit' : 'Click to set Limit Price'}
                         >
+                          {bid.isWhale && (
+                            <span className="absolute left-0 top-0 bottom-0 w-[2px] bg-amber-400/90 pointer-events-none z-20" />
+                          )}
                           <div
                             className="absolute right-0 top-0 bottom-0 bg-[#00e5ff]/16 pointer-events-none transition-all duration-300"
                             style={{ width: `${bid.depthPct}%` }}
                           />
-                          <span className="text-[10.5px] leading-none text-[#00e5ff] font-bold z-10 min-w-0 truncate">
+                          <span className={`text-[10px] leading-none text-[#00e5ff] font-bold z-10 min-w-0 truncate ${bid.isWhale ? 'pl-1' : ''}`}>
                             {formatOrderBookPrice(bid.price, prec)}
                           </span>
-                          <span className={`text-[10px] leading-none z-10 shrink-0 ${bid.isWhale ? 'text-amber-200 font-bold' : 'text-neutral-300'}`}>
+                          <span className={`text-[9.5px] leading-none z-10 shrink-0 ${bid.isWhale ? 'text-amber-200 font-bold' : 'text-neutral-300'}`}>
                             {orderBookDisplayUnit === 'usd'
                               ? formatCompactUsd(bid.usdValue || bid.price * bid.amount)
                               : formatOrderBookAmount(bid.amount)}
@@ -1903,15 +1919,15 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                   </div>
 
                   {/* Bottom Full Book / Trades Segmented Trigger + Dynamic Tick Grouping Selector */}
-                  <div className="flex items-center justify-between gap-1 pt-1.5 mt-auto border-t border-neutral-800/60 text-[10px] text-neutral-400">
-                    <div className="inline-flex items-center bg-[#141820] border border-neutral-800 rounded-md p-[2px]">
+                  <div className="flex flex-col gap-1.5 pt-1.5 mt-auto border-t border-neutral-800/60 text-[10px] text-neutral-400">
+                    <div className="grid grid-cols-2 bg-[#141820] border border-neutral-800 rounded-md p-[2px] w-full">
                       <button
                         type="button"
                         onClick={() => {
                           setOrderBookSubTab('orderbook');
                           setIsOrderBookModalOpen(true);
                         }}
-                        className="px-1.5 py-0.5 rounded text-[8.5px] font-sans font-bold text-[#00e5ff] hover:bg-neutral-800 transition-colors"
+                        className="py-1 rounded text-[9px] font-sans font-bold text-[#00e5ff] hover:bg-neutral-800 transition-colors"
                       >
                         Book
                       </button>
@@ -1921,25 +1937,28 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                           setOrderBookSubTab('trades');
                           setIsOrderBookModalOpen(true);
                         }}
-                        className="px-1.5 py-0.5 rounded text-[8.5px] font-sans font-bold text-neutral-300 hover:text-white hover:bg-neutral-800 transition-colors"
+                        className="py-1 rounded text-[9px] font-sans font-bold text-neutral-300 hover:text-white hover:bg-neutral-800 transition-colors"
                       >
                         Trades
                       </button>
                     </div>
 
-                    <div className="relative">
+                    <div className="relative w-full">
                       <button
                         type="button"
                         onClick={() => setIsPrecisionMenuOpen(!isPrecisionMenuOpen)}
-                        className="flex items-center gap-0.5 px-1.5 py-0.5 bg-[#141820] rounded-md border border-neutral-800 text-[9px] text-neutral-200 font-mono hover:border-neutral-600 whitespace-nowrap"
+                        className="w-full flex items-center justify-between gap-1 px-2 py-1 bg-[#141820] rounded-md border border-neutral-800 text-[9px] text-neutral-200 font-mono hover:border-neutral-600 whitespace-nowrap"
                         title={isId ? 'Kelompokkan langkah harga' : 'Group price tick step'}
                       >
-                        <span>{activeTickOption?.label || '0.01'}</span>
-                        <ChevronDown className="w-2.5 h-2.5 text-neutral-500" />
+                        <span className="text-neutral-500 font-sans">Tick</span>
+                        <span className="flex items-center gap-0.5 truncate">
+                          <span className="truncate">{activeTickOption?.label || '0.01'}</span>
+                          <ChevronDown className="w-2.5 h-2.5 text-neutral-500 shrink-0" />
+                        </span>
                       </button>
 
                       {isPrecisionMenuOpen && (
-                        <div className="absolute right-0 bottom-full mb-1 bg-[#181e2b] border border-neutral-700 rounded-lg shadow-xl z-30 p-1 min-w-[72px] text-center space-y-0.5">
+                        <div className="absolute right-0 left-0 bottom-full mb-1 bg-[#181e2b] border border-neutral-700 rounded-lg shadow-xl z-30 p-1 text-center space-y-0.5">
                           {orderBookTickOptions.map(opt => (
                             <button
                               key={opt.mult}
@@ -2219,40 +2238,43 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       className="w-full bg-transparent font-mono text-base font-extrabold text-white placeholder-neutral-600 focus:outline-none"
                     />
 
-                    <div className="flex items-center justify-between text-[10px] font-mono text-neutral-500 pt-0.5">
-                      <span>≈ ${notionalSizeUsd.toFixed(2)}</span>
-                      <div className="flex items-center gap-1">
-                        {[10, 25, 50, 100].map(amt => (
-                          <button
-                            key={amt}
-                            type="button"
-                            onClick={() => {
-                              setAmountUnit('USDT');
-                              setAmountInput(amt.toString());
-                              setSliderPercentage(0);
-                            }}
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold transition-colors ${
-                              amountUnit === 'USDT' && amountInput === amt.toString()
-                                ? 'bg-[#00e5ff] text-black'
-                                : 'bg-neutral-800 text-neutral-300 hover:bg-neutral-700 hover:text-white'
-                            }`}
-                          >
-                            ${amt}
-                          </button>
-                        ))}
+                    <div className="flex items-center justify-between text-[10px] font-mono text-neutral-500">
+                      <span className="truncate">
+                        {isId ? 'Nilai posisi' : 'Notional'}: <span className="text-neutral-300">≈ ${notionalSizeUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-5 gap-1 pt-0.5">
+                      {[10, 25, 50, 100].map(amt => (
                         <button
+                          key={amt}
                           type="button"
                           onClick={() => {
                             setAmountUnit('USDT');
-                            const maxVal = Math.max(10, Math.floor(availableCollateralBalanceUsd));
-                            setAmountInput(maxVal.toString());
-                            setSliderPercentage(100);
+                            setAmountInput(amt.toString());
+                            setSliderPercentage(0);
                           }}
-                          className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#00e5ff]/20 text-[#00e5ff] hover:bg-[#00e5ff]/30"
+                          className={`py-1 rounded text-[9.5px] font-mono font-bold transition-colors text-center ${
+                            amountUnit === 'USDT' && amountInput === amt.toString()
+                              ? 'bg-[#00e5ff] text-black'
+                              : 'bg-neutral-800 text-neutral-300 hover:bg-neutral-700 hover:text-white'
+                          }`}
                         >
-                          MAX
+                          ${amt}
                         </button>
-                      </div>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAmountUnit('USDT');
+                          const maxVal = maxUsableMarginUsd >= 10 ? Math.floor(maxUsableMarginUsd) : Number(maxUsableMarginUsd.toFixed(2));
+                          setAmountInput(maxVal > 0 ? maxVal.toString() : '0');
+                          setSliderPercentage(100);
+                        }}
+                        className="py-1 rounded text-[9.5px] font-mono font-bold bg-[#00e5ff]/20 text-[#00e5ff] hover:bg-[#00e5ff]/30 text-center"
+                      >
+                        MAX
+                      </button>
                     </div>
                   </div>
 
@@ -2417,17 +2439,17 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       )}
                     </div>
 
-                    <div className="flex items-center justify-between text-neutral-400">
-                      <span>{isId ? 'Nilai maks posisi' : 'Max position value'}</span>
-                      <span className="text-white font-semibold">
-                        {maxPositionValueBase.toFixed(1)} {currentPairMeta.baseSymbol}
+                    <div className="flex items-center justify-between gap-2 text-neutral-400">
+                      <span className="truncate">{isId ? 'Maks posisi' : 'Max position'}</span>
+                      <span className="text-white font-semibold whitespace-nowrap shrink-0">
+                        {formatOrderBookAmount(maxPositionValueBase)} {currentPairMeta.baseSymbol}
                       </span>
                     </div>
 
-                    <div className="flex items-center justify-between text-neutral-400">
+                    <div className="flex items-center justify-between gap-2 text-neutral-400">
                       <span>Margin</span>
-                      <span className="text-white font-semibold text-right leading-tight">
-                        ${numericMargin.toFixed(2)}
+                      <span className="text-white font-semibold text-right leading-tight whitespace-nowrap">
+                        ${numericMargin.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         {isUsingIdrCollateral && numericMargin > 0 && (
                           <span className="block text-[9px] text-rose-300 font-normal">
                             Rp {Math.round(numericMargin * effectiveRateIdr).toLocaleString('id-ID')}
@@ -2435,6 +2457,32 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                         )}
                       </span>
                     </div>
+
+                    <div className="flex items-center justify-between gap-2 text-neutral-400">
+                      <span className="truncate">Fee ({devFeePercent}%)</span>
+                      <span className="text-neutral-200 font-medium text-right leading-tight whitespace-nowrap">
+                        ${devOpenFeeUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        {isUsingIdrCollateral && devOpenFeeUsd > 0 && (
+                          <span className="block text-[9px] text-neutral-400 font-normal">
+                            Rp {Math.round(devOpenFeeUsd * effectiveRateIdr).toLocaleString('id-ID')}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+
+                    {numericMargin > 0 && (
+                      <div className="flex items-center justify-between gap-2 text-neutral-300 border-t border-neutral-800/70 pt-1">
+                        <span className="font-sans font-semibold">{isId ? 'Total' : 'Total'}</span>
+                        <span className="text-white font-bold text-right leading-tight whitespace-nowrap">
+                          ${totalMarginWithFee.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          {isUsingIdrCollateral && (
+                            <span className="block text-[9px] text-rose-200 font-semibold">
+                              Rp {Math.round(totalMarginWithFee * effectiveRateIdr).toLocaleString('id-ID')}
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                    )}
 
                     <div className="flex items-center justify-between text-neutral-400">
                       <span className="border-b border-dashed border-neutral-600">{isId ? 'Est. harga likuidasi' : 'Est. liq. price'}</span>

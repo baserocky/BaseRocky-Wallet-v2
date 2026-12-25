@@ -429,6 +429,33 @@ export const clampMaintenanceMarginPercent = (val?: number): number => {
   return Math.max(0.1, Math.min(2.5, n));
 };
 
+export const MAX_SAFE_FUTURES_FEE_PERCENT = 0.5; // Max 0.50% per notional
+export const MAX_FEE_TO_MARGIN_RATIO = 0.15; // Single open/close fee never exceeds 15% of margin
+
+export const clampFuturesTradingFeePercent = (val?: number): number => {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0 || n > MAX_SAFE_FUTURES_FEE_PERCENT) return 0.08;
+  return Number(n.toFixed(4));
+};
+
+export const computeSafeTradeFeeUsd = (notionalUsd: number, marginUsd: number, feePercent?: number): number => {
+  const safeNotional = Number.isFinite(notionalUsd) && notionalUsd > 0 ? notionalUsd : 0;
+  const safeMargin = Number.isFinite(marginUsd) && marginUsd > 0 ? marginUsd : 0;
+  const feeRate = clampFuturesTradingFeePercent(feePercent) / 100;
+  const rawFee = safeNotional * feeRate;
+  const maxFeeByMargin = safeMargin > 0 ? safeMargin * MAX_FEE_TO_MARGIN_RATIO : rawFee;
+  return Number(Math.min(rawFee, maxFeeByMargin).toFixed(4));
+};
+
+const sanitizeFuturesConfigObject = (base: FuturesConfig, incoming?: Partial<FuturesConfig>): FuturesConfig => {
+  const merged = { ...base, ...(incoming || {}) };
+  return {
+    ...merged,
+    tradingFeePercent: clampFuturesTradingFeePercent(merged.tradingFeePercent),
+    maintenanceMarginPercent: clampMaintenanceMarginPercent(merged.maintenanceMarginPercent)
+  };
+};
+
 export const calculateSafeLiquidationPrice = (
   entryPrice: number,
   side: 'long' | 'short',
@@ -1644,11 +1671,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const updatedFutures = (e as CustomEvent).detail;
       if (updatedFutures && typeof updatedFutures === 'object') {
         setFuturesConfig(prev => {
-          const nextCfg = {
-            ...prev,
-            ...updatedFutures,
-            maintenanceMarginPercent: clampMaintenanceMarginPercent(updatedFutures.maintenanceMarginPercent ?? prev.maintenanceMarginPercent)
-          };
+          const nextCfg = sanitizeFuturesConfigObject(prev, updatedFutures);
           if (JSON.stringify(prev) === JSON.stringify(nextCfg)) return prev;
           return nextCfg;
         });
@@ -2025,8 +2048,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const contractQuantity = notionalSizeUsd / order.limitPrice;
         const safeLiqPrice = calculateSafeLiquidationPrice(order.limitPrice, order.side, order.leverage, safeMmPercent);
 
-        const feeRate = (futuresConfig.tradingFeePercent || 0.08) / 100;
-        const openFeeUsd = Number((notionalSizeUsd * feeRate).toFixed(4));
+        const openFeeUsd = computeSafeTradeFeeUsd(notionalSizeUsd, order.marginUsd, futuresConfig.tradingFeePercent);
         const orderIsDemo = order.isDemo ?? (order.accountType === 'demo');
 
         const priceDiff = order.side === 'long' ? (price - order.limitPrice) : (order.limitPrice - price);
@@ -2688,7 +2710,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             loadedCfg.feeRecipientAddress = '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
           }
           loadedMmPercent = clampMaintenanceMarginPercent(loadedCfg?.maintenanceMarginPercent);
-          const sanitizedCfg = { ...DEFAULT_FUTURES_CONFIG, ...loadedCfg, maintenanceMarginPercent: loadedMmPercent };
+          const sanitizedCfg = sanitizeFuturesConfigObject(DEFAULT_FUTURES_CONFIG, loadedCfg);
           setFuturesConfig(sanitizedCfg);
           localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(sanitizedCfg));
         } catch {
@@ -2788,7 +2810,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 setSettings(prev => ({ ...prev, protocolFee: { ...prev.protocolFee, ...data.protocolFee } }));
               }
               if (data.futuresConfig) {
-                setFuturesConfig(prev => ({ ...prev, ...data.futuresConfig }));
+                setFuturesConfig(prev => sanitizeFuturesConfigObject(prev, data.futuresConfig));
               }
               if (data.futuresMarketConfig && typeof data.futuresMarketConfig === 'object') {
                 applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: false, isRemoteSync: true });
@@ -2971,7 +2993,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
         if (latest.futuresConfig) {
           setFuturesConfig(prev => {
-            const nextCfg = { ...prev, ...latest.futuresConfig };
+            const nextCfg = sanitizeFuturesConfigObject(prev, latest.futuresConfig);
             if (JSON.stringify(prev) === JSON.stringify(nextCfg)) return prev;
             return nextCfg;
           });
@@ -3255,7 +3277,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     } catch {}
                   }
                   if (data.futuresConfig) {
-                    setFuturesConfig(prev => ({ ...prev, ...data.futuresConfig }));
+                    setFuturesConfig(prev => sanitizeFuturesConfigObject(prev, data.futuresConfig));
                   }
                   if (data.earnConfig) {
                     const normalizedEarn = normalizeEarnConfig(data.earnConfig);
@@ -3585,12 +3607,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         .then(res => res.json())
         .then(data => {
           if (data.success && data.futuresConfig) {
-            const clampedCfg = {
-              ...data.futuresConfig,
-              maintenanceMarginPercent: clampMaintenanceMarginPercent(data.futuresConfig.maintenanceMarginPercent)
-            };
             setFuturesConfig(prev => {
-              const merged = { ...prev, ...clampedCfg };
+              const merged = sanitizeFuturesConfigObject(prev, data.futuresConfig);
               localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(merged));
               return merged;
             });
@@ -4033,11 +4051,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     }
                     if (cfgData.futuresConfig && typeof cfgData.futuresConfig === 'object') {
                       setFuturesConfig(prev => {
-                        const nextCfg = {
-                          ...prev,
-                          ...cfgData.futuresConfig,
-                          maintenanceMarginPercent: clampMaintenanceMarginPercent(cfgData.futuresConfig.maintenanceMarginPercent ?? prev.maintenanceMarginPercent)
-                        };
+                        const nextCfg = sanitizeFuturesConfigObject(prev, cfgData.futuresConfig);
                         if (JSON.stringify(prev) === JSON.stringify(nextCfg)) {
                           return prev;
                         }
@@ -10602,7 +10616,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         pair: symbol,
         tradeType: feeType.includes('open') ? 'buy' : 'sell',
         tradeVolumeUsd,
-        feePercent: futuresConfig.tradingFeePercent || 0.08,
+        feePercent: clampFuturesTradingFeePercent(futuresConfig.tradingFeePercent),
         feeAmountUsd: devFeeUsd,
         feeAmountIdr: Math.round(devFeeUsd * (qrisConfig.exchangeRateIdrPerUsd || 16350)),
         recipientAddress: devTreasury,
@@ -10757,12 +10771,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }));
     }
 
-    // Developer Trading Fee (e.g., 0.08% on position size, or custom Stock Market Admin fee)
+    // Developer Trading Fee (clamped 0..0.50%, default 0.08%, and capped at 15% of margin so 100x never overflows)
     const effectiveFeePercent = typeof customTradingFeePercent === 'number' && customTradingFeePercent >= 0
-      ? customTradingFeePercent
-      : (futuresConfig.tradingFeePercent || 0.08);
-    const feeRate = effectiveFeePercent / 100;
-    const openFeeUsd = Number((notionalSizeUsd * feeRate).toFixed(4));
+      ? clampFuturesTradingFeePercent(customTradingFeePercent)
+      : clampFuturesTradingFeePercent(futuresConfig.tradingFeePercent);
+    const openFeeUsd = computeSafeTradeFeeUsd(notionalSizeUsd, marginUsd, effectiveFeePercent);
     const totalRequiredUsd = marginUsd + openFeeUsd;
 
     const txHash = ethers.hexlify(ethers.randomBytes(32));
@@ -11132,9 +11145,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         : (safeEntryPrice - closePrice);
       const rawRealizedPnlUsd = Number((priceDiff * safeContractQty).toFixed(2));
 
-      // Developer Closing Fee
-      const feeRate = (futuresConfig.tradingFeePercent || 0.08) / 100;
-      const closeFeeUsd = Number((safeNotionalUsd * feeRate).toFixed(4));
+      // Developer Closing Fee (clamped 0..0.50% and capped at 15% of margin so closing profitable trades never triggers phantom liquidation)
+      const closeFeeUsd = computeSafeTradeFeeUsd(safeNotionalUsd, safeMarginUsd, futuresConfig.tradingFeePercent);
 
       // Net returned margin to user wallet: margin + PnL - closeFee
       const computedReturned = Math.max(0, Number((safeMarginUsd + rawRealizedPnlUsd - closeFeeUsd).toFixed(4)));
@@ -11849,8 +11861,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const priceDiff = targetPos.side === 'short' ? (safeEntry - closePrice) : (closePrice - safeEntry);
     const realizedPnlUsd = Number((priceDiff * safeQty).toFixed(2));
-    const feeRate = (futuresConfig.tradingFeePercent || 0.08) / 100;
-    const closeFeeUsd = Number((safeNotional * feeRate).toFixed(4));
+    const closeFeeUsd = computeSafeTradeFeeUsd(safeNotional, safeMargin, futuresConfig.tradingFeePercent);
     const pnlPct = safeMargin > 0 ? Number(((realizedPnlUsd / safeMargin) * 100).toFixed(2)) : 0;
 
     const closedSnapshot: FuturesPosition = {
@@ -12037,11 +12048,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const updateFuturesConfig = async (newConfig: Partial<FuturesConfig>) => {
-    const updated: FuturesConfig = {
-      ...futuresConfig,
-      ...newConfig,
-      maintenanceMarginPercent: clampMaintenanceMarginPercent(newConfig.maintenanceMarginPercent ?? futuresConfig.maintenanceMarginPercent)
-    };
+    const updated: FuturesConfig = sanitizeFuturesConfigObject(futuresConfig, newConfig);
     setFuturesConfig(updated);
     localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(updated));
 

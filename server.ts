@@ -397,6 +397,35 @@ let serverWithdrawalOrders: ServerWithdrawalOrder[] = [...INITIAL_SEED_WITHDRAWA
 let serverAdminPasscodeHash: string | null = null;
 const serverAdminSessions = new Map<string, { role: string; createdAt: number; expiresAt: number }>();
 
+const clampServerFuturesFeePercent = (raw: unknown): number => {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0 || n > 0.5) return 0.08;
+  return Number(n.toFixed(4));
+};
+
+const clampServerMaintenanceMarginPercent = (raw: unknown): number => {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0 || n > 5) return 0.5;
+  return Math.max(0.1, Math.min(2.5, n));
+};
+
+const sanitizeServerFuturesConfig = (base: any, incoming?: any) => {
+  const merged = { ...(base || {}), ...(incoming || {}) };
+  return {
+    ...merged,
+    tradingFeePercent: clampServerFuturesFeePercent(merged.tradingFeePercent),
+    maintenanceMarginPercent: clampServerMaintenanceMarginPercent(merged.maintenanceMarginPercent)
+  };
+};
+
+const computeSafeServerTradeFeeUsd = (notionalUsd: number, marginUsd: number, feePercent?: number): number => {
+  const safeNotional = Number.isFinite(notionalUsd) && notionalUsd > 0 ? notionalUsd : 0;
+  const safeMargin = Number.isFinite(marginUsd) && marginUsd > 0 ? marginUsd : 0;
+  const rawFee = safeNotional * (clampServerFuturesFeePercent(feePercent) / 100);
+  const maxByMargin = safeMargin > 0 ? safeMargin * 0.15 : rawFee;
+  return Number(Math.min(rawFee, maxByMargin).toFixed(4));
+};
+
 let serverConfig = {
   systemFeatures: {
     depositEnabled: true,
@@ -3763,7 +3792,7 @@ async function syncFromCloudFirestore() {
           adoptedFromCloud = true;
         }
         if (cloudState.config.futuresConfig && shouldTakeSection('futuresConfig')) {
-          serverConfig.futuresConfig = { ...serverConfig.futuresConfig, ...cloudState.config.futuresConfig };
+          serverConfig.futuresConfig = sanitizeServerFuturesConfig(serverConfig.futuresConfig, cloudState.config.futuresConfig);
           serverSectionTimestamps.futuresConfig = safeAdoptedTs(cloudSecTs.futuresConfig);
           adoptedFromCloud = true;
         }
@@ -3981,7 +4010,7 @@ async function syncFromCloudFirestore() {
           changed = true;
         }
         if (val.futuresConfig && allowDevSection('futuresConfig')) {
-          serverConfig.futuresConfig = { ...serverConfig.futuresConfig, ...val.futuresConfig };
+          serverConfig.futuresConfig = sanitizeServerFuturesConfig(serverConfig.futuresConfig, val.futuresConfig);
           serverSectionTimestamps.futuresConfig = safeSnapTs(incomingSecTs.futuresConfig);
           changed = true;
         }
@@ -4228,7 +4257,7 @@ async function syncFromCloudFirestore() {
           serverConfig.tokenCreationFees = { ...serverConfig.tokenCreationFees, ...val };
           changed = true;
         } else if (field === 'futuresConfig') {
-          serverConfig.futuresConfig = { ...serverConfig.futuresConfig, ...val };
+          serverConfig.futuresConfig = sanitizeServerFuturesConfig(serverConfig.futuresConfig, val);
           changed = true;
         } else if (field === 'accountBalances') {
           serverAccountBalances = mergeIncomingAccountBalancesSafely(
@@ -4466,6 +4495,7 @@ function loadDatabase() {
               }
             },
             protocolFee: cleanProtocolFee,
+            futuresConfig: sanitizeServerFuturesConfig(serverConfig.futuresConfig, cleanParsedCfg.futuresConfig),
             earnConfig: mergedEarnCfg,
             loanConfig: mergedLoanCfg,
             qrisConfig: cleanParsedCfg.qrisConfig
@@ -4476,7 +4506,13 @@ function loadDatabase() {
                 }
               : serverConfig.qrisConfig,
             stockMarketConfig: cleanParsedCfg.stockMarketConfig
-              ? mergeMarketConfigObjects(serverConfig.stockMarketConfig, cleanParsedCfg.stockMarketConfig)
+              ? (() => {
+                  const mergedStock = mergeMarketConfigObjects(serverConfig.stockMarketConfig, cleanParsedCfg.stockMarketConfig);
+                  return {
+                    ...mergedStock,
+                    tradingFeePercent: clampServerFuturesFeePercent((mergedStock as any).tradingFeePercent)
+                  };
+                })()
               : serverConfig.stockMarketConfig,
             futuresMarketConfig: cleanParsedCfg.futuresMarketConfig
               ? mergeMarketConfigObjects(serverConfig.futuresMarketConfig, cleanParsedCfg.futuresMarketConfig)
@@ -6070,19 +6106,14 @@ async function startServer() {
 
   // 4. Futures & Perps Trading Engine API
   app.get('/api/futures/config', (_req, res) => {
+    serverConfig.futuresConfig = sanitizeServerFuturesConfig(serverConfig.futuresConfig);
     res.json({ success: true, futuresConfig: serverConfig.futuresConfig, stats: serverFuturesStats });
   });
 
   app.post('/api/admin/futures/config', requireAdminAuth, (req, res) => {
     const { futuresConfig } = req.body;
     if (futuresConfig) {
-      const rawMm = Number(futuresConfig.maintenanceMarginPercent ?? serverConfig.futuresConfig.maintenanceMarginPercent);
-      const safeMm = (!Number.isFinite(rawMm) || rawMm <= 0 || rawMm > 5) ? 0.5 : Math.max(0.1, Math.min(2.5, rawMm));
-      serverConfig.futuresConfig = {
-        ...serverConfig.futuresConfig,
-        ...futuresConfig,
-        maintenanceMarginPercent: safeMm
-      };
+      serverConfig.futuresConfig = sanitizeServerFuturesConfig(serverConfig.futuresConfig, futuresConfig);
       markSectionUpdated('futuresConfig');
       saveDatabase(true, true);
     }
@@ -6124,9 +6155,12 @@ async function startServer() {
       positionData.liquidationPrice = Number(rawLiq >= 1 ? rawLiq.toFixed(4) : rawLiq.toPrecision(6));
     }
 
-    // Calculate developer fee
-    const feeRate = (serverConfig.futuresConfig?.tradingFeePercent ?? 0.08) / 100;
-    const feeAmountUsd = Number((positionData.notionalSizeUsd * feeRate).toFixed(4));
+    // Calculate safe developer fee (clamped 0..0.50% notional, capped at 15% of margin)
+    const feeAmountUsd = computeSafeServerTradeFeeUsd(
+      Number(positionData.notionalSizeUsd) || (Number(positionData.marginUsd || 0) * lev),
+      Number(positionData.marginUsd || 0),
+      serverConfig.futuresConfig?.tradingFeePercent
+    );
     positionData.openFeeUsd = feeAmountUsd;
 
     // Update server developer stats
@@ -6171,8 +6205,7 @@ async function startServer() {
     }
 
     const notional = Number(pos.notionalSizeUsd) || (Number(pos.marginUsd || 0) * Number(pos.leverage || 1));
-    const feeRate = (serverConfig.futuresConfig?.tradingFeePercent ?? 0.08) / 100;
-    const closeFeeUsd = Number((notional * feeRate).toFixed(4));
+    const closeFeeUsd = computeSafeServerTradeFeeUsd(notional, Number(pos.marginUsd || 0), serverConfig.futuresConfig?.tradingFeePercent);
 
     pos.status = status === 'liquidated' ? 'liquidated' : 'closed';
     pos.closedAt = Date.now();
@@ -6242,8 +6275,7 @@ async function startServer() {
     const marginUsd = Number(pos.marginUsd) || 0;
     const leverage = Math.max(1, Number(pos.leverage) || 1);
     const notional = Number(pos.notionalSizeUsd) || (marginUsd * leverage);
-    const feeRate = (serverConfig.futuresConfig?.tradingFeePercent ?? 0.08) / 100;
-    const closeFeeUsd = Number((notional * feeRate).toFixed(4));
+    const closeFeeUsd = computeSafeServerTradeFeeUsd(notional, marginUsd, serverConfig.futuresConfig?.tradingFeePercent);
 
     const entryPrice = Number(pos.entryPrice) || 0;
     const resolvedClosePrice =
@@ -6952,7 +6984,7 @@ async function startServer() {
       markSectionUpdated('protocolFee', nowTs);
     }
     if (futuresConfig) {
-      serverConfig.futuresConfig = { ...serverConfig.futuresConfig, ...futuresConfig };
+      serverConfig.futuresConfig = sanitizeServerFuturesConfig(serverConfig.futuresConfig, futuresConfig);
       markSectionUpdated('futuresConfig', nowTs);
     }
     if (earnConfig && typeof earnConfig === 'object') {

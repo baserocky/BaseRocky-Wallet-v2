@@ -205,7 +205,8 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
 
   const handleSaveGlobalSettings = async () => {
     NativeBridge.hapticFeedback('medium');
-    const feeParsed = Math.max(0, Math.min(5, parseLocaleNumber(feeInput) || 0.08));
+    const rawFeeParsed = parseLocaleNumber(feeInput);
+    const feeParsed = Number.isFinite(rawFeeParsed) && rawFeeParsed >= 0 && rawFeeParsed <= 0.5 ? rawFeeParsed : 0.08;
     const levParsed = Math.max(1, Math.min(200, Math.round(parseLocaleNumber(maxLevInput) || 50)));
     const fxParsed = parseLocaleNumber(fxOverrideInput);
     const fxOverride = Number.isFinite(fxParsed) && fxParsed > 1000 ? Math.round(fxParsed) : 0;
@@ -858,12 +859,12 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
         {/* Trading Fee, Max Leverage & FX Override */}
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end bg-[#0c131d] border border-[#1d2b3e] rounded-2xl p-3">
           <div className="space-y-1">
-            <label className="text-[11px] font-semibold text-slate-300">Biaya Trading Saham (%)</label>
+            <label className="text-[11px] font-semibold text-slate-300">Biaya Trading Saham (%) <span className="text-slate-500 font-normal">≤0.5</span></label>
             <input
               type="number"
               step="0.01"
               min="0"
-              max="5"
+              max="0.5"
               value={feeInput}
               onChange={(e) => setFeeInput(e.target.value)}
               className="w-full bg-[#131d2c] border border-[#23334a] rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#00f0ff]"

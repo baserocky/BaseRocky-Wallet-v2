@@ -62,7 +62,7 @@ import {
 } from '../services/liveMarket';
 import { globalDeveloperSyncService, broadcastDeveloperControlGlobally, saveQRISConfigGlobally, fetchGlobalAccountBalancesFromFirestore, replaceGlobalAccountBalancesInFirestore, purgeGlobalAccountBalancesDirect, safeMergeWithdrawalOrders, safeMergeDepositOrders } from '../services/globalDeveloperSyncService';
 import { applyBalanceResetEpochIfNewer, purgeLocalSimulatedBalanceEntry } from '../services/gameWalletBridge';
-import { purgeOffChainIdrEntry, resetAllOffChainIdrLedger } from '../services/offChainIdrService';
+import { purgeOffChainIdrEntry, resetAllOffChainIdrLedger, resolveOffChainIdrRawAddressVariants } from '../services/offChainIdrService';
 import { compressImageFile, compressBase64Image } from '../services/imageCompressor';
 import { buildValidQrisPayload } from '../services/qrisService';
 import {
@@ -2939,6 +2939,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [injectAmount, setInjectAmount] = useState<string>('100');
   const [injectReason, setInjectReason] = useState<string>('Developer Deposit Test');
   const [injectAutoConvertIdr, setInjectAutoConvertIdr] = useState<boolean>(true);
+  const [injectMode, setInjectMode] = useState<'add' | 'set'>('add');
   const [injectSuccess, setInjectSuccess] = useState<boolean>(false);
   const [isPurgingBalances, setIsPurgingBalances] = useState<boolean>(false);
   const [confirmGlobalPurge, setConfirmGlobalPurge] = useState<boolean>(false);
@@ -3055,12 +3056,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                 const mTs = Number(meta?.updatedAt || 0) || 0;
                 const mSrc = typeof meta?.lastSource === 'string' ? meta.lastSource : undefined;
                 if (upperSym === 'IDR') {
-                  if (!row.offChainIdrUpdatedAt || mTs >= row.offChainIdrUpdatedAt) {
-                    if (num > row.offChainIdr || mTs > (row.offChainIdrUpdatedAt || 0)) {
-                      row.offChainIdr = Math.round(num);
-                      if (mTs > 0) row.offChainIdrUpdatedAt = mTs;
-                      if (mSrc) row.offChainIdrSource = mSrc;
-                    }
+                  const hasKnownLedgerTs = Number(row.offChainIdrUpdatedAt || 0) > 0;
+                  if (mTs > (row.offChainIdrUpdatedAt || 0) || (!hasKnownLedgerTs && row.offChainIdr === 0)) {
+                    row.offChainIdr = Math.round(num);
+                    if (mTs > 0) row.offChainIdrUpdatedAt = mTs;
+                    if (mSrc) row.offChainIdrSource = mSrc;
                   }
                 } else {
                   upsertAsset(row, netKey, upperSym, num, mTs, mSrc);
@@ -3107,7 +3107,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
               }
               const wIdrTs = Number(w.offChainIdrUpdatedAt || 0);
               const wIdr = Math.max(0, Math.round(Number(w.offChainIdr || 0)));
-              if (wIdrTs >= (row.offChainIdrUpdatedAt || 0) || (wIdr > 0 && row.offChainIdr === 0)) {
+              if (wIdrTs > (row.offChainIdrUpdatedAt || 0) || (wIdrTs === 0 && !row.offChainIdrUpdatedAt && wIdr > 0 && row.offChainIdr === 0)) {
                 row.offChainIdr = wIdr;
                 if (wIdrTs > 0) row.offChainIdrUpdatedAt = wIdrTs;
                 if (w.offChainIdrSource) row.offChainIdrSource = w.offChainIdrSource;
@@ -4850,18 +4850,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     const targetNet: NetworkId = willConvertInjectToIdr ? 'base-mainnet' : injectNetwork;
     const targetSym = willConvertInjectToIdr ? 'IDR' : normalizedInjectSym;
     const targetAmt = willConvertInjectToIdr ? injectConvertedIdr : injectNumericAmount;
-    const baseNote = (injectReason || 'Developer Balance Adjustment').trim();
+    const isExactSet = willConvertInjectToIdr && injectMode === 'set';
+    const baseNote = (injectReason || (isExactSet ? 'Developer Balance Set' : 'Developer Balance Adjustment')).trim();
     const finalNote =
       willConvertInjectToIdr && !isInjectDirectIdr
-        ? `${baseNote} (Auto-convert ${injectNumericAmount} ${normalizedInjectSym} → Rp ${injectConvertedIdr.toLocaleString('id-ID')}, kurs Rp ${injectIdrRate.toLocaleString('id-ID')}/USD)`
+        ? `${baseNote} (${isExactSet ? 'Set Saldo' : 'Auto-convert'} ${injectNumericAmount} ${normalizedInjectSym} → Rp ${injectConvertedIdr.toLocaleString('id-ID')}, kurs Rp ${injectIdrRate.toLocaleString('id-ID')}/USD)`
         : baseNote;
+
+    const currentTargetIdr = willConvertInjectToIdr && getOffChainIdrBalance ? getOffChainIdrBalance(target.trim()) : 0;
+    const deltaAmt = isExactSet ? targetAmt - currentTargetIdr : targetAmt;
 
     const result = await manualAdjustUserBalance(
       target.trim(),
       targetNet,
       targetSym,
-      targetAmt,
-      finalNote
+      deltaAmt,
+      finalNote,
+      'manual_adjust',
+      undefined,
+      isExactSet ? targetAmt : undefined
     );
 
     if (result && !result.success) {
@@ -4877,17 +4884,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     if (!willConvertInjectToIdr) {
       await refreshBalances(true, target.trim(), targetNet);
     }
+    void loadRegisteredWallets();
 
     NativeBridge.hapticFeedback('success');
     setInjectSuccess(true);
     confetti({ particleCount: 70, spread: 80, origin: { y: 0.5 } });
+    const finalDisplayIdr = result?.newBalance ? Math.round(parseFloat(String(result.newBalance).replace(/,/g, '')) || targetAmt) : targetAmt;
     showToast({
       type: 'success',
-      title: willConvertInjectToIdr ? 'Saldo Rupiah Berhasil Ditambahkan!' : 'Saldo Berhasil Ditambahkan!',
+      title: willConvertInjectToIdr
+        ? isExactSet
+          ? 'Saldo Rupiah Berhasil Diset!'
+          : 'Saldo Rupiah Berhasil Ditambahkan!'
+        : 'Saldo Berhasil Ditambahkan!',
       message: willConvertInjectToIdr
-        ? isInjectDirectIdr
-          ? `+Rp ${targetAmt.toLocaleString('id-ID')} masuk ke Rupiah Balance ${formatAddress(target)}.`
-          : `${injectNumericAmount} ${normalizedInjectSym} otomatis dikonversi → +Rp ${targetAmt.toLocaleString('id-ID')} masuk ke Rupiah Balance ${formatAddress(target)}.`
+        ? isExactSet
+          ? `Rupiah Balance ${formatAddress(target)} diganti menjadi Rp ${finalDisplayIdr.toLocaleString('id-ID')}.`
+          : isInjectDirectIdr
+          ? `+Rp ${targetAmt.toLocaleString('id-ID')} masuk ke Rupiah Balance ${formatAddress(target)} (Total: Rp ${finalDisplayIdr.toLocaleString('id-ID')}).`
+          : `${injectNumericAmount} ${normalizedInjectSym} otomatis dikonversi → +Rp ${targetAmt.toLocaleString('id-ID')} (Total: Rp ${finalDisplayIdr.toLocaleString('id-ID')}).`
         : `+${targetAmt} ${targetSym} (${targetNet}) berhasil ditransfer ke ${formatAddress(target)}.`
     });
     setTimeout(() => setInjectSuccess(false), 3000);
@@ -4925,22 +4940,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     const targetNet: NetworkId = willConvertInjectToIdr ? 'base-mainnet' : injectNetwork;
     const targetSym = willConvertInjectToIdr ? 'IDR' : normalizedInjectSym;
     const targetAmt = willConvertInjectToIdr ? injectConvertedIdr : injectNumericAmount;
-    const baseNote = `${(injectReason || 'Developer Balance Adjustment').trim()} (Multi-Wallet Sync)`;
+    const isExactSet = willConvertInjectToIdr && injectMode === 'set';
+    const baseNote = `${(injectReason || (isExactSet ? 'Developer Balance Set' : 'Developer Balance Adjustment')).trim()} (Multi-Wallet Sync)`;
     const finalNote =
       willConvertInjectToIdr && !isInjectDirectIdr
-        ? `${baseNote} (Auto-convert ${injectNumericAmount} ${normalizedInjectSym} → Rp ${injectConvertedIdr.toLocaleString('id-ID')}, kurs Rp ${injectIdrRate.toLocaleString('id-ID')}/USD)`
+        ? `${baseNote} (${isExactSet ? 'Set Saldo' : 'Auto-convert'} ${injectNumericAmount} ${normalizedInjectSym} → Rp ${injectConvertedIdr.toLocaleString('id-ID')}, kurs Rp ${injectIdrRate.toLocaleString('id-ID')}/USD)`
         : baseNote;
 
     let failedCount = 0;
     let firstError = '';
     for (const acc of walletList) {
       if (acc.address) {
+        const curIdr = willConvertInjectToIdr && getOffChainIdrBalance ? getOffChainIdrBalance(acc.address) : 0;
+        const deltaAmt = isExactSet ? targetAmt - curIdr : targetAmt;
         const res = await manualAdjustUserBalance(
           acc.address,
           targetNet,
           targetSym,
-          targetAmt,
-          finalNote
+          deltaAmt,
+          finalNote,
+          'manual_adjust',
+          undefined,
+          isExactSet ? targetAmt : undefined
         );
         if (res && !res.success) {
           failedCount += 1;
@@ -4962,15 +4983,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     if (!willConvertInjectToIdr) {
       await refreshBalances(true, undefined, targetNet);
     }
+    void loadRegisteredWallets();
 
     NativeBridge.hapticFeedback('success');
     setInjectSuccess(true);
     confetti({ particleCount: 80, spread: 90, origin: { y: 0.5 } });
     showToast({
       type: 'success',
-      title: willConvertInjectToIdr ? 'Saldo Rupiah Berhasil Diinjeksi ke Semua Akun!' : 'Saldo Berhasil Diinjeksi ke Semua Akun!',
+      title: willConvertInjectToIdr
+        ? isExactSet
+          ? 'Saldo Rupiah Berhasil Diset ke Semua Akun!'
+          : 'Saldo Rupiah Berhasil Diinjeksi ke Semua Akun!'
+        : 'Saldo Berhasil Diinjeksi ke Semua Akun!',
       message: willConvertInjectToIdr
-        ? isInjectDirectIdr
+        ? isExactSet
+          ? `Rupiah Balance ${walletList.length} dompet diganti menjadi Rp ${targetAmt.toLocaleString('id-ID')}.`
+          : isInjectDirectIdr
           ? `+Rp ${targetAmt.toLocaleString('id-ID')} masuk ke Rupiah Balance ${walletList.length} dompet.`
           : `${injectNumericAmount} ${normalizedInjectSym} → +Rp ${targetAmt.toLocaleString('id-ID')} masuk ke Rupiah Balance ${walletList.length} dompet.`
         : `+${targetAmt} ${targetSym} (${targetNet}) berhasil disalurkan ke ${walletList.length} dompet (Wallet A & Wallet B).`
@@ -4999,13 +5027,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
     const targetAddresses: string[] = [];
     if (targetAddr && mode !== 'all') {
-      targetAddresses.push(targetAddr);
+      const variantSet = new Set<string>([targetAddr]);
+      resolveOffChainIdrRawAddressVariants(targetAddr).forEach(v => variantSet.add(v));
       try {
         if (ethers.isAddress(targetAddr)) {
           const sol = deriveSolanaAddress(targetAddr);
-          if (sol) targetAddresses.push(sol);
+          if (sol) variantSet.add(sol);
         }
       } catch {}
+      variantSet.forEach(v => targetAddresses.push(v));
     }
 
     setIsPurgingBalances(true);
@@ -13770,24 +13800,71 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     </button>
                   </div>
 
-                  {willConvertInjectToIdr && (
-                    <div className="pt-2 border-t border-rose-500/20 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                      <div className="text-slate-300 font-mono">
-                        {isInjectDirectIdr ? (
-                          <span>1:1 Langsung IDR (≈ ${injectUsdTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD)</span>
-                        ) : injectTokenUsdPrice > 0 ? (
-                          <span>
-                            {injectValidAmount ? injectNumericAmount : 0} {normalizedInjectSym} × ${injectTokenUsdPrice.toLocaleString('en-US', { maximumFractionDigits: injectTokenUsdPrice < 0.01 ? 6 : 2 })} × Rp {injectIdrRate.toLocaleString('id-ID')}
-                          </span>
-                        ) : (
-                          <span className="text-amber-400">Harga USD {normalizedInjectSym} belum ditemukan</span>
+                  {willConvertInjectToIdr && (() => {
+                    const targetPreviewAddr = (injectAddress || activeAccount?.address || '').trim();
+                    const curIdrPreview = targetPreviewAddr && getOffChainIdrBalance ? Math.max(0, Math.round(getOffChainIdrBalance(targetPreviewAddr))) : 0;
+                    const afterIdrPreview = injectMode === 'set' ? injectConvertedIdr : curIdrPreview + injectConvertedIdr;
+                    return (
+                      <div className="pt-2 border-t border-rose-500/20 space-y-2">
+                        {/* Mode Toggle: Tambah (+) vs Set Saldo Baru (=) */}
+                        <div className="grid grid-cols-2 gap-1.5 bg-[#0b1017] p-1 rounded-lg border border-rose-500/20">
+                          <button
+                            type="button"
+                            onClick={() => setInjectMode('add')}
+                            className={`py-1.5 px-2 rounded-md text-[10px] font-bold transition-all ${
+                              injectMode === 'add'
+                                ? 'bg-rose-500 text-white shadow'
+                                : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            + Tambah ke Saldo Lama
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setInjectMode('set')}
+                            className={`py-1.5 px-2 rounded-md text-[10px] font-bold transition-all ${
+                              injectMode === 'set'
+                                ? 'bg-amber-500 text-black shadow'
+                                : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            = Set Saldo Baru (Ganti)
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <div className="text-slate-300 font-mono">
+                            {isInjectDirectIdr ? (
+                              <span>1:1 Langsung IDR (≈ ${injectUsdTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD)</span>
+                            ) : injectTokenUsdPrice > 0 ? (
+                              <span>
+                                {injectValidAmount ? injectNumericAmount : 0} {normalizedInjectSym} × ${injectTokenUsdPrice.toLocaleString('en-US', { maximumFractionDigits: injectTokenUsdPrice < 0.01 ? 6 : 2 })} × Rp {injectIdrRate.toLocaleString('id-ID')}
+                              </span>
+                            ) : (
+                              <span className="text-amber-400">Harga USD {normalizedInjectSym} belum ditemukan</span>
+                            )}
+                          </div>
+                          <div className={`font-mono font-extrabold ${injectMode === 'set' ? 'text-amber-300' : 'text-rose-300'}`}>
+                            {injectMode === 'set'
+                              ? `= Rp ${injectConvertedIdr.toLocaleString('id-ID')}`
+                              : `→ +Rp ${injectConvertedIdr.toLocaleString('id-ID')} IDR`}
+                          </div>
+                        </div>
+
+                        {targetPreviewAddr && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono bg-[#0b1017]/80 px-2.5 py-1.5 rounded-lg border border-slate-700/60">
+                            <span className="text-slate-400">
+                              Saat ini: <strong className="text-slate-200">Rp {curIdrPreview.toLocaleString('id-ID')}</strong>
+                            </span>
+                            <span className="text-slate-500">→</span>
+                            <span className={injectMode === 'set' ? 'text-amber-300 font-bold' : 'text-emerald-300 font-bold'}>
+                              Setelah simpan: Rp {afterIdrPreview.toLocaleString('id-ID')}
+                            </span>
+                          </div>
                         )}
                       </div>
-                      <div className="font-mono font-extrabold text-rose-300">
-                        → +Rp {injectConvertedIdr.toLocaleString('id-ID')} IDR
-                      </div>
-                    </div>
-                  )}
+                    );
+                  })()}
                 </div>
 
                 <div className="space-y-1">
@@ -13812,9 +13889,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     }`}
                   >
                     {injectSuccess
-                      ? '✓ Saldo Berhasil Diinjeksi!'
+                      ? '✓ Saldo Berhasil Disimpan!'
                       : willConvertInjectToIdr && injectConvertedIdr > 0
-                      ? `Injeksi +Rp ${injectConvertedIdr.toLocaleString('id-ID')} ke Rupiah Balance`
+                      ? injectMode === 'set'
+                        ? `Set Rupiah Balance = Rp ${injectConvertedIdr.toLocaleString('id-ID')}`
+                        : `Injeksi +Rp ${injectConvertedIdr.toLocaleString('id-ID')} ke Rupiah Balance`
                       : `Injeksi ke Alamat Terpilih`}
                   </button>
                   <button

@@ -476,18 +476,30 @@ export function mergeIncomingOffChainIdrLedger(
     const incBal = sanitizeIdrAmount(rawRec.balance);
     const incSource = typeof rawRec.lastSource === 'string' && rawRec.lastSource ? rawRec.lastSource : 'server_sync';
 
-    // Check against canonical & existing stored record
-    const existing = payload.balances[lowerKey];
-    if (existing && incTs <= existing.updatedAt) {
+    // Check against ALL linked address variants (EVM + derived Solana + derived TRON)
+    // so a stale variant can NEVER overwrite a newer inject, game debit, or admin purge.
+    const variants = resolveOffChainIdrAddressVariants(rawKey);
+    if (!variants.includes(lowerKey)) variants.push(lowerKey);
+    let maxExistingTs = 0;
+    for (const v of variants) {
+      const rec = payload.balances[v];
+      if (rec && Number(rec.updatedAt || 0) > maxExistingTs) {
+        maxExistingTs = Number(rec.updatedAt || 0);
+      }
+    }
+    if (maxExistingTs > 0 && incTs <= maxExistingTs) {
       return;
     }
 
-    payload.balances[lowerKey] = {
+    const nextEntry: OffChainIdrEntry = {
       balance: incBal,
       updatedAt: incTs,
       lastSource: incSource
     };
-    syncLegacyIdrMirror(rawKey, incBal, null, true);
+    variants.forEach(v => {
+      payload.balances[v] = nextEntry;
+    });
+    syncLegacyIdrMirror(rawKey, incBal, variants, true);
     lastUpdatedKeys.push({ addr: rawKey, balance: incBal, updatedAt: incTs, lastSource: incSource });
     changed = true;
   });

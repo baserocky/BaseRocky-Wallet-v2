@@ -1716,7 +1716,15 @@ function resolveServerIdrBalanceInfo(
       matchedKey: bestLedger.key
     };
   }
-  // Legacy fallback: scan serverAccountBalances across all networks for linked variants
+  // Legacy fallback: ONLY scan serverAccountBalances when no global balance reset epoch is active
+  if (serverBalanceResetEpoch > 0) {
+    return {
+      balance: 0,
+      updatedAt: 0,
+      hasLedgerRecord: false,
+      matchedKey: String(walletAddress || '').trim().toLowerCase()
+    };
+  }
   let legacyBest = 0;
   let legacyFound = false;
   let legacyKey = String(walletAddress || '').trim().toLowerCase();
@@ -1834,6 +1842,7 @@ function mergeIncomingOffChainIdrSafely(
 ): boolean {
   if (!incoming || typeof incoming !== 'object') return false;
   let changed = false;
+  const purgedOrZeroKeys: Array<{ key: string; bal: number; ts: number; src: string }> = [];
   Object.entries(incoming).forEach(([rawKey, rawRec]: [string, any]) => {
     const lk = String(rawKey || '').trim().toLowerCase();
     if (!lk || isGenericAccountBalanceKey(lk) || !rawRec || typeof rawRec !== 'object') return;
@@ -1845,8 +1854,54 @@ function mergeIncomingOffChainIdrSafely(
     const bal = sanitizeServerIdrAmount(rawRec.balance);
     const src = typeof rawRec.lastSource === 'string' && rawRec.lastSource ? rawRec.lastSource : fallbackSource;
     serverOffChainIdrLedger[lk] = { balance: bal, updatedAt: incTs, lastSource: src };
+    purgedOrZeroKeys.push({ key: lk, bal, ts: incTs, src });
     changed = true;
   });
+  if (purgedOrZeroKeys.length > 0) {
+    const nextMap = { ...serverAccountBalances };
+    let mapChanged = false;
+    purgedOrZeroKeys.forEach(({ key, bal, src }) => {
+      Object.keys(nextMap).forEach((mk) => {
+        if (mk.toLowerCase() !== key) return;
+        const accObj = nextMap[mk] && typeof nextMap[mk] === 'object' ? { ...nextMap[mk] } : null;
+        if (!accObj) return;
+        let touched = false;
+        Object.keys(accObj).forEach((netKey) => {
+          const normN = normalizeServerGameNetworkId(netKey);
+          const tokObj = accObj[netKey];
+          if (!tokObj || typeof tokObj !== 'object') return;
+          const cleanedTok = { ...tokObj };
+          let removed = false;
+          Object.keys(cleanedTok).forEach((sk) => {
+            if (sk.toUpperCase().trim() === 'IDR') {
+              if (normN !== 'base-mainnet' || (bal === 0 && src === 'admin_purge')) {
+                delete cleanedTok[sk];
+                removed = true;
+              } else if (cleanedTok[sk] !== String(bal)) {
+                cleanedTok[sk] = String(bal);
+                touched = true;
+              }
+            }
+          });
+          if (removed) {
+            touched = true;
+            if (Object.keys(cleanedTok).length > 0) accObj[netKey] = cleanedTok;
+            else delete accObj[netKey];
+          } else if (touched) {
+            accObj[netKey] = cleanedTok;
+          }
+        });
+        if (touched) {
+          mapChanged = true;
+          if (Object.keys(accObj).length > 0) nextMap[mk] = accObj;
+          else delete nextMap[mk];
+        }
+      });
+    });
+    if (mapChanged) {
+      serverAccountBalances = sanitizeAccountBalances(nextMap);
+    }
+  }
   return changed;
 }
 
@@ -4005,15 +4060,18 @@ async function syncFromCloudFirestore() {
           serverSectionTimestamps.botConfig = safeSnapTs(incomingSecTs.botConfig);
           changed = true;
         }
+        if (val.offChainIdr && typeof val.offChainIdr === 'object') {
+          if (mergeIncomingOffChainIdrSafely(val.offChainIdr, 'cloud_dev_control')) {
+            serverSectionTimestamps.accountBalances = safeSnapTs(incomingSecTs.accountBalances);
+            changed = true;
+          }
+        }
         if (val.accountBalances && allowDevSection('accountBalances')) {
           serverAccountBalances = mergeIncomingAccountBalancesSafely(
             val.accountBalances,
             val.balanceMeta,
             'cloud_dev_control'
           );
-          if (val.offChainIdr && typeof val.offChainIdr === 'object') {
-            mergeIncomingOffChainIdrSafely(val.offChainIdr, 'cloud_dev_control');
-          }
           serverSectionTimestamps.accountBalances = safeSnapTs(incomingSecTs.accountBalances);
           changed = true;
         }
@@ -9709,16 +9767,27 @@ async function startServer() {
     let formattedNew = '0';
     let offChainIdrPatch: Record<string, { balance: number; updatedAt: number; lastSource: string }> | undefined;
 
+    const rawClientPrev = Number(req.body?.clientPrevBalance);
+    const clientUpdatedAt = Number(req.body?.clientUpdatedAt || 0);
+    const hasClientPrev = req.body?.clientPrevBalance !== undefined && Number.isFinite(rawClientPrev) && rawClientPrev >= 0;
+
     if (isOffChainIdr) {
       const idrInfo = resolveServerIdrBalanceInfo(rawTarget, addressVariants);
-      prevBal = idrInfo.balance;
+      const serverEntryIsStaleOrLegacy =
+        !idrInfo.hasLedgerRecord ||
+        idrInfo.updatedAt === 0 ||
+        (Number.isFinite(clientUpdatedAt) && clientUpdatedAt > 0 && clientUpdatedAt > idrInfo.updatedAt);
+      prevBal = serverEntryIsStaleOrLegacy && hasClientPrev
+        ? Math.max(0, Math.round(rawClientPrev))
+        : idrInfo.balance;
       nextNum = hasExact && Number.isFinite(exactNum)
         ? Math.max(0, Math.round(exactNum))
         : Math.max(0, Math.round(prevBal + rawAmountChange));
+      const writeTs = Math.max(now, idrInfo.updatedAt + 1, Number.isFinite(clientUpdatedAt) ? clientUpdatedAt + 1 : 0);
       const writeRes = setServerOffChainIdr(
         rawTarget,
         nextNum,
-        now,
+        writeTs,
         settlementType || 'admin_inject',
         addressVariants
       );
@@ -9833,7 +9902,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/admin/balances/purge', requireAdminAuth, (req, res) => {
+  app.post('/api/admin/balances/purge', requireAdminAuth, async (req, res) => {
     const now = Date.now();
     const mode = String(req.body?.mode || 'all').trim().toLowerCase();
     const rawAddr = String(req.body?.targetAddress || '').trim();
@@ -9937,6 +10006,7 @@ async function startServer() {
     markSectionUpdated('accountBalances', now);
     serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), now);
     saveDatabase(true, true);
+    const firestoreSynced = await flushCloudSaveNow(5000);
     res.json({
       success: true,
       mode,
@@ -9945,6 +10015,7 @@ async function startServer() {
       balanceMeta: serverBalanceMeta,
       gameOffsets: serverGameOffsets,
       balanceResetEpoch: serverBalanceResetEpoch,
+      firestoreSynced,
       updatedAt: now
     });
   });

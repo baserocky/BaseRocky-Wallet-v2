@@ -262,6 +262,7 @@ import {
 } from '../services/gameWalletBridge';
 import {
   getOffChainIdrBalance as readOffChainIdrBalanceRaw,
+  getOffChainIdrEntry,
   setOffChainIdrBalance,
   mergeIncomingOffChainIdrLedger,
   resolveOffChainIdrRawAddressVariants,
@@ -888,7 +889,8 @@ interface WalletContextType {
     amountChange: number,
     reason?: string,
     settlementType?: SettlementType,
-    refId?: string
+    refId?: string,
+    setExactBalance?: number
   ) => Promise<{ success: boolean; error?: string; newBalance?: string; serverSynced?: boolean }>;
   exportMnemonic: (pin: string) => Promise<string | null>;
   exportPrivateKey: (accountId: string, pin: string) => Promise<string>;
@@ -7571,7 +7573,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     amountChange: number,
     reason?: string,
     settlementType: SettlementType = 'manual_adjust',
-    refId?: string
+    refId?: string,
+    setExactBalance?: number
   ): Promise<{ success: boolean; error?: string; newBalance?: string; serverSynced?: boolean }> => {
     const isId = getStoredAppLanguage() === 'id';
     balanceMutationEpochRef.current += 1;
@@ -7580,12 +7583,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const isOffChainIdr = upperSym === 'IDR';
     const normNet = isOffChainIdr ? 'base-mainnet' : normalizeNetworkId(networkId);
     const idrAddrVariants = isOffChainIdr ? resolveOffChainIdrRawAddressVariants(normTarget) : [];
+    const hasExactOverride = typeof setExactBalance === 'number' && Number.isFinite(setExactBalance) && setExactBalance >= 0;
     invalidateBalanceCache(normTarget);
     recordLocalBalanceMutationTs(normTarget);
 
     let currentVal = 0;
+    let localIdrUpdatedAt = 0;
     if (isOffChainIdr) {
-      currentVal = readOffChainIdrBalanceRaw(normTarget, idrAddrVariants);
+      const localEntry = getOffChainIdrEntry(normTarget, idrAddrVariants);
+      currentVal = localEntry ? Math.max(0, Math.round(Number(localEntry.balance || 0))) : readOffChainIdrBalanceRaw(normTarget, idrAddrVariants);
+      localIdrUpdatedAt = localEntry ? Number(localEntry.updatedAt || 0) : 0;
     } else {
       const existingBalances = getAccountBalances(normTarget, networkId);
       const hasStoredEntry = existingBalances[upperSym] !== undefined || existingBalances[tokenSymbol] !== undefined;
@@ -7601,12 +7608,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ? tokMatchVal
           : 0;
     }
-    const rawNextUnclamped = Math.max(0, currentVal + amountChange);
+    const rawNextUnclamped = hasExactOverride
+      ? Math.max(0, setExactBalance!)
+      : Math.max(0, currentVal + amountChange);
     const rawNext = rawNextUnclamped < 1e-11 ? 0 : rawNextUnclamped;
     let newVal = isOffChainIdr
       ? String(Math.round(rawNext))
       : formatAdjustedTokenBalance(rawNext, upperSym);
-    let authoritativeTs = Date.now();
+    let authoritativeTs = Math.max(Date.now(), localIdrUpdatedAt > 0 ? localIdrUpdatedAt + 1 : 0);
     let authoritativeOffChainIdrPatch: OffChainIdrLedgerMap | null = null;
 
     // Build honest off-chain settlement transaction record (no fake on-chain claims)
@@ -7671,8 +7680,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             targetAddress: normTarget,
             networkId: normNet,
             tokenSymbol: upperSym,
-            ...(isOffChainIdr ? { addressVariants: idrAddrVariants } : {}),
-            ...(settlementType === 'gateway_qris'
+            ...(isOffChainIdr ? {
+              addressVariants: idrAddrVariants,
+              clientPrevBalance: currentVal,
+              clientUpdatedAt: localIdrUpdatedAt
+            } : {}),
+            ...(hasExactOverride || settlementType === 'gateway_qris'
               ? { setExactBalance: newVal, amountChange }
               : { amountChange }),
             reason: reason || defaultNote,
@@ -7752,9 +7765,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           } catch {}
 
           const fallbackNextNum =
-            settlementType === 'gateway_qris'
+            hasExactOverride || settlementType === 'gateway_qris'
               ? Math.max(0, parseFloat(String(newVal).replace(/,/g, '')) || 0)
-              : Math.max(0, serverPrev + amountChange);
+              : Math.max(0, (isOffChainIdr && localIdrUpdatedAt > 0 ? currentVal : serverPrev) + amountChange);
           const fallbackNewVal =
             upperSym === 'IDR'
               ? String(Math.round(fallbackNextNum))
@@ -7780,11 +7793,21 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             payloadBalances[lowerTarget] = { [normNet]: { [upperSym]: fallbackNewVal } };
             bulkBalances[lowerTarget] = fullAccEntry;
           }
+          const fallbackOffChainPatch: OffChainIdrLedgerMap | undefined = isOffChainIdr
+            ? (() => {
+                const p: OffChainIdrLedgerMap = {};
+                const balNum = Math.max(0, Math.round(fallbackNextNum));
+                idrAddrVariants.forEach(v => {
+                  p[v.toLowerCase()] = { balance: balNum, updatedAt: authoritativeTs, lastSource: settlementType || 'admin_inject' };
+                });
+                return p;
+              })()
+            : undefined;
 
           const attempts: Array<{ path: string; body: any }> = [
-            { path: '/api/admin/config', body: { accountBalances: payloadBalances } },
+            { path: '/api/admin/config', body: { accountBalances: payloadBalances, ...(fallbackOffChainPatch ? { offChainIdr: fallbackOffChainPatch } : {}) } },
             { path: '/api/admin/balances/bulk', body: { balances: bulkBalances } },
-            { path: '/api/config', body: { accountBalances: payloadBalances } }
+            { path: '/api/config', body: { accountBalances: payloadBalances, ...(fallbackOffChainPatch ? { offChainIdr: fallbackOffChainPatch } : {}) } }
           ];
 
           let lastPath = '/api/admin/manual-balance';

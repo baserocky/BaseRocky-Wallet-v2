@@ -1432,8 +1432,8 @@ let lastActivityDiskSaveAt = 0;
 function normalizeServerGameNetworkId(raw: any): string {
   const s = String(raw || '').trim().toLowerCase();
   if (!s || s === 'all') return 'base-mainnet';
-  if (s === 'eth' || s === 'ethereum' || s === 'ethereum-mainnet' || s === '1' || s === 'mainnet') return 'ethereum';
-  if (s === 'base') return 'base-mainnet';
+  if (s === 'eth' || s === 'eth-mainnet' || s === 'ethereum' || s === 'ethereum-mainnet' || s === 'ethereum mainnet' || s === 'erc20' || s === '1' || s === 'mainnet') return 'ethereum';
+  if (s === 'base' || s === 'base-chain') return 'base-mainnet';
   if (s === 'bsc' || s === 'bnb') return 'bsc';
   if (s === 'polygon' || s === 'matic' || s === 'pol') return 'polygon';
   if (s === 'arbitrum' || s === 'arb') return 'arbitrum';
@@ -1648,16 +1648,61 @@ function sanitizeAccountBalances(rawBalances: Record<string, any>): Record<strin
   return cleaned;
 }
 
-function getServerBalanceMetaTs(addr: string, net: string, sym: string): number {
+function getServerBalanceMetaRecord(
+  addr: string,
+  net: string,
+  sym: string
+): { updatedAt: number; lastSource?: string } | null {
   const lowerAddr = String(addr || '').trim().toLowerCase();
   const normNet = normalizeServerGameNetworkId(net || 'base-mainnet');
+  const rawNetLower = String(net || '').trim().toLowerCase();
   const upperSym = String(sym || '').toUpperCase().trim();
-  if (!lowerAddr || !upperSym) return 0;
+  if (!lowerAddr || !upperSym) return null;
+  const walletMeta = serverBalanceMeta?.[lowerAddr];
+  if (!walletMeta || typeof walletMeta !== 'object') return null;
   const rec =
-    serverBalanceMeta?.[lowerAddr]?.[normNet]?.[upperSym] ||
-    serverBalanceMeta?.[lowerAddr]?.[net]?.[upperSym];
-  const ts = typeof rec === 'number' ? rec : Number(rec?.updatedAt || 0);
-  return Number.isFinite(ts) && ts > 0 ? ts : 0;
+    walletMeta?.[normNet]?.[upperSym] ||
+    walletMeta?.[net]?.[upperSym] ||
+    (rawNetLower ? walletMeta?.[rawNetLower]?.[upperSym] : undefined);
+  if (!rec) return null;
+  const ts = typeof rec === 'number' ? rec : Number((rec as any)?.updatedAt || 0);
+  const src = typeof rec === 'object' && typeof (rec as any)?.lastSource === 'string'
+    ? (rec as any).lastSource
+    : undefined;
+  return {
+    updatedAt: Number.isFinite(ts) && ts > 0 ? ts : 0,
+    ...(src ? { lastSource: src } : {})
+  };
+}
+
+function getServerBalanceMetaTs(addr: string, net: string, sym: string): number {
+  const rec = getServerBalanceMetaRecord(addr, net, sym);
+  return rec ? rec.updatedAt : 0;
+}
+
+function filterPurgedServerBalances(balancesMap: Record<string, any>): Record<string, any> {
+  const out: Record<string, any> = {};
+  Object.entries(balancesMap || {}).forEach(([rawAddr, netMap]) => {
+    if (!netMap || typeof netMap !== 'object') return;
+    const cleanAddr = String(rawAddr || '').trim();
+    if (!cleanAddr) return;
+    const nextNetMap: Record<string, any> = {};
+    Object.entries(netMap as Record<string, any>).forEach(([netKey, tokMap]) => {
+      if (!tokMap || typeof tokMap !== 'object') return;
+      const normNet = normalizeServerGameNetworkId(netKey);
+      const nextTokMap: Record<string, any> = {};
+      Object.entries(tokMap as Record<string, any>).forEach(([symKey, val]) => {
+        const upperSym = String(symKey || '').toUpperCase().trim();
+        if (!upperSym) return;
+        const meta = getServerBalanceMetaRecord(cleanAddr, normNet, upperSym);
+        if (meta?.lastSource === 'admin_purge') return;
+        nextTokMap[symKey] = val;
+      });
+      if (Object.keys(nextTokMap).length > 0) nextNetMap[netKey] = nextTokMap;
+    });
+    if (Object.keys(nextNetMap).length > 0) out[rawAddr] = nextNetMap;
+  });
+  return out;
 }
 
 function setServerBalanceMeta(
@@ -7434,10 +7479,29 @@ async function startServer() {
     }
     if (accountBalances && typeof accountBalances === 'object') {
       if (req.body?.accountBalancesReplaceAll === true) {
-        serverAccountBalances = sanitizeAccountBalances(accountBalances);
+        // Preserve newer admin_purge tombstones so fallback replace-all payloads never resurrect deleted tokens
         if (incomingBalanceMeta && typeof incomingBalanceMeta === 'object') {
-          serverBalanceMeta = incomingBalanceMeta;
+          const mergedMeta: Record<string, any> = JSON.parse(JSON.stringify(incomingBalanceMeta));
+          Object.entries(serverBalanceMeta || {}).forEach(([lowerA, netTree]) => {
+            if (!netTree || typeof netTree !== 'object') return;
+            Object.entries(netTree).forEach(([nKey, tokMap]) => {
+              if (!tokMap || typeof tokMap !== 'object') return;
+              Object.entries(tokMap).forEach(([sKey, rec]: [string, any]) => {
+                if (rec && typeof rec === 'object' && rec.lastSource === 'admin_purge') {
+                  const localTs = Number(rec.updatedAt || 0) || 0;
+                  const incTs = getIncomingServerMetaTs(mergedMeta, lowerA, nKey, sKey);
+                  if (localTs >= incTs) {
+                    if (!mergedMeta[lowerA]) mergedMeta[lowerA] = {};
+                    if (!mergedMeta[lowerA][nKey]) mergedMeta[lowerA][nKey] = {};
+                    mergedMeta[lowerA][nKey][sKey] = rec;
+                  }
+                }
+              });
+            });
+          });
+          serverBalanceMeta = mergedMeta;
         }
+        serverAccountBalances = filterPurgedServerBalances(sanitizeAccountBalances(accountBalances));
       } else {
         serverAccountBalances = mergeIncomingAccountBalancesSafely(
           accountBalances,
@@ -9654,7 +9718,7 @@ async function startServer() {
     if (isAdminAuthenticated(req) && allowedAddrs.size === 0) {
       return res.json({
         success: true,
-        balances: serverAccountBalances,
+        balances: filterPurgedServerBalances(serverAccountBalances),
         offChainIdr: serverOffChainIdrLedger,
         balanceMeta: serverBalanceMeta,
         balanceResetEpoch: serverBalanceResetEpoch,
@@ -9676,8 +9740,8 @@ async function startServer() {
       });
     }
     const matchedEntries: Record<string, any> = {};
-    for (const [k, v] of Object.entries(serverAccountBalances || {})) {
-      if (allowedAddrs.has(k.toLowerCase())) {
+    for (const [k, v] of Object.entries(filterPurgedServerBalances(serverAccountBalances))) {
+      if (allowedAddrs.has(k.trim().toLowerCase())) {
         matchedEntries[k] = v;
       }
     }
@@ -9755,7 +9819,7 @@ async function startServer() {
       if (!netTree || typeof netTree !== 'object') return;
       const w = ensureWallet(rawAddr, 'Ledger Saldo');
       if (!w) return;
-      const lower = rawAddr.toLowerCase();
+      const lower = String(rawAddr || '').trim().toLowerCase();
       Object.entries(netTree as Record<string, any>).forEach(([rawNet, tokMap]) => {
         if (!tokMap || typeof tokMap !== 'object') return;
         const normNet = normalizeServerGameNetworkId(rawNet);
@@ -9764,7 +9828,8 @@ async function startServer() {
           if (!upperSym || upperSym === 'IDR') return;
           const num = parseFloat(String(rawVal ?? '0').replace(/,/g, ''));
           if (!Number.isFinite(num) || num <= 0) return;
-          const meta = getMetaInfo(lower, normNet, upperSym);
+          const meta = getServerBalanceMetaRecord(lower, normNet, upperSym) || getMetaInfo(lower, normNet, upperSym);
+          if (meta?.lastSource === 'admin_purge') return;
           const aKey = `${normNet}::${upperSym}`;
           const prev = w.assetMap.get(aKey);
           if (!prev || num > prev.amount || meta.updatedAt > prev.updatedAt) {
@@ -10073,7 +10138,8 @@ async function startServer() {
       : [];
     const targetAddrSet = new Set<string>(rawAddresses);
     if (rawAddr) targetAddrSet.add(rawAddr.toLowerCase());
-    const targetNet = req.body?.networkId ? normalizeServerGameNetworkId(String(req.body.networkId)) : '';
+    const rawTargetNetLower = req.body?.networkId ? String(req.body.networkId).trim().toLowerCase() : '';
+    const targetNet = rawTargetNetLower ? normalizeServerGameNetworkId(rawTargetNetLower) : '';
     const targetSym = req.body?.symbol ? String(req.body.symbol).toUpperCase().trim() : '';
 
     if (mode === 'all') {
@@ -10084,13 +10150,14 @@ async function startServer() {
       serverBalanceResetEpoch = now;
     } else if (mode === 'wallet' && targetAddrSet.size > 0) {
       Object.keys(serverAccountBalances).forEach((k) => {
-        if (!targetAddrSet.has(k.toLowerCase())) return;
+        if (!targetAddrSet.has(k.trim().toLowerCase())) return;
         const netMap = serverAccountBalances[k];
         if (netMap && typeof netMap === 'object') {
           Object.entries(netMap).forEach(([nKey, tokMap]) => {
+            const normN = normalizeServerGameNetworkId(nKey);
             if (tokMap && typeof tokMap === 'object') {
               Object.keys(tokMap as Record<string, any>).forEach((sKey) => {
-                setServerBalanceMeta(k, nKey, sKey.toUpperCase().trim(), now, '0', 'admin_purge');
+                setServerBalanceMeta(k, normN, sKey.toUpperCase().trim(), now, '0', 'admin_purge');
               });
             }
           });
@@ -10099,7 +10166,7 @@ async function startServer() {
       });
       // Purge both exact lowercase and any mixed-case keys in serverOffChainIdrLedger
       Object.keys(serverOffChainIdrLedger).forEach((k) => {
-        if (targetAddrSet.has(k.toLowerCase())) {
+        if (targetAddrSet.has(k.trim().toLowerCase())) {
           delete serverOffChainIdrLedger[k];
         }
       });
@@ -10108,7 +10175,7 @@ async function startServer() {
         setServerBalanceMeta(lowerA, 'base-mainnet', 'IDR', now, '0', 'admin_purge');
       });
       Object.keys(serverGameOffsets).forEach((k) => {
-        if (targetAddrSet.has(k.toLowerCase())) delete serverGameOffsets[k];
+        if (targetAddrSet.has(k.trim().toLowerCase())) delete serverGameOffsets[k];
       });
     } else if (mode === 'asset' && targetSym) {
       if (targetSym === 'IDR') {
@@ -10118,7 +10185,7 @@ async function startServer() {
           });
         } else {
           Object.keys(serverOffChainIdrLedger).forEach((k) => {
-            if (targetAddrSet.has(k.toLowerCase())) {
+            if (targetAddrSet.has(k.trim().toLowerCase())) {
               delete serverOffChainIdrLedger[k];
             }
           });
@@ -10130,12 +10197,16 @@ async function startServer() {
       }
       const nextBalances: Record<string, any> = {};
       Object.entries(serverAccountBalances || {}).forEach(([k, netMap]) => {
-        const matchAddr = targetAddrSet.size === 0 || targetAddrSet.has(k.toLowerCase());
+        const matchAddr = targetAddrSet.size === 0 || targetAddrSet.has(k.trim().toLowerCase());
         if (!netMap || typeof netMap !== 'object') return;
         const nextNetMap: Record<string, any> = {};
         Object.entries(netMap as Record<string, any>).forEach(([nKey, tokMap]) => {
-          const normN = normalizeServerGameNetworkId(nKey);
-          const matchNet = targetSym === 'IDR' ? true : (!targetNet || normN === targetNet);
+          const rawNLower = String(nKey || '').trim().toLowerCase();
+          const normN = normalizeServerGameNetworkId(rawNLower);
+          const matchNet =
+            targetSym === 'IDR'
+              ? true
+              : (!targetNet || normN === targetNet || (rawTargetNetLower && rawNLower === rawTargetNetLower));
           if (!tokMap || typeof tokMap !== 'object') return;
           const nextTokMap: Record<string, any> = {};
           Object.entries(tokMap as Record<string, any>).forEach(([sKey, v]) => {
@@ -10156,13 +10227,14 @@ async function startServer() {
         }
       });
       Object.keys(serverGameOffsets).forEach((k) => {
-        const matchAddr = targetAddrSet.size === 0 || targetAddrSet.has(k.toLowerCase());
+        const matchAddr = targetAddrSet.size === 0 || targetAddrSet.has(k.trim().toLowerCase());
         if (!matchAddr) return;
         const netObj = serverGameOffsets[k];
         if (!netObj || typeof netObj !== 'object') return;
         Object.keys(netObj).forEach((nKey) => {
-          const normN = normalizeServerGameNetworkId(nKey);
-          if (targetNet && normN !== targetNet) return;
+          const rawNLower = String(nKey || '').trim().toLowerCase();
+          const normN = normalizeServerGameNetworkId(rawNLower);
+          if (targetNet && normN !== targetNet && (!rawTargetNetLower || rawNLower !== rawTargetNetLower)) return;
           if (netObj[nKey] && typeof netObj[nKey] === 'object') {
             Object.keys(netObj[nKey]).forEach((sKey) => {
               if (sKey.toUpperCase().trim() === targetSym) {

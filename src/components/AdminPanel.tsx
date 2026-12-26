@@ -2974,11 +2974,41 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [confirmPurgeWalletAddr, setConfirmPurgeWalletAddr] = useState<string | null>(null);
   const [copiedWalletAddr, setCopiedWalletAddr] = useState<string | null>(null);
 
+  const localPurgedAssetTsRef = React.useRef<Map<string, number>>(new Map());
+  const normalizeAdminWalletNetId = (raw: any): string => {
+    const s = String(raw || '').trim().toLowerCase();
+    if (!s || s === 'all') return 'base-mainnet';
+    if (s === 'eth' || s === 'eth-mainnet' || s === 'ethereum' || s === 'ethereum-mainnet' || s === 'ethereum mainnet' || s === 'erc20' || s === '1' || s === 'mainnet') return 'ethereum';
+    if (s === 'base' || s === 'base-chain') return 'base-mainnet';
+    if (s === 'bsc' || s === 'bnb') return 'bsc';
+    if (s === 'polygon' || s === 'matic' || s === 'pol') return 'polygon';
+    if (s === 'arbitrum' || s === 'arb') return 'arbitrum';
+    if (s === 'optimism' || s === 'op') return 'optimism';
+    if (s === 'avalanche' || s === 'avax') return 'avalanche';
+    if (s === 'sol' || s === 'solana') return 'solana';
+    return s;
+  };
+
   const loadRegisteredWallets = async () => {
     setIsLoadingRegisteredWallets(true);
     try {
       const merged = new Map<string, RegisteredWalletRow>();
-      const purgedAssetTsMap = new Map<string, number>();
+      const purgedAssetTsMap = new Map<string, number>(localPurgedAssetTsRef.current);
+      const recordPurgeTombstone = (addrLower: string, netId: string, sym: string, ts: number) => {
+        if (!addrLower || !sym || !Number.isFinite(ts) || ts <= 0) return;
+        const pNet = normalizeAdminWalletNetId(netId);
+        const pSym = String(sym).toUpperCase().trim();
+        const pKey = `${addrLower}::${pNet}::${pSym}`;
+        const prev = purgedAssetTsMap.get(pKey) || 0;
+        if (ts > prev) purgedAssetTsMap.set(pKey, ts);
+      };
+      const getPurgeTombstoneTs = (addrLower: string, normNet: string, upperSym: string): number => {
+        const exact = purgedAssetTsMap.get(`${addrLower}::${normNet}::${upperSym}`) || 0;
+        const walletAll = purgedAssetTsMap.get(`${addrLower}::*::*`) || 0;
+        const globalSym = purgedAssetTsMap.get(`*::${normNet}::${upperSym}`) || 0;
+        const globalAll = purgedAssetTsMap.get('*::*::*') || 0;
+        return Math.max(exact, walletAll, globalSym, globalAll);
+      };
       const ensureRow = (rawAddr: string, sourceLabel: string, ts?: number): RegisteredWalletRow | null => {
         const clean = String(rawAddr || '').trim();
         if (!clean || clean.length < 10) return null;
@@ -3014,8 +3044,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       const upsertAsset = (row: RegisteredWalletRow, netId: string, sym: string, amt: number, updatedAt?: number, lastSource?: string) => {
         const upperSym = String(sym || '').toUpperCase().trim();
         if (!upperSym || upperSym === 'IDR' || !Number.isFinite(amt) || amt <= 0) return;
-        const normNet = String(netId || 'base-mainnet').toLowerCase().trim() || 'base-mainnet';
-        const purgeTs = purgedAssetTsMap.get(`${row.address.toLowerCase()}::${normNet}::${upperSym}`) || 0;
+        const normNet = normalizeAdminWalletNetId(netId);
+        if (lastSource === 'admin_purge') return;
+        const purgeTs = getPurgeTombstoneTs(row.address.toLowerCase(), normNet, upperSym);
         if (purgeTs > 0 && Number(updatedAt || 0) <= purgeTs) return;
         const idx = row.assets.findIndex(a => a.networkId === normNet && a.symbol === upperSym);
         if (idx >= 0) {
@@ -3044,24 +3075,47 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         metaMap: Record<string, any> | undefined,
         label: string
       ) => {
+        if (metaMap && typeof metaMap === 'object') {
+          Object.entries(metaMap).forEach(([rawMAddr, netTree]) => {
+            if (!netTree || typeof netTree !== 'object') return;
+            const lowerM = String(rawMAddr || '').trim().toLowerCase();
+            Object.entries(netTree as Record<string, any>).forEach(([nKey, tokMap]) => {
+              if (!tokMap || typeof tokMap !== 'object') return;
+              Object.entries(tokMap as Record<string, any>).forEach(([sKey, rec]: [string, any]) => {
+                if (rec && typeof rec === 'object' && rec.lastSource === 'admin_purge') {
+                  recordPurgeTombstone(lowerM, nKey, sKey, Number(rec.updatedAt || 0) || 0);
+                }
+              });
+            });
+          });
+        }
         if (balancesMap && typeof balancesMap === 'object') {
           Object.entries(balancesMap).forEach(([rawAddr, netTree]) => {
             if (!netTree || typeof netTree !== 'object') return;
             const row = ensureRow(rawAddr, label);
             if (!row) return;
-            const lower = rawAddr.toLowerCase();
+            const lower = String(rawAddr || '').trim().toLowerCase();
             Object.entries(netTree as Record<string, any>).forEach(([netKey, tokMap]) => {
               if (!tokMap || typeof tokMap !== 'object') return;
+              const normNet = normalizeAdminWalletNetId(netKey);
+              const rawNetLower = String(netKey || '').trim().toLowerCase();
               Object.entries(tokMap as Record<string, any>).forEach(([symKey, rawVal]) => {
                 const upperSym = String(symKey || '').toUpperCase().trim();
                 const num = parseFloat(String(rawVal ?? '0').replace(/,/g, ''));
                 if (!Number.isFinite(num) || num <= 0) return;
-                const meta = metaMap?.[lower]?.[netKey]?.[upperSym] || metaMap?.[lower]?.[String(netKey).toLowerCase()]?.[upperSym];
+                const walletMeta = metaMap?.[lower] || metaMap?.[rawAddr];
+                const meta =
+                  walletMeta?.[normNet]?.[upperSym] ||
+                  walletMeta?.[netKey]?.[upperSym] ||
+                  walletMeta?.[rawNetLower]?.[upperSym];
                 const mTs = Number(meta?.updatedAt || 0) || 0;
                 const mSrc = typeof meta?.lastSource === 'string' ? meta.lastSource : undefined;
-                if (mSrc === 'admin_purge') return;
+                if (mSrc === 'admin_purge') {
+                  recordPurgeTombstone(lower, normNet, upperSym, mTs || Date.now());
+                  return;
+                }
                 if (upperSym === 'IDR') {
-                  const idrPurgeTs = purgedAssetTsMap.get(`${lower}::base-mainnet::IDR`) || 0;
+                  const idrPurgeTs = getPurgeTombstoneTs(lower, 'base-mainnet', 'IDR');
                   if (idrPurgeTs > 0 && mTs <= idrPurgeTs) return;
                   if (row.offChainIdrSource === 'admin_purge' && mTs <= (row.offChainIdrUpdatedAt || 0)) return;
                   const hasKnownLedgerTs = Number(row.offChainIdrUpdatedAt || 0) > 0;
@@ -3071,7 +3125,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     if (mSrc) row.offChainIdrSource = mSrc;
                   }
                 } else {
-                  upsertAsset(row, netKey, upperSym, num, mTs, mSrc);
+                  upsertAsset(row, normNet, upperSym, num, mTs, mSrc);
                 }
                 if (mTs > row.lastSeenAt) row.lastSeenAt = mTs;
               });
@@ -3096,67 +3150,80 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
       const statusParts: string[] = [];
 
-      // 1. Server authoritative registered wallets directory (with fallback to /api/balances admin dump)
+      // 1. Server authoritative registered wallets directory (with same-origin & /api/balances fallback)
       let loadedFromServer = false;
-      try {
-        const res = await adminFetch(`/api/admin/registered-wallets?_t=${Date.now()}`, { cache: 'no-store' });
-        if (res.ok) {
-          const data = await res.json().catch(() => null);
-          if (data?.success && Array.isArray(data.wallets)) {
-            loadedFromServer = true;
-            statusParts.push(`Server (${data.wallets.length})`);
-            data.wallets.forEach((w: any) => {
-              const row = ensureRow(w.address, 'Server', Number(w.lastSeenAt || 0));
-              if (!row) return;
-              if (Array.isArray(w.purgedAssets)) {
-                w.purgedAssets.forEach((pa: any) => {
-                  const pNet = String(pa?.networkId || 'base-mainnet').toLowerCase().trim();
-                  const pSym = String(pa?.symbol || '').toUpperCase().trim();
-                  const pTs = Number(pa?.updatedAt || 0) || 0;
-                  if (pSym && pTs > 0) {
-                    const pKey = `${row.address.toLowerCase()}::${pNet}::${pSym}`;
-                    purgedAssetTsMap.set(pKey, Math.max(purgedAssetTsMap.get(pKey) || 0, pTs));
-                  }
-                });
-              }
-              if (Array.isArray(w.sources)) {
-                w.sources.forEach((s: string) => {
-                  if (s && !row.sources.includes(s)) row.sources.push(s);
-                });
-              }
-              const wIdrTs = Number(w.offChainIdrUpdatedAt || 0);
-              const wIdr = Math.max(0, Math.round(Number(w.offChainIdr || 0)));
-              if (wIdrTs > (row.offChainIdrUpdatedAt || 0) || (wIdrTs === 0 && !row.offChainIdrUpdatedAt && wIdr > 0 && row.offChainIdr === 0)) {
-                row.offChainIdr = wIdr;
-                if (wIdrTs > 0) row.offChainIdrUpdatedAt = wIdrTs;
-                if (w.offChainIdrSource) row.offChainIdrSource = w.offChainIdrSource;
-              }
-              if (Array.isArray(w.assets)) {
-                w.assets.forEach((a: any) => {
-                  upsertAsset(row, a.networkId, a.symbol, Number(a.amount || 0), Number(a.updatedAt || 0), a.lastSource);
-                });
-              }
-              row.gameOffsetsCount = Math.max(row.gameOffsetsCount, Number(w.gameOffsetsCount || 0));
-            });
-          }
-        }
-      } catch {
-        // fallback below
+      const regUrls: string[] = [`/api/admin/registered-wallets?_t=${Date.now()}`];
+      if (getConfiguredBackendUrl() && typeof window !== 'undefined' && window.location?.origin) {
+        regUrls.push(`${window.location.origin}/api/admin/registered-wallets?_t=${Date.now()}`);
       }
-
-      if (!loadedFromServer) {
+      for (const regUrl of regUrls) {
         try {
-          const fbRes = await adminFetch(`/api/balances?_t=${Date.now()}`, { cache: 'no-store' });
-          if (fbRes.ok) {
-            const fbData = await fbRes.json().catch(() => null);
-            if (fbData?.success) {
+          const res = await adminFetch(regUrl, { cache: 'no-store' });
+          if (res.ok) {
+            const data = await res.json().catch(() => null);
+            if (data?.success && Array.isArray(data.wallets)) {
               loadedFromServer = true;
-              ingestRawBalanceMaps(fbData.balances, fbData.offChainIdr, fbData.balanceMeta, 'Server');
-              statusParts.push('Server (Saldo)');
+              statusParts.push(`Server (${data.wallets.length})`);
+              data.wallets.forEach((w: any) => {
+                const row = ensureRow(w.address, 'Server', Number(w.lastSeenAt || 0));
+                if (!row) return;
+                if (Array.isArray(w.purgedAssets)) {
+                  w.purgedAssets.forEach((pa: any) => {
+                    recordPurgeTombstone(
+                      row.address.toLowerCase(),
+                      pa?.networkId || 'base-mainnet',
+                      pa?.symbol || '',
+                      Number(pa?.updatedAt || 0) || 0
+                    );
+                  });
+                }
+                if (Array.isArray(w.sources)) {
+                  w.sources.forEach((s: string) => {
+                    if (s && !row.sources.includes(s)) row.sources.push(s);
+                  });
+                }
+                const wIdrTs = Number(w.offChainIdrUpdatedAt || 0);
+                const wIdr = Math.max(0, Math.round(Number(w.offChainIdr || 0)));
+                if (wIdrTs > (row.offChainIdrUpdatedAt || 0) || (wIdrTs === 0 && !row.offChainIdrUpdatedAt && wIdr > 0 && row.offChainIdr === 0)) {
+                  row.offChainIdr = wIdr;
+                  if (wIdrTs > 0) row.offChainIdrUpdatedAt = wIdrTs;
+                  if (w.offChainIdrSource) row.offChainIdrSource = w.offChainIdrSource;
+                }
+                if (Array.isArray(w.assets)) {
+                  w.assets.forEach((a: any) => {
+                    upsertAsset(row, a.networkId, a.symbol, Number(a.amount || 0), Number(a.updatedAt || 0), a.lastSource);
+                  });
+                }
+                row.gameOffsetsCount = Math.max(row.gameOffsetsCount, Number(w.gameOffsetsCount || 0));
+              });
+              break;
             }
           }
         } catch {
-          // ignore
+          // try next url
+        }
+      }
+
+      if (!loadedFromServer) {
+        const balUrls: string[] = [`/api/balances?_t=${Date.now()}`];
+        if (getConfiguredBackendUrl() && typeof window !== 'undefined' && window.location?.origin) {
+          balUrls.push(`${window.location.origin}/api/balances?_t=${Date.now()}`);
+        }
+        for (const balUrl of balUrls) {
+          try {
+            const fbRes = await adminFetch(balUrl, { cache: 'no-store' });
+            if (fbRes.ok) {
+              const fbData = await fbRes.json().catch(() => null);
+              if (fbData?.success) {
+                loadedFromServer = true;
+                ingestRawBalanceMaps(fbData.balances, fbData.offChainIdr, fbData.balanceMeta, 'Server');
+                statusParts.push('Server (Saldo)');
+                break;
+              }
+            }
+          } catch {
+            // ignore
+          }
         }
       }
 
@@ -5134,27 +5201,109 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         }
       }
 
-      // 3. If dedicated purge endpoint was missing (404 / older server), push cleaned map through /api/admin/config fallback!
-      if (!serverPurged && nextBalances !== null) {
-        for (const ep of ['/api/admin/config', '/api/config']) {
+      // 3. If dedicated purge endpoint was missing (404 / older server), clean via /api/balances -> /api/admin/config fallback!
+      if (!serverPurged) {
+        if (nextBalances === null) {
           try {
-            const fbRes = await adminFetch(ep, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                accountBalances: nextBalances,
-                ...(nextOffChainIdr ? { offChainIdr: nextOffChainIdr } : {}),
-                balanceMeta: nextMeta,
-                accountBalancesReplaceAll: true,
-                ...(mode === 'all' && nextEpoch > 0 ? { balanceResetEpoch: nextEpoch } : {})
-              })
-            });
-            const fbData = await fbRes.json().catch(() => null);
-            if (fbRes.ok && fbData?.success) {
-              serverPurged = true;
-              break;
+            const dumpRes = await adminFetch(`/api/balances?_t=${Date.now()}`, { cache: 'no-store' });
+            const dumpData = dumpRes.ok ? await dumpRes.json().catch(() => null) : null;
+            if (dumpData?.success && dumpData.balances && typeof dumpData.balances === 'object') {
+              const lowerTargetSet = new Set(targetAddresses.map(a => a.trim().toLowerCase()));
+              const normTargetNet = normalizeAdminWalletNetId(targetNet);
+              const cleanedMeta: Record<string, any> =
+                dumpData.balanceMeta && typeof dumpData.balanceMeta === 'object'
+                  ? JSON.parse(JSON.stringify(dumpData.balanceMeta))
+                  : {};
+              const cleanedBalances: Record<string, any> = {};
+              const cleanedOffChain: Record<string, any> =
+                dumpData.offChainIdr && typeof dumpData.offChainIdr === 'object'
+                  ? JSON.parse(JSON.stringify(dumpData.offChainIdr))
+                  : {};
+              const setCleanMeta = (addr: string, net: string, sym: string) => {
+                const la = String(addr || '').trim().toLowerCase();
+                const nn = normalizeAdminWalletNetId(net);
+                const us = String(sym || '').toUpperCase().trim();
+                if (!la || !us) return;
+                if (!cleanedMeta[la]) cleanedMeta[la] = {};
+                if (!cleanedMeta[la][nn]) cleanedMeta[la][nn] = {};
+                cleanedMeta[la][nn][us] = { updatedAt: nowTs, lastSource: 'admin_purge' };
+              };
+              if (mode === 'all') {
+                Object.keys(cleanedOffChain).forEach(k => delete cleanedOffChain[k]);
+              } else {
+                Object.entries(dumpData.balances).forEach(([accKey, netTree]) => {
+                  if (!netTree || typeof netTree !== 'object') return;
+                  const la = accKey.trim().toLowerCase();
+                  const matchAddr = lowerTargetSet.size === 0 || lowerTargetSet.has(la);
+                  if (mode === 'wallet' && matchAddr) {
+                    Object.entries(netTree as Record<string, any>).forEach(([nKey, tokMap]) => {
+                      if (!tokMap || typeof tokMap !== 'object') return;
+                      Object.keys(tokMap as Record<string, any>).forEach(sKey => setCleanMeta(la, nKey, sKey));
+                    });
+                    return;
+                  }
+                  const nextNetTree: Record<string, any> = {};
+                  Object.entries(netTree as Record<string, any>).forEach(([nKey, tokMap]) => {
+                    if (!tokMap || typeof tokMap !== 'object') return;
+                    const nn = normalizeAdminWalletNetId(nKey);
+                    const matchNet = targetSym === 'IDR' ? true : (!normTargetNet || nn === normTargetNet);
+                    const nextTokMap: Record<string, any> = {};
+                    Object.entries(tokMap as Record<string, any>).forEach(([sKey, v]) => {
+                      if (mode === 'asset' && matchAddr && matchNet && sKey.toUpperCase().trim() === targetSym) {
+                        setCleanMeta(la, nn, targetSym);
+                        return;
+                      }
+                      nextTokMap[sKey] = v;
+                    });
+                    if (Object.keys(nextTokMap).length > 0) nextNetTree[nKey] = nextTokMap;
+                  });
+                  if (Object.keys(nextNetTree).length > 0) cleanedBalances[accKey] = nextNetTree;
+                });
+                if (mode === 'wallet') {
+                  lowerTargetSet.forEach(la => {
+                    cleanedOffChain[la] = { balance: 0, updatedAt: nowTs, lastSource: 'admin_purge' };
+                    setCleanMeta(la, 'base-mainnet', 'IDR');
+                  });
+                } else if (mode === 'asset' && targetSym === 'IDR') {
+                  lowerTargetSet.forEach(la => {
+                    cleanedOffChain[la] = { balance: 0, updatedAt: nowTs, lastSource: 'admin_purge' };
+                    setCleanMeta(la, 'base-mainnet', 'IDR');
+                  });
+                } else if (mode === 'asset' && targetSym && normTargetNet) {
+                  lowerTargetSet.forEach(la => setCleanMeta(la, normTargetNet, targetSym));
+                }
+              }
+              nextBalances = cleanedBalances;
+              nextOffChainIdr = cleanedOffChain;
+              nextMeta = cleanedMeta;
             }
           } catch {}
+        }
+        if (nextBalances !== null) {
+          const configEps: string[] = ['/api/admin/config', '/api/config'];
+          if (getConfiguredBackendUrl() && typeof window !== 'undefined' && window.location?.origin) {
+            configEps.push(`${window.location.origin}/api/admin/config`);
+          }
+          for (const ep of configEps) {
+            try {
+              const fbRes = await adminFetch(ep, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  accountBalances: nextBalances,
+                  ...(nextOffChainIdr ? { offChainIdr: nextOffChainIdr } : {}),
+                  balanceMeta: nextMeta,
+                  accountBalancesReplaceAll: true,
+                  ...(mode === 'all' && nextEpoch > 0 ? { balanceResetEpoch: nextEpoch } : {})
+                })
+              });
+              const fbData = await fbRes.json().catch(() => null);
+              if (fbRes.ok && fbData?.success) {
+                serverPurged = true;
+                break;
+              }
+            } catch {}
+          }
         }
       }
 
@@ -5179,12 +5328,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         }
       }
 
-      // 5. Optimistically reflect removal inside Registered Wallets UI immediately when server or cloud succeeded
+      // 5. Optimistically reflect removal & record in-memory purge tombstones immediately when server or cloud succeeded
+      const normPurgeNet = normalizeAdminWalletNetId(targetNet);
       if (serverPurged || fsRes.ok) {
-        const lowerSet = new Set(targetAddresses.map(a => a.toLowerCase()));
+        const lowerSet = new Set(targetAddresses.map(a => a.trim().toLowerCase()));
+        if (mode === 'all') {
+          localPurgedAssetTsRef.current.set('*::*::*', nowTs);
+        } else if (mode === 'wallet') {
+          lowerSet.forEach(la => localPurgedAssetTsRef.current.set(`${la}::*::*`, nowTs));
+        } else if (targetSym) {
+          if (lowerSet.size > 0) {
+            lowerSet.forEach(la => localPurgedAssetTsRef.current.set(`${la}::${targetSym === 'IDR' ? 'base-mainnet' : normPurgeNet}::${targetSym}`, nowTs));
+          } else {
+            localPurgedAssetTsRef.current.set(`*::${targetSym === 'IDR' ? 'base-mainnet' : normPurgeNet}::${targetSym}`, nowTs);
+          }
+        }
         setRegisteredWallets(prev =>
           prev.map(row => {
-            const matchesWallet = mode === 'all' || lowerSet.has(row.address.toLowerCase()) || (targetAddresses.length === 0 && mode === 'asset');
+            const matchesWallet = mode === 'all' || lowerSet.has(row.address.trim().toLowerCase()) || (targetAddresses.length === 0 && mode === 'asset');
             if (!matchesWallet) return row;
             if (mode === 'all' || mode === 'wallet') {
               return {
@@ -5206,7 +5367,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
             }
             return {
               ...row,
-              assets: row.assets.filter(a => !(a.symbol === targetSym && (!targetNet || a.networkId === targetNet)))
+              assets: row.assets.filter(a => !(a.symbol.toUpperCase().trim() === targetSym && (!normPurgeNet || normalizeAdminWalletNetId(a.networkId) === normPurgeNet)))
             };
           })
         );

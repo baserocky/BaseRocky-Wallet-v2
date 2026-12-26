@@ -372,15 +372,33 @@ function sanitizeAndMergeBalancesMap(
           const valStr = String(bal);
           if (!upperSym || isFakeLegacyWalletBalanceValue(upperSym, valStr)) return;
           if (checkIncomingProtection) {
-            const incTs = getIncomingBalanceAssetMetaTs(incomingBalanceMeta, acc, net, upperSym);
-            if (!shouldAcceptIncomingBalanceEntry(acc, net, upperSym, incTs, incomingUpdatedAt)) {
+            const lowerAcc = acc.trim().toLowerCase();
+            const normNet = normalizeNetworkId(net as NetworkId);
+            const rawNetLower = String(net || '').trim().toLowerCase();
+            const metaWallet = incomingBalanceMeta?.[lowerAcc] || incomingBalanceMeta?.[acc];
+            const metaNet = metaWallet?.[normNet] || metaWallet?.[net] || (rawNetLower ? metaWallet?.[rawNetLower] : undefined);
+            const metaRec = metaNet?.[upperSym] ?? metaNet?.[sym] ?? metaNet?.[upperSym.toLowerCase()];
+            const metaSrc = typeof metaRec === 'object' && typeof metaRec?.lastSource === 'string' ? metaRec.lastSource : undefined;
+            const incTs = getIncomingBalanceAssetMetaTs(incomingBalanceMeta, acc, normNet, upperSym);
+            if (metaSrc === 'admin_purge') {
+              if (!acceptedMeta[lowerAcc]) acceptedMeta[lowerAcc] = {};
+              if (!acceptedMeta[lowerAcc][normNet]) acceptedMeta[lowerAcc][normNet] = {};
+              acceptedMeta[lowerAcc][normNet][upperSym] = { updatedAt: incTs || Date.now(), lastSource: 'admin_purge' };
+              if (out[acc]?.[net]?.[upperSym] !== undefined) {
+                delete out[acc][net][upperSym];
+              }
+              return;
+            }
+            if (!shouldAcceptIncomingBalanceEntry(acc, normNet, upperSym, incTs, incomingUpdatedAt)) {
               return;
             }
             if (incTs > 0) {
-              const lowerAcc = acc.toLowerCase();
               if (!acceptedMeta[lowerAcc]) acceptedMeta[lowerAcc] = {};
-              if (!acceptedMeta[lowerAcc][net]) acceptedMeta[lowerAcc][net] = {};
-              acceptedMeta[lowerAcc][net][upperSym] = { updatedAt: incTs };
+              if (!acceptedMeta[lowerAcc][normNet]) acceptedMeta[lowerAcc][normNet] = {};
+              acceptedMeta[lowerAcc][normNet][upperSym] = {
+                updatedAt: incTs,
+                ...(metaSrc ? { lastSource: metaSrc } : {})
+              };
             }
           }
           if (!out[acc]) out[acc] = {};

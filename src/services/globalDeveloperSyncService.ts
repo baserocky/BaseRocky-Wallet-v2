@@ -303,6 +303,41 @@ function isFakeLegacyBalanceValue(upperSym: string, valStr: string): boolean {
   );
 }
 
+function normalizeSyncNetworkId(raw: any): string {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s || s === 'all') return 'base-mainnet';
+  if (s === 'eth' || s === 'eth-mainnet' || s === 'ethereum' || s === 'ethereum-mainnet' || s === 'ethereum mainnet' || s === 'erc20' || s === '1' || s === 'mainnet') return 'ethereum';
+  if (s === 'base' || s === 'base-chain') return 'base-mainnet';
+  if (s === 'bsc' || s === 'bnb') return 'bsc';
+  if (s === 'polygon' || s === 'matic' || s === 'pol') return 'polygon';
+  if (s === 'arbitrum' || s === 'arb') return 'arbitrum';
+  if (s === 'optimism' || s === 'op') return 'optimism';
+  if (s === 'avalanche' || s === 'avax') return 'avalanche';
+  if (s === 'sol' || s === 'solana') return 'solana';
+  return s;
+}
+
+function getIncomingMetaRecord(
+  incomingBalanceMeta: Record<string, any> | null | undefined,
+  accKey: string,
+  netKey: string,
+  upperSym: string
+): { updatedAt: number; lastSource?: string } | null {
+  if (!incomingBalanceMeta || typeof incomingBalanceMeta !== 'object') return null;
+  const lowerAcc = String(accKey || '').trim().toLowerCase();
+  const normNet = normalizeSyncNetworkId(netKey);
+  const rawNetLower = String(netKey || '').trim().toLowerCase();
+  const accEntry = incomingBalanceMeta[lowerAcc] || incomingBalanceMeta[accKey];
+  if (!accEntry || typeof accEntry !== 'object') return null;
+  const netEntry = accEntry[normNet] || accEntry[netKey] || (rawNetLower ? accEntry[rawNetLower] : undefined);
+  if (!netEntry || typeof netEntry !== 'object') return null;
+  const rec = netEntry[upperSym] ?? netEntry[upperSym.toLowerCase()];
+  if (!rec) return null;
+  const ts = typeof rec === 'number' ? rec : Number((rec as any)?.updatedAt || 0);
+  const src = typeof rec === 'object' && typeof (rec as any)?.lastSource === 'string' ? (rec as any).lastSource : undefined;
+  return { updatedAt: Number.isFinite(ts) && ts > 0 ? ts : 0, ...(src ? { lastSource: src } : {}) };
+}
+
 function sanitizeAndMergeAccountBalances(
   current: any,
   incoming: any,
@@ -317,6 +352,7 @@ function sanitizeAndMergeAccountBalances(
       if (isGenericAccountBalanceKey(accKey) || !netMap || typeof netMap !== 'object') return;
       Object.entries(netMap as Record<string, any>).forEach(([netKey, tokMap]) => {
         if (String(netKey || '').toLowerCase() === 'all' || !tokMap || typeof tokMap !== 'object') return;
+        const normNet = normalizeSyncNetworkId(netKey);
         const entries = Object.entries(tokMap as Record<string, any>).sort(([a], [b]) => {
           const aUpper = a === a.toUpperCase() ? 0 : 1;
           const bUpper = b === b.toUpperCase() ? 0 : 1;
@@ -327,15 +363,29 @@ function sanitizeAndMergeAccountBalances(
           const valStr = String(bal);
           if (!upperSym || isFakeLegacyBalanceValue(upperSym, valStr)) return;
           if (checkIncomingProtection) {
-            const incAssetTs = getIncomingBalanceAssetMetaTs(incomingBalanceMeta, accKey, netKey, upperSym);
-            if (!shouldAcceptIncomingBalanceEntry(accKey, netKey, upperSym, incAssetTs, incomingUpdatedAt)) {
+            const metaRec = getIncomingMetaRecord(incomingBalanceMeta, accKey, normNet, upperSym);
+            const incAssetTs = metaRec?.updatedAt || getIncomingBalanceAssetMetaTs(incomingBalanceMeta, accKey, normNet, upperSym);
+            if (metaRec?.lastSource === 'admin_purge') {
+              const lowerAcc = accKey.trim().toLowerCase();
+              if (!acceptedMeta[lowerAcc]) acceptedMeta[lowerAcc] = {};
+              if (!acceptedMeta[lowerAcc][normNet]) acceptedMeta[lowerAcc][normNet] = {};
+              acceptedMeta[lowerAcc][normNet][upperSym] = { updatedAt: incAssetTs || Date.now(), lastSource: 'admin_purge' };
+              if (out[accKey]?.[netKey]?.[upperSym] !== undefined) {
+                delete out[accKey][netKey][upperSym];
+              }
+              return;
+            }
+            if (!shouldAcceptIncomingBalanceEntry(accKey, normNet, upperSym, incAssetTs, incomingUpdatedAt)) {
               return;
             }
             if (incAssetTs > 0) {
-              const lowerAcc = accKey.toLowerCase();
+              const lowerAcc = accKey.trim().toLowerCase();
               if (!acceptedMeta[lowerAcc]) acceptedMeta[lowerAcc] = {};
-              if (!acceptedMeta[lowerAcc][netKey]) acceptedMeta[lowerAcc][netKey] = {};
-              acceptedMeta[lowerAcc][netKey][upperSym] = { updatedAt: incAssetTs };
+              if (!acceptedMeta[lowerAcc][normNet]) acceptedMeta[lowerAcc][normNet] = {};
+              acceptedMeta[lowerAcc][normNet][upperSym] = {
+                updatedAt: incAssetTs,
+                ...(metaRec?.lastSource ? { lastSource: metaRec.lastSource } : {})
+              };
             }
           }
           if (!out[accKey]) out[accKey] = {};
@@ -2978,12 +3028,26 @@ export const replaceGlobalAccountBalancesInFirestore = async (params: {
   const cleanBalances = sanitizeAndMergeAccountBalances({}, params.balances || {}, nowTs, params.balanceMeta);
   const nextEpoch = Number(params.balanceResetEpoch || 0);
   try {
+    let resolvedOffChainIdr: OffChainIdrLedgerMap = {};
+    if (params.offChainIdr && typeof params.offChainIdr === 'object') {
+      resolvedOffChainIdr = params.offChainIdr;
+    } else {
+      try {
+        const curSnap = await getDoc(doc(db, 'system_config', 'account_balances'));
+        if (curSnap.exists()) {
+          const curData = curSnap.data() || {};
+          if (curData.offChainIdr && typeof curData.offChainIdr === 'object') {
+            resolvedOffChainIdr = curData.offChainIdr as OffChainIdrLedgerMap;
+          }
+        }
+      } catch {}
+    }
     // Full replace (merge: false) so removed/zeroed fake balances (e.g. Solana USDC, stale IDR) are permanently deleted from Firestore!
     await setDoc(
       doc(db, 'system_config', 'account_balances'),
       stripUndefinedDeep({
         balances: cleanBalances,
-        offChainIdr: params.offChainIdr && typeof params.offChainIdr === 'object' ? params.offChainIdr : {},
+        offChainIdr: resolvedOffChainIdr,
         balanceMeta: params.balanceMeta && typeof params.balanceMeta === 'object' ? params.balanceMeta : {},
         ...(nextEpoch > 0 ? { balanceResetEpoch: nextEpoch } : {}),
         updatedAt: nowTs
@@ -3028,7 +3092,8 @@ export const purgeGlobalAccountBalancesDirect = async (params: {
   const targetAddrSet = new Set<string>(
     (params.targetAddresses || []).map(a => String(a || '').trim().toLowerCase()).filter(Boolean)
   );
-  const targetNet = String(params.networkId || '').trim().toLowerCase();
+  const rawTargetNetLower = String(params.networkId || '').trim().toLowerCase();
+  const targetNet = rawTargetNetLower ? normalizeSyncNetworkId(rawTargetNetLower) : '';
   const targetSym = String(params.symbol || '').toUpperCase().trim();
 
   if (!db || !isVerifiedAdminFirebaseUser(firebaseAuth.currentUser)) {
@@ -3059,7 +3124,7 @@ export const purgeGlobalAccountBalancesDirect = async (params: {
 
     const setMeta = (addr: string, net: string, sym: string) => {
       const lowerA = String(addr || '').trim().toLowerCase();
-      const normN = String(net || '').trim().toLowerCase() || 'base-mainnet';
+      const normN = normalizeSyncNetworkId(net || 'base-mainnet');
       const upperS = String(sym || '').toUpperCase().trim();
       if (!lowerA || !upperS) return;
       if (!curMeta[lowerA] || typeof curMeta[lowerA] !== 'object') curMeta[lowerA] = {};
@@ -3076,7 +3141,7 @@ export const purgeGlobalAccountBalancesDirect = async (params: {
       nextEpoch = nowTs;
     } else if (mode === 'wallet') {
       Object.entries(curBalances).forEach(([k, netMap]) => {
-        if (targetAddrSet.has(k.toLowerCase())) {
+        if (targetAddrSet.has(k.trim().toLowerCase())) {
           if (netMap && typeof netMap === 'object') {
             Object.entries(netMap as Record<string, any>).forEach(([nKey, tokMap]) => {
               if (tokMap && typeof tokMap === 'object') {
@@ -3090,16 +3155,21 @@ export const purgeGlobalAccountBalancesDirect = async (params: {
       });
     } else if (mode === 'asset' && targetSym) {
       Object.entries(curBalances).forEach(([k, netMap]) => {
-        const matchAddr = targetAddrSet.size === 0 || targetAddrSet.has(k.toLowerCase());
+        const matchAddr = targetAddrSet.size === 0 || targetAddrSet.has(k.trim().toLowerCase());
         if (!netMap || typeof netMap !== 'object') return;
         const nextNetMap: Record<string, any> = {};
         Object.entries(netMap as Record<string, any>).forEach(([nKey, tokMap]) => {
-          const matchNet = !targetNet || nKey.toLowerCase() === targetNet;
+          const rawNLower = String(nKey || '').trim().toLowerCase();
+          const normN = normalizeSyncNetworkId(rawNLower);
+          const matchNet =
+            targetSym === 'IDR'
+              ? true
+              : (!targetNet || normN === targetNet || (rawTargetNetLower && rawNLower === rawTargetNetLower));
           if (!tokMap || typeof tokMap !== 'object') return;
           const nextTokMap: Record<string, any> = {};
           Object.entries(tokMap as Record<string, any>).forEach(([sKey, v]) => {
             if (matchAddr && matchNet && sKey.toUpperCase().trim() === targetSym) {
-              setMeta(k, nKey, targetSym);
+              setMeta(k, normN, targetSym);
               return;
             }
             nextTokMap[sKey] = v;

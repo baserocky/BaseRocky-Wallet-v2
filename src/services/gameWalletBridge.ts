@@ -1380,6 +1380,15 @@ export function purgeLocalSimulatedBalanceEntry(params: {
     // ignore
   }
 
+  // Always persist admin_purge tombstone even when purging a global/other user's wallet not cached in localStorage
+  if (rawAddr && targetNet && targetSym) {
+    try {
+      recordLocalBalanceAssetMeta(rawAddr, targetNet, targetSym, ts, 'admin_purge');
+    } catch {
+      // ignore
+    }
+  }
+
   try {
     const offStore = readOffsetsStore();
     let offChanged = false;

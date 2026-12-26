@@ -50,6 +50,7 @@ import { WhitepaperModal } from './components/WhitepaperModal';
 import { AiGuardianModal } from './components/AiGuardianModal';
 import { BlockExplorerModal } from './components/BlockExplorerModal';
 import { initTradingBotEngines } from './services/tradingBotService';
+import { capturePendingRefCodeFromUrl } from './services/referralIdrService';
 import { ToastContainer } from './components/ToastContainer';
 import { Token } from './types';
 import { NativeBridge } from './services/nativeBridge';
@@ -138,6 +139,7 @@ const WalletAppContent: React.FC = () => {
 
   // Initialize automated background engines (Chart Bot MM & Memecoin Trading Bot)
   useEffect(() => {
+    capturePendingRefCodeFromUrl();
     initTradingBotEngines();
     const handleOpenSlotEvent = () => setShowLeRockyModal(true);
     window.addEventListener('open-slot-machine', handleOpenSlotEvent);

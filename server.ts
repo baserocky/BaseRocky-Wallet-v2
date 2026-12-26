@@ -691,6 +691,16 @@ let serverConfig = {
     customThreats: [] as any[],
     updatedAt: 0
   },
+  referralIdrConfig: {
+    enabled: true,
+    commissionPerInviteIdr: 10000,
+    minWithdrawIdr: 50000,
+    minInvitesToWithdraw: 1,
+    minDepositRequiredIdr: 0,
+    requireAdminApproval: false,
+    termsNote: 'Undang teman menggunakan tautan referral Anda. Komisi IDR dapat ditarik ke Saldo Rupiah (IDR) dompet setelah syarat terpenuhi.',
+    updatedAt: 0
+  },
   tokenCreationFees: {
     'ethereum': { feeAmount: 0.008, currencySymbol: 'ETH', isEnabled: true },
     'base-mainnet': { feeAmount: 0.002, currencySymbol: 'ETH', isEnabled: true },
@@ -1552,6 +1562,34 @@ function normalizeUserRtpOverridesMapServer(raw: any): Record<string, any> {
   return out;
 }
 let serverPresaleReferrals: any[] = [];
+
+interface ServerReferralIdrProfile {
+  address: string;
+  code: string;
+  boundByCode?: string;
+  boundAt?: number;
+  invitedAddresses: string[];
+  totalEarnedIdr: number;
+  totalWithdrawnIdr: number;
+  pendingWithdrawIdr: number;
+  updatedAt: number;
+}
+
+interface ServerReferralIdrRecord {
+  id: string;
+  type: 'commission' | 'withdraw';
+  ownerAddress: string;
+  fromAddress?: string;
+  referralCode: string;
+  amountIdr: number;
+  status: 'credited' | 'completed' | 'pending' | 'rejected';
+  note?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+let serverReferralIdrProfiles: Record<string, ServerReferralIdrProfile> = {};
+let serverReferralIdrRecords: ServerReferralIdrRecord[] = [];
 
 function isGenericAccountBalanceKey(addr: string): boolean {
   const k = String(addr || '').trim().toLowerCase();
@@ -4572,6 +4610,9 @@ function loadDatabase() {
             aiGuardianConfig: cleanParsedCfg.aiGuardianConfig
               ? { ...serverConfig.aiGuardianConfig, ...cleanParsedCfg.aiGuardianConfig }
               : serverConfig.aiGuardianConfig,
+            referralIdrConfig: cleanParsedCfg.referralIdrConfig
+              ? { ...serverConfig.referralIdrConfig, ...cleanParsedCfg.referralIdrConfig }
+              : serverConfig.referralIdrConfig,
             userRtpOverrides: cleanParsedCfg.userRtpOverrides
               ? normalizeUserRtpOverridesMapServer(cleanParsedCfg.userRtpOverrides)
               : serverConfig.userRtpOverrides,
@@ -4631,6 +4672,12 @@ function loadDatabase() {
           parsed.settledTreasuryTxHashes.slice(-1000).forEach((h: any) => {
             if (typeof h === 'string' && h) serverSettledTreasuryTxHashes.add(h);
           });
+        }
+        if (parsed.referralIdrProfiles && typeof parsed.referralIdrProfiles === 'object') {
+          serverReferralIdrProfiles = parsed.referralIdrProfiles;
+        }
+        if (Array.isArray(parsed.referralIdrRecords)) {
+          serverReferralIdrRecords = parsed.referralIdrRecords.slice(0, 2000);
         }
         if (parsed.sectionTimestamps && typeof parsed.sectionTimestamps === 'object') {
           serverSectionTimestamps = sanitizeSectionTimestampsMap(parsed.sectionTimestamps, now);
@@ -4811,6 +4858,9 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
       aiGuardianConfig: serverConfig.aiGuardianConfig,
       aiGuardianThreats: serverAiGuardianThreats,
       aiGuardianEvents: serverAiGuardianEvents.slice(0, 200),
+      referralIdrConfig: serverConfig.referralIdrConfig,
+      referralIdrProfiles: serverReferralIdrProfiles,
+      referralIdrRecords: serverReferralIdrRecords.slice(0, 2000),
       adminAuth: {
         passcodeHash: serverAdminPasscodeHash,
         sessions: Array.from(serverAdminSessions.entries())
@@ -16001,6 +16051,512 @@ async function startServer() {
       });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err?.message || 'Explorer search failed' });
+    }
+  });
+
+  // =========================================================================
+  // REFERRAL IDR COMMISSION & WITHDRAWAL API
+  // =========================================================================
+  const normalizeServerReferralIdrConfig = (raw?: any) => {
+    const base = serverConfig.referralIdrConfig || {
+      enabled: true,
+      commissionPerInviteIdr: 10000,
+      minWithdrawIdr: 50000,
+      minInvitesToWithdraw: 1,
+      minDepositRequiredIdr: 0,
+      requireAdminApproval: false,
+      termsNote: 'Undang teman menggunakan tautan referral Anda. Komisi IDR dapat ditarik ke Saldo Rupiah (IDR) dompet setelah syarat terpenuhi.',
+      updatedAt: 0
+    };
+    const merged = { ...base, ...(raw && typeof raw === 'object' ? raw : {}) };
+    const clampInt = (v: any, min: number, max: number, fallback: number) => {
+      const n = Math.round(Number(v));
+      if (!Number.isFinite(n)) return fallback;
+      return Math.max(min, Math.min(max, n));
+    };
+    return {
+      enabled: merged.enabled !== false,
+      commissionPerInviteIdr: clampInt(merged.commissionPerInviteIdr, 0, 50_000_000, 10000),
+      minWithdrawIdr: clampInt(merged.minWithdrawIdr, 1000, 100_000_000, 50000),
+      minInvitesToWithdraw: clampInt(merged.minInvitesToWithdraw, 0, 1000, 1),
+      minDepositRequiredIdr: clampInt(merged.minDepositRequiredIdr, 0, 500_000_000, 0),
+      requireAdminApproval: Boolean(merged.requireAdminApproval),
+      termsNote: typeof merged.termsNote === 'string' && merged.termsNote.trim()
+        ? merged.termsNote.trim().slice(0, 300)
+        : base.termsNote,
+      updatedAt: Number(merged.updatedAt || Date.now())
+    };
+  };
+
+  const sanitizeRefCode = (raw: unknown): string => {
+    return String(raw || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '')
+      .slice(0, 16);
+  };
+
+  const getOrCreateReferralProfile = (rawAddress: string, preferredCode?: string): ServerReferralIdrProfile => {
+    const cleanAddr = String(rawAddress || '').trim();
+    const key = cleanAddr.toLowerCase();
+    const existing = serverReferralIdrProfiles[key];
+    if (existing) {
+      if (preferredCode) {
+        const cleanPref = sanitizeRefCode(preferredCode);
+        if (cleanPref.length >= 3 && cleanPref !== existing.code) {
+          const takenByOther = Object.entries(serverReferralIdrProfiles).some(
+            ([k, p]) => k !== key && p.code.toUpperCase() === cleanPref
+          );
+          if (!takenByOther) {
+            existing.code = cleanPref;
+            existing.updatedAt = Date.now();
+          }
+        }
+      }
+      return existing;
+    }
+    let nextCode = sanitizeRefCode(preferredCode);
+    if (nextCode.length < 3 || Object.values(serverReferralIdrProfiles).some((p) => p.code.toUpperCase() === nextCode)) {
+      const suffix = cleanAddr.replace(/^0x/i, '').slice(-5).toUpperCase() || Math.floor(1000 + Math.random() * 9000).toString();
+      nextCode = `ROCKY${suffix}`;
+      let attempt = 1;
+      while (Object.values(serverReferralIdrProfiles).some((p) => p.code.toUpperCase() === nextCode)) {
+        nextCode = `ROCKY${suffix}${attempt++}`.slice(0, 16);
+      }
+    }
+    const created: ServerReferralIdrProfile = {
+      address: cleanAddr,
+      code: nextCode,
+      invitedAddresses: [],
+      totalEarnedIdr: 0,
+      totalWithdrawnIdr: 0,
+      pendingWithdrawIdr: 0,
+      updatedAt: Date.now()
+    };
+    serverReferralIdrProfiles[key] = created;
+    return created;
+  };
+
+  const getUserCompletedDepositTotalIdr = (addrKey: string): number => {
+    if (!addrKey) return 0;
+    return (Array.isArray(serverDepositOrders) ? serverDepositOrders : [])
+      .filter((ord: any) => {
+        if (String(ord?.userAddress || '').trim().toLowerCase() !== addrKey) return false;
+        const s = String(ord?.status || '').toLowerCase();
+        return s === 'completed' || s === 'approved' || s === 'credited';
+      })
+      .reduce((acc: number, ord: any) => {
+        const amt = Number(ord?.fiatAmount || 0);
+        if (!Number.isFinite(amt) || amt <= 0) return acc;
+        if (String(ord?.fiatCurrency || 'IDR').toUpperCase() === 'USD') {
+          const rate = Number(ord?.rateUsed || serverConfig.qrisConfig?.exchangeRateIdrPerUsd || 16350);
+          return acc + Math.round(amt * rate);
+        }
+        return acc + Math.round(amt);
+      }, 0);
+  };
+
+  const buildReferralIdrSummary = (rawAddress: string, preferredCode?: string) => {
+    const cleanAddr = String(rawAddress || '').trim();
+    const key = cleanAddr.toLowerCase();
+    const profile = getOrCreateReferralProfile(cleanAddr, preferredCode);
+    const cfg = normalizeServerReferralIdrConfig(serverConfig.referralIdrConfig);
+    const availableIdr = Math.max(
+      0,
+      Math.round((profile.totalEarnedIdr || 0) - (profile.totalWithdrawnIdr || 0) - (profile.pendingWithdrawIdr || 0))
+    );
+    const invitedCount = Array.isArray(profile.invitedAddresses) ? profile.invitedAddresses.length : 0;
+    const userDepositTotalIdr = getUserCompletedDepositTotalIdr(key);
+    const unmetReasons: string[] = [];
+
+    if (!cfg.enabled) {
+      unmetReasons.push('Program komisi referral IDR sedang dinonaktifkan admin.');
+    }
+    if (invitedCount < cfg.minInvitesToWithdraw) {
+      unmetReasons.push(`Minimal undang ${cfg.minInvitesToWithdraw} teman (saat ini: ${invitedCount}).`);
+    }
+    if (availableIdr < cfg.minWithdrawIdr) {
+      unmetReasons.push(`Saldo komisi minimal Rp ${cfg.minWithdrawIdr.toLocaleString('id-ID')} (tersedia: Rp ${availableIdr.toLocaleString('id-ID')}).`);
+    }
+    if (cfg.minDepositRequiredIdr > 0 && userDepositTotalIdr < cfg.minDepositRequiredIdr) {
+      unmetReasons.push(`Total deposit dompet minimal Rp ${cfg.minDepositRequiredIdr.toLocaleString('id-ID')} (saat ini: Rp ${userDepositTotalIdr.toLocaleString('id-ID')}).`);
+    }
+
+    const history = serverReferralIdrRecords
+      .filter((r) => String(r.ownerAddress || '').toLowerCase() === key)
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+      .slice(0, 100);
+
+    return {
+      address: profile.address,
+      referralCode: profile.code,
+      boundReferrerCode: profile.boundByCode,
+      invitedCount,
+      totalEarnedIdr: Math.round(profile.totalEarnedIdr || 0),
+      totalWithdrawnIdr: Math.round(profile.totalWithdrawnIdr || 0),
+      pendingWithdrawIdr: Math.round(profile.pendingWithdrawIdr || 0),
+      availableIdr,
+      userDepositTotalIdr,
+      canWithdraw: unmetReasons.length === 0 && availableIdr > 0,
+      unmetReasons,
+      history,
+      config: cfg
+    };
+  };
+
+  app.get('/api/referral-idr/config', (_req, res) => {
+    return res.json({
+      success: true,
+      config: normalizeServerReferralIdrConfig(serverConfig.referralIdrConfig)
+    });
+  });
+
+  app.get('/api/referral-idr/summary', (req, res) => {
+    try {
+      const address = String(req.query.address || '').trim();
+      const code = String(req.query.code || '').trim();
+      if (!address || address.length < 10) {
+        return res.status(400).json({ success: false, error: 'Invalid wallet address' });
+      }
+      const summary = buildReferralIdrSummary(address, code || undefined);
+      saveDatabase(false, false);
+      return res.json({ success: true, summary });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'Failed to load referral summary' });
+    }
+  });
+
+  app.post('/api/referral-idr/register-code', (req, res) => {
+    try {
+      const address = String(req.body?.address || '').trim();
+      const code = sanitizeRefCode(req.body?.code);
+      if (!address || address.length < 10 || code.length < 3) {
+        return res.status(400).json({ success: false, error: 'Alamat dompet dan kode referral (min 3 karakter) wajib diisi.' });
+      }
+      const key = address.toLowerCase();
+      const taken = Object.entries(serverReferralIdrProfiles).some(
+        ([k, p]) => k !== key && p.code.toUpperCase() === code
+      );
+      if (taken) {
+        return res.status(409).json({ success: false, error: `Kode ${code} sudah dipakai pengguna lain.` });
+      }
+      const profile = getOrCreateReferralProfile(address, code);
+      profile.code = code;
+      profile.updatedAt = Date.now();
+      saveDatabase(true, false);
+      return res.json({ success: true, code: profile.code });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'Failed to register referral code' });
+    }
+  });
+
+  app.post('/api/referral-idr/claim-invite', (req, res) => {
+    try {
+      const inviteeAddress = String(req.body?.inviteeAddress || '').trim();
+      const referrerCode = sanitizeRefCode(req.body?.referrerCode);
+      if (!inviteeAddress || inviteeAddress.length < 10 || referrerCode.length < 3) {
+        return res.status(400).json({ success: false, error: 'Alamat dompet atau kode referral tidak valid.' });
+      }
+      const cfg = normalizeServerReferralIdrConfig(serverConfig.referralIdrConfig);
+      if (!cfg.enabled) {
+        return res.status(400).json({ success: false, error: 'Program komisi referral IDR sedang dinonaktifkan admin.' });
+      }
+
+      const inviteeKey = inviteeAddress.toLowerCase();
+      const inviteeProfile = getOrCreateReferralProfile(inviteeAddress);
+
+      if (inviteeProfile.code.toUpperCase() === referrerCode) {
+        return res.status(400).json({ success: false, error: 'Tidak dapat menggunakan kode referral Anda sendiri.' });
+      }
+      if (inviteeProfile.boundByCode) {
+        return res.status(409).json({
+          success: false,
+          alreadyBound: true,
+          error: `Dompet ini sudah terhubung dengan kode ${inviteeProfile.boundByCode}.`
+        });
+      }
+
+      // Find referrer by code
+      const referrerEntry = Object.entries(serverReferralIdrProfiles).find(
+        ([, p]) => p.code.toUpperCase() === referrerCode
+      );
+      if (!referrerEntry) {
+        return res.status(404).json({
+          success: false,
+          error: `Kode referral ${referrerCode} tidak ditemukan. Pastikan teman sudah membuka Pusat Referral.`
+        });
+      }
+      const [referrerKey, referrerProfile] = referrerEntry;
+      if (referrerKey === inviteeKey) {
+        return res.status(400).json({ success: false, error: 'Tidak dapat mengundang dompet sendiri.' });
+      }
+      if (referrerProfile.invitedAddresses.includes(inviteeKey)) {
+        return res.status(409).json({
+          success: false,
+          alreadyBound: true,
+          error: 'Dompet ini sudah tercatat sebagai undangan dari kode tersebut.'
+        });
+      }
+
+      const now = Date.now();
+      const commissionIdr = Math.max(0, Math.round(cfg.commissionPerInviteIdr || 0));
+
+      inviteeProfile.boundByCode = referrerProfile.code;
+      inviteeProfile.boundAt = now;
+      inviteeProfile.updatedAt = now;
+
+      referrerProfile.invitedAddresses.push(inviteeKey);
+      referrerProfile.totalEarnedIdr = Math.round((referrerProfile.totalEarnedIdr || 0) + commissionIdr);
+      referrerProfile.updatedAt = now;
+
+      if (commissionIdr > 0) {
+        const maskedInvitee = inviteeAddress.length > 12
+          ? `${inviteeAddress.slice(0, 6)}...${inviteeAddress.slice(-4)}`
+          : inviteeAddress;
+        serverReferralIdrRecords.unshift({
+          id: `ref_idr_com_${now}_${randomBytes(3).toString('hex')}`,
+          type: 'commission',
+          ownerAddress: referrerProfile.address,
+          fromAddress: inviteeAddress,
+          referralCode: referrerProfile.code,
+          amountIdr: commissionIdr,
+          status: 'credited',
+          note: `Komisi undang teman (${maskedInvitee})`,
+          createdAt: now,
+          updatedAt: now
+        });
+        if (serverReferralIdrRecords.length > 2000) {
+          serverReferralIdrRecords = serverReferralIdrRecords.slice(0, 2000);
+        }
+      }
+
+      saveDatabase(true, true);
+      return res.json({
+        success: true,
+        commissionIdr,
+        referrerCode: referrerProfile.code,
+        message: commissionIdr > 0
+          ? `Berhasil terhubung! Pengundang mendapatkan komisi Rp ${commissionIdr.toLocaleString('id-ID')}.`
+          : 'Berhasil terhubung dengan kode referral.'
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'Gagal memproses klaim referral.' });
+    }
+  });
+
+  app.post('/api/referral-idr/withdraw', (req, res) => {
+    try {
+      const address = String(req.body?.address || '').trim();
+      const requestedAmount = Math.round(Number(req.body?.amountIdr) || 0);
+      const extraAddressVariants = Array.isArray(req.body?.extraAddressVariants)
+        ? req.body.extraAddressVariants
+        : undefined;
+
+      if (!address || address.length < 10) {
+        return res.status(400).json({ success: false, error: 'Alamat dompet tidak valid.' });
+      }
+      if (!Number.isFinite(requestedAmount) || requestedAmount <= 0) {
+        return res.status(400).json({ success: false, error: 'Nominal penarikan IDR tidak valid.' });
+      }
+
+      const key = address.toLowerCase();
+      const cfg = normalizeServerReferralIdrConfig(serverConfig.referralIdrConfig);
+      const profile = getOrCreateReferralProfile(address);
+      const availableIdr = Math.max(
+        0,
+        Math.round((profile.totalEarnedIdr || 0) - (profile.totalWithdrawnIdr || 0) - (profile.pendingWithdrawIdr || 0))
+      );
+      const invitedCount = Array.isArray(profile.invitedAddresses) ? profile.invitedAddresses.length : 0;
+      const userDepositTotalIdr = getUserCompletedDepositTotalIdr(key);
+
+      if (!cfg.enabled) {
+        return res.status(400).json({ success: false, error: 'Program komisi referral IDR sedang dinonaktifkan admin.' });
+      }
+      if (invitedCount < cfg.minInvitesToWithdraw) {
+        return res.status(400).json({
+          success: false,
+          error: `Syarat belum terpenuhi: minimal undang ${cfg.minInvitesToWithdraw} teman (saat ini: ${invitedCount}).`
+        });
+      }
+      if (cfg.minDepositRequiredIdr > 0 && userDepositTotalIdr < cfg.minDepositRequiredIdr) {
+        return res.status(400).json({
+          success: false,
+          error: `Syarat belum terpenuhi: minimal total deposit dompet Rp ${cfg.minDepositRequiredIdr.toLocaleString('id-ID')}.`
+        });
+      }
+      if (requestedAmount < cfg.minWithdrawIdr) {
+        return res.status(400).json({
+          success: false,
+          error: `Minimum penarikan komisi adalah Rp ${cfg.minWithdrawIdr.toLocaleString('id-ID')}.`
+        });
+      }
+      if (requestedAmount > availableIdr) {
+        return res.status(400).json({
+          success: false,
+          error: `Saldo komisi IDR tidak mencukupi (tersedia: Rp ${availableIdr.toLocaleString('id-ID')}).`
+        });
+      }
+
+      const now = Date.now();
+      const recordId = `ref_idr_wd_${now}_${randomBytes(3).toString('hex')}`;
+
+      if (cfg.requireAdminApproval) {
+        profile.pendingWithdrawIdr = Math.round((profile.pendingWithdrawIdr || 0) + requestedAmount);
+        profile.updatedAt = now;
+        const record: ServerReferralIdrRecord = {
+          id: recordId,
+          type: 'withdraw',
+          ownerAddress: profile.address,
+          referralCode: profile.code,
+          amountIdr: requestedAmount,
+          status: 'pending',
+          note: 'Menunggu persetujuan admin untuk cair ke Saldo IDR dompet',
+          createdAt: now,
+          updatedAt: now
+        };
+        serverReferralIdrRecords.unshift(record);
+        saveDatabase(true, true);
+        return res.json({
+          success: true,
+          status: 'pending',
+          record,
+          summary: buildReferralIdrSummary(address),
+          message: `Permintaan tarik Rp ${requestedAmount.toLocaleString('id-ID')} dikirim & menunggu persetujuan admin.`
+        });
+      }
+
+      // Instant server-verified credit to Off-Chain IDR wallet balance
+      profile.totalWithdrawnIdr = Math.round((profile.totalWithdrawnIdr || 0) + requestedAmount);
+      profile.updatedAt = now;
+      const curIdrInfo = resolveServerIdrBalanceInfo(address, extraAddressVariants);
+      const nextIdrBal = Math.round((curIdrInfo.balance || 0) + requestedAmount);
+      setServerOffChainIdr(address, nextIdrBal, now, 'referral_commission', extraAddressVariants);
+
+      const record: ServerReferralIdrRecord = {
+        id: recordId,
+        type: 'withdraw',
+        ownerAddress: profile.address,
+        referralCode: profile.code,
+        amountIdr: requestedAmount,
+        status: 'completed',
+        note: 'Berhasil ditarik ke Saldo Rupiah (IDR) dompet',
+        createdAt: now,
+        updatedAt: now
+      };
+      serverReferralIdrRecords.unshift(record);
+      saveDatabase(true, true);
+
+      return res.json({
+        success: true,
+        status: 'completed',
+        record,
+        newOffChainIdrBalance: nextIdrBal,
+        updatedAt: now,
+        summary: buildReferralIdrSummary(address),
+        message: `Berhasil! Rp ${requestedAmount.toLocaleString('id-ID')} langsung masuk ke Saldo IDR dompet Anda.`
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'Gagal menarik komisi IDR.' });
+    }
+  });
+
+  app.get('/api/admin/referral-idr/overview', requireAdminAuth, (_req, res) => {
+    try {
+      const profiles = Object.values(serverReferralIdrProfiles);
+      const withdrawals = serverReferralIdrRecords
+        .filter((r) => r.type === 'withdraw')
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+        .slice(0, 100);
+      const recentCommissions = serverReferralIdrRecords
+        .filter((r) => r.type === 'commission')
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+        .slice(0, 100);
+      const pendingWds = withdrawals.filter((w) => w.status === 'pending');
+
+      return res.json({
+        success: true,
+        config: normalizeServerReferralIdrConfig(serverConfig.referralIdrConfig),
+        stats: {
+          totalReferrers: profiles.length,
+          totalInvites: profiles.reduce((acc, p) => acc + (p.invitedAddresses?.length || 0), 0),
+          totalCommissionIssuedIdr: profiles.reduce((acc, p) => acc + Math.round(p.totalEarnedIdr || 0), 0),
+          totalWithdrawnIdr: profiles.reduce((acc, p) => acc + Math.round(p.totalWithdrawnIdr || 0), 0),
+          pendingWithdrawCount: pendingWds.length,
+          pendingWithdrawTotalIdr: pendingWds.reduce((acc, w) => acc + Math.round(w.amountIdr || 0), 0)
+        },
+        withdrawals,
+        recentCommissions,
+        topReferrers: profiles
+          .map((p) => ({
+            address: p.address,
+            code: p.code,
+            invitedCount: p.invitedAddresses?.length || 0,
+            totalEarnedIdr: Math.round(p.totalEarnedIdr || 0),
+            totalWithdrawnIdr: Math.round(p.totalWithdrawnIdr || 0),
+            pendingWithdrawIdr: Math.round(p.pendingWithdrawIdr || 0)
+          }))
+          .sort((a, b) => b.totalEarnedIdr - a.totalEarnedIdr)
+          .slice(0, 20)
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'Failed to load admin referral overview' });
+    }
+  });
+
+  app.post('/api/admin/referral-idr/config', requireAdminAuth, (req, res) => {
+    try {
+      const incoming = req.body?.config || req.body || {};
+      const nextCfg = normalizeServerReferralIdrConfig({
+        ...incoming,
+        updatedAt: Date.now()
+      });
+      serverConfig.referralIdrConfig = nextCfg;
+      serverSectionTimestamps.referralIdrConfig = nextCfg.updatedAt;
+      serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, nextCfg.updatedAt);
+      saveDatabase(true, true);
+      return res.json({ success: true, config: nextCfg });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'Failed to save referral config' });
+    }
+  });
+
+  app.post('/api/admin/referral-idr/withdrawals/:id/action', requireAdminAuth, (req, res) => {
+    try {
+      const recordId = String(req.params.id || '').trim();
+      const action = String(req.body?.action || '').toLowerCase();
+      const adminNote = String(req.body?.note || '').trim().slice(0, 200);
+      if (action !== 'approve' && action !== 'reject') {
+        return res.status(400).json({ success: false, error: 'Action must be approve or reject' });
+      }
+      const record = serverReferralIdrRecords.find((r) => r.id === recordId && r.type === 'withdraw');
+      if (!record) {
+        return res.status(404).json({ success: false, error: 'Permintaan penarikan tidak ditemukan.' });
+      }
+      if (record.status !== 'pending') {
+        return res.status(409).json({ success: false, error: `Permintaan ini sudah berstatus ${record.status}.` });
+      }
+
+      const now = Date.now();
+      const profile = getOrCreateReferralProfile(record.ownerAddress);
+      profile.pendingWithdrawIdr = Math.max(0, Math.round((profile.pendingWithdrawIdr || 0) - record.amountIdr));
+      profile.updatedAt = now;
+
+      if (action === 'approve') {
+        profile.totalWithdrawnIdr = Math.round((profile.totalWithdrawnIdr || 0) + record.amountIdr);
+        const curIdr = resolveServerIdrBalanceInfo(record.ownerAddress);
+        const nextIdrBal = Math.round((curIdr.balance || 0) + record.amountIdr);
+        setServerOffChainIdr(record.ownerAddress, nextIdrBal, now, 'referral_commission');
+        record.status = 'completed';
+        record.note = adminNote || 'Disetujui admin & dikreditkan ke Saldo IDR dompet';
+      } else {
+        record.status = 'rejected';
+        record.note = adminNote || 'Ditolak admin (dana dikembalikan ke saldo komisi referral)';
+      }
+      record.updatedAt = now;
+      saveDatabase(true, true);
+      return res.json({ success: true, record });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'Gagal memproses penarikan.' });
     }
   });
 

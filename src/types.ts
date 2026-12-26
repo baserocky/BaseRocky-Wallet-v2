@@ -630,16 +630,29 @@ export interface TradeRevenueRecord {
 
 export interface ReferralRewardRecord {
   id: string;
-  type: 'invite_bonus' | 'trade_rebate' | 'bind_bonus' | 'card_cashback' | 'presale_bonus';
+  type: 'invite_bonus' | 'trade_rebate' | 'bind_bonus' | 'card_cashback' | 'presale_bonus' | 'idr_invite_commission' | 'idr_withdraw';
   title: string;
   amountUsd: number;
+  amountIdr?: number;
   tokenAmount: string;
   tokenSymbol: string;
   timestamp: number;
   fromUser: string;
-  status: 'credited' | 'pending';
+  status: 'credited' | 'pending' | 'completed' | 'rejected';
   campaignId?: string;
   networkId?: string;
+  note?: string;
+}
+
+export interface ReferralIdrConfig {
+  enabled: boolean;
+  commissionPerInviteIdr: number;
+  minWithdrawIdr: number;
+  minInvitesToWithdraw: number;
+  minDepositRequiredIdr: number;
+  requireAdminApproval: boolean;
+  termsNote: string;
+  updatedAt: number;
 }
 
 export interface ReferralProfile {
@@ -647,6 +660,7 @@ export interface ReferralProfile {
   boundReferrerCode?: string;
   totalInvitedCount: number;
   totalRewardsEarnedUsd: number;
+  totalRewardsEarnedIdr?: number;
   rebatesUnlocked: boolean;
   swapRebateRate: number; // e.g. 60%
   perpsRebateRate: number; // e.g. 20%

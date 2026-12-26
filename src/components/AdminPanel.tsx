@@ -20,6 +20,7 @@ import { CryptoIcon } from './CryptoIcon';
 import { AdminStockMarketTab } from './AdminStockMarketTab';
 import { AdminFuturesMarketTab } from './AdminFuturesMarketTab';
 import { AdminUserRtpPanel } from './AdminUserRtpPanel';
+import { AdminReferralIdrTab } from './AdminReferralIdrTab';
 import {
   applyStockMarketAdminConfig,
   buildUpdatedStockModeConfig,
@@ -326,7 +327,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
   const allNetworks = getAllNetworks();
 
-  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'earn_staking' | 'pinjaman_loan' | 'stock_market' | 'futures_market' | 'p2p_whitelist' | 'presale' | 'airdrop_control' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'ai_guardian' | 'qris' | 'manual_balance' | 'slot_engine' | 'pulse_index' | 'limbo_game' | 'plinko_game' | 'chicken_game' | 'keno_game' | 'customer_support'>('feature_toggles');
+  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'earn_staking' | 'pinjaman_loan' | 'stock_market' | 'futures_market' | 'p2p_whitelist' | 'presale' | 'airdrop_control' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'ai_guardian' | 'referral_idr' | 'qris' | 'manual_balance' | 'slot_engine' | 'pulse_index' | 'limbo_game' | 'plinko_game' | 'chicken_game' | 'keno_game' | 'customer_support'>('feature_toggles');
   const [guardianForm, setGuardianForm] = useState<AiGuardianGlobalConfig>(() => getAiGuardianGlobalConfig());
   const [guardianThreats, setGuardianThreats] = useState<AiGuardianThreatEntry[]>(() => getThreatRegistry());
   const [isSavingGuardian, setIsSavingGuardian] = useState<boolean>(false);
@@ -5911,6 +5912,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
           >
             <ShieldCheck className="w-3.5 h-3.5" />
             <span>AI Guardian</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('referral_idr')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all shrink-0 ${
+              activeTab === 'referral_idr'
+                ? 'bg-[#00f0ff] text-black font-extrabold shadow-md shadow-[#00f0ff]/20'
+                : 'text-slate-400 hover:text-white hover:bg-[#161d28]'
+            }`}
+          >
+            <Gift className="w-3.5 h-3.5" />
+            <span>Referral IDR</span>
           </button>
 
           <button
@@ -12300,6 +12313,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                 </button>
               </div>
             </div>
+          )}
+
+          {/* TAB 3c: REFERRAL IDR COMMISSION & WITHDRAWAL CONDITIONS */}
+          {activeTab === 'referral_idr' && (
+            <AdminReferralIdrTab showToast={showToast} />
           )}
 
           {/* TAB 3b: AI SECURITY GUARDIAN (FEE PENGELOLA + DISKON & REWARD PENGGUNA) */}

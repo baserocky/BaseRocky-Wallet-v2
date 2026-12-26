@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   X,
   Copy,
@@ -16,13 +16,25 @@ import {
   CheckCircle2,
   ArrowRight,
   HelpCircle,
-  CreditCard
+  CreditCard,
+  Wallet
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import confetti from 'canvas-confetti';
 import { useWallet } from '../context/WalletContext';
 import { ReferralPosterModal } from './ReferralPosterModal';
 import { ReferralHistoryModal } from './ReferralHistoryModal';
+import {
+  DEFAULT_REFERRAL_IDR_CONFIG,
+  ReferralIdrSummary,
+  REFERRAL_IDR_UPDATED_EVENT,
+  capturePendingRefCodeFromUrl,
+  claimReferralInviteOnServer,
+  clearPendingRefCode,
+  fetchReferralIdrSummary,
+  formatIdrShort,
+  registerReferralCodeOnServer
+} from '../services/referralIdrService';
 
 interface ReferralCenterModalProps {
   isOpen: boolean;
@@ -31,6 +43,7 @@ interface ReferralCenterModalProps {
 
 export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen, onClose }) => {
   const {
+    activeAccount,
     referralProfile,
     referralRewards,
     bindReferrerCode,
@@ -40,6 +53,7 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
     settings
   } = useWallet();
   const isId = (language || settings?.language) === 'id';
+  const walletAddress = activeAccount?.address || '';
 
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -47,6 +61,9 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
   const [bindLoading, setBindLoading] = useState(false);
   const [bindError, setBindError] = useState<string | null>(null);
   const [bindSuccess, setBindSuccess] = useState<string | null>(null);
+
+  // Server-synced IDR Referral Commission state
+  const [idrSummary, setIdrSummary] = useState<ReferralIdrSummary | null>(null);
 
   // Edit personal referral code modal state
   const [isEditingCode, setIsEditingCode] = useState(false);
@@ -57,10 +74,35 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isRebateDetailOpen, setIsRebateDetailOpen] = useState(false);
 
+  const currentCode = idrSummary?.referralCode || referralProfile?.referralCode || 'ROCKY888';
+
+  const syncIdrSummary = useCallback(async () => {
+    if (!walletAddress) return;
+    await registerReferralCodeOnServer(walletAddress, referralProfile?.referralCode || currentCode).catch(() => {});
+    const data = await fetchReferralIdrSummary(walletAddress, referralProfile?.referralCode || currentCode);
+    if (data) setIdrSummary(data);
+  }, [walletAddress, referralProfile?.referralCode, currentCode]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    syncIdrSummary();
+    const pendingRef = capturePendingRefCodeFromUrl();
+    if (pendingRef && !referralProfile?.boundReferrerCode && !idrSummary?.boundReferrerCode) {
+      setInputBindCode((prev) => prev || pendingRef);
+    }
+    const handler = () => syncIdrSummary();
+    window.addEventListener(REFERRAL_IDR_UPDATED_EVENT, handler);
+    return () => window.removeEventListener(REFERRAL_IDR_UPDATED_EVENT, handler);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, walletAddress]);
+
   if (!isOpen) return null;
 
-  const currentCode = referralProfile?.referralCode || 'ROCKY888';
   const inviteUrl = `${window.location.origin}?ref=${currentCode}`;
+  const idrCfg = idrSummary?.config || DEFAULT_REFERRAL_IDR_CONFIG;
+  const commissionPerInviteIdr = idrCfg.commissionPerInviteIdr;
+  const displayBoundCode = idrSummary?.boundReferrerCode || referralProfile?.boundReferrerCode;
+  const displayInvitedCount = Math.max(idrSummary?.invitedCount || 0, referralProfile?.totalInvitedCount || 0);
 
   const handleCopyCode = () => {
     navigator.clipboard.writeText(currentCode);
@@ -77,18 +119,42 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
   };
 
   const handleBindCode = async () => {
-    if (!inputBindCode.trim()) {
+    const clean = inputBindCode.trim().toUpperCase();
+    if (!clean) {
       setBindError(isId ? 'Silakan masukkan kode referral teman' : "Please enter your friend's referral code");
       return;
     }
     setBindError(null);
     setBindLoading(true);
     try {
-      const bonus = await bindReferrerCode(inputBindCode);
+      // 1. Server-side invite claim credits referrer IDR commission (e.g. Rp 10.000 or admin-set amount)
+      let serverMsg = '';
+      if (walletAddress) {
+        const srv = await claimReferralInviteOnServer(walletAddress, clean);
+        if (srv.success && srv.commissionIdr && srv.commissionIdr > 0) {
+          serverMsg = isId
+            ? ` Pengundang menerima komisi ${formatIdrShort(srv.commissionIdr)}!`
+            : ` Referrer earned ${formatIdrShort(srv.commissionIdr)}!`;
+          clearPendingRefCode();
+          syncIdrSummary();
+        } else if (srv.alreadyBound) {
+          clearPendingRefCode();
+        } else if (!srv.success && srv.error) {
+          setBindError(srv.error);
+          return;
+        }
+      }
+
+      // 2. Local welcome bonus binding (if not yet bound locally)
+      let bonus = 0;
+      if (!referralProfile?.boundReferrerCode) {
+        bonus = await bindReferrerCode(clean);
+      }
+
       setBindSuccess(
         isId
-          ? `Berhasil! +${bonus.toFixed(2)} USDT telah langsung ditambahkan ke saldo dompet Anda.`
-          : `Success! +${bonus.toFixed(2)} USDT has been credited directly to your wallet balance.`
+          ? `Berhasil! +${bonus.toFixed(2)} USDT bonus sambutan aktif.${serverMsg}`
+          : `Success! +${bonus.toFixed(2)} USDT welcome bonus credited.${serverMsg}`
       );
       setInputBindCode('');
     } catch (err: any) {
@@ -98,12 +164,19 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
     }
   };
 
-  const handleSaveCustomCode = () => {
-    if (newCustomCode.trim()) {
-      updateReferralCode(newCustomCode.trim().toUpperCase());
-      setIsEditingCode(false);
-      confetti({ particleCount: 30, spread: 50 });
+  const handleSaveCustomCode = async () => {
+    const clean = newCustomCode.trim().toUpperCase();
+    if (!clean) return;
+    if (walletAddress) {
+      const reg = await registerReferralCodeOnServer(walletAddress, clean);
+      if (!reg.success && reg.error) {
+        setBindError(reg.error);
+      }
     }
+    updateReferralCode(clean);
+    setIsEditingCode(false);
+    confetti({ particleCount: 30, spread: 50 });
+    syncIdrSummary();
   };
 
   return (
@@ -179,8 +252,8 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
                   <div className="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center text-[10px] font-bold">
                     $
                   </div>
-                  <span className="text-xs font-black text-emerald-400">+5.00 USDT</span>
-                  <span className="text-[9px] text-gray-400">{isId ? 'Bonus' : 'Welcome'}</span>
+                  <span className="text-xs font-black text-emerald-400">+{formatIdrShort(commissionPerInviteIdr)}</span>
+                  <span className="text-[9px] text-gray-400">{isId ? '/ Teman' : '/ Friend'}</span>
                 </motion.div>
 
                 {/* Right Floating Bubble */}
@@ -199,34 +272,38 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
               <div className="text-center mt-3">
                 <h3 className="text-xl font-black text-white tracking-tight">
                   {isId ? (
-                    <>Undang Teman & <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-400">Cuan Bersama</span></>
+                    <>Undang Teman & <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-400">Raih {formatIdrShort(commissionPerInviteIdr)}</span></>
                   ) : (
-                    <>Refer Friends & <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-400">Earn Together</span></>
+                    <>Refer Friends & <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-400">Earn {formatIdrShort(commissionPerInviteIdr)}</span></>
                   )}
                 </h3>
                 <p className="text-xs text-gray-400 mt-1 max-w-sm mx-auto">
                   {isId
-                    ? 'Dapatkan rabat swap instan hingga 60% ditambah bonus tunai langsung 5 USDT untuk setiap teman yang Anda undang.'
-                    : 'Earn up to 60% instant swap trading rebates plus 5 USDT direct cash bonus for every friend you invite.'}
+                    ? `Dapatkan komisi ${formatIdrShort(commissionPerInviteIdr)} per teman lewat link referral Anda. Tarik langsung ke Saldo IDR dompet dari Riwayat Hadiah.`
+                    : `Earn ${formatIdrShort(commissionPerInviteIdr)} per friend via your referral link. Withdraw directly to your IDR wallet balance from Rewards History.`}
                 </p>
               </div>
 
               {/* Stats Counters */}
               <div className="grid grid-cols-3 gap-2 mt-4 pt-3 border-t border-gray-800/80 text-center">
-                <div className="p-2 rounded-xl bg-black/40 border border-gray-800">
+                <button
+                  type="button"
+                  onClick={() => setIsHistoryOpen(true)}
+                  className="p-2 rounded-xl bg-black/40 border border-emerald-500/30 hover:border-emerald-400/60 transition-colors"
+                >
                   <span className="text-[10px] text-gray-400 block font-medium">
-                    {isId ? 'Total Didapat' : 'Total Earned'}
+                    {isId ? 'Komisi IDR' : 'IDR Commission'}
                   </span>
-                  <span className="text-sm font-black text-cyan-400">
-                    ${(referralProfile?.totalRewardsEarnedUsd || 0).toFixed(2)}
+                  <span className="text-xs font-mono font-black text-emerald-400">
+                    {formatIdrShort(idrSummary?.availableIdr ?? 0)}
                   </span>
-                </div>
+                </button>
                 <div className="p-2 rounded-xl bg-black/40 border border-gray-800">
                   <span className="text-[10px] text-gray-400 block font-medium">
                     {isId ? 'Teman Diundang' : 'Invited Friends'}
                   </span>
                   <span className="text-sm font-black text-white">
-                    {referralProfile?.totalInvitedCount || 0}
+                    {displayInvitedCount}
                   </span>
                 </div>
                 <div className="p-2 rounded-xl bg-black/40 border border-gray-800">
@@ -292,17 +369,17 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
                 </span>
               </div>
 
-              {referralProfile?.boundReferrerCode ? (
+              {displayBoundCode ? (
                 <div className="p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/30 flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                     <div>
                       <div className="text-xs font-bold text-white">
                         {isId ? 'Terhubung dengan pengundang:' : 'Bound to referrer:'}{' '}
-                        <span className="text-emerald-300 font-mono">{referralProfile.boundReferrerCode}</span>
+                        <span className="text-emerald-300 font-mono">{displayBoundCode}</span>
                       </div>
                       <div className="text-[10px] text-emerald-400/80">
-                        {isId ? 'Bonus sambutan (+5.00 USDT) telah dikreditkan ke saldo Anda' : 'Welcome bonus (+5.00 USDT) credited to your balance'}
+                        {isId ? 'Kode referral telah diverifikasi & komisi pengundang dicatat' : 'Referral code verified & referrer commission recorded'}
                       </div>
                     </div>
                   </div>
@@ -368,25 +445,26 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
                   </div>
                   <div>
                     <h4 className="text-sm font-bold text-white flex items-center gap-1.5">
-                      {isId ? 'Rabat kartu / Referral teman' : 'Card rebate / Friend referral'}
-                      <span className="px-1.5 py-0.2 rounded text-[10px] bg-purple-500/20 text-purple-300 font-semibold">
-                        Hot
+                      {isId ? 'Komisi Referral IDR' : 'IDR Referral Commission'}
+                      <span className="px-1.5 py-0.2 rounded text-[10px] bg-emerald-500/20 text-emerald-300 font-semibold">
+                        +{formatIdrShort(commissionPerInviteIdr)}
                       </span>
                     </h4>
                     <p className="text-xs text-gray-400 mt-0.5">
                       {isId ? (
-                        <>Dapatkan <span className="text-emerald-400 font-bold">5 USD</span> per teman yang bergabung ke BaseRocky</>
+                        <>Dapatkan <span className="text-emerald-400 font-bold">{formatIdrShort(commissionPerInviteIdr)}</span> per teman & tarik ke Saldo IDR (min. {formatIdrShort(idrCfg.minWithdrawIdr)})</>
                       ) : (
-                        <>Earn <span className="text-emerald-400 font-bold">5 USD</span> per friend who joins BaseRocky</>
+                        <>Earn <span className="text-emerald-400 font-bold">{formatIdrShort(commissionPerInviteIdr)}</span> per friend & withdraw to IDR Wallet (min. {formatIdrShort(idrCfg.minWithdrawIdr)})</>
                       )}
                     </p>
                   </div>
                 </div>
                 <button
-                  onClick={() => setIsPosterOpen(true)}
-                  className="p-2 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-300 hover:text-white transition-colors"
+                  onClick={() => setIsHistoryOpen(true)}
+                  className="p-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 transition-colors"
+                  title={isId ? 'Tarik Komisi IDR' : 'Withdraw IDR Commission'}
                 >
-                  <ArrowRight className="w-4 h-4" />
+                  <Wallet className="w-4 h-4" />
                 </button>
               </div>
 
@@ -556,6 +634,8 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
           onClose={() => setIsHistoryOpen(false)}
           rewards={referralRewards}
           totalEarnedUsd={referralProfile?.totalRewardsEarnedUsd || 0}
+          initialSummary={idrSummary}
+          onSummaryUpdated={(s) => setIdrSummary(s)}
         />
       </div>
     </AnimatePresence>

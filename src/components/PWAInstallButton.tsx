@@ -3,6 +3,7 @@ import { Download, Smartphone, Share, PlusSquare, X, CheckCircle2, MoreVertical,
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { NativeBridge } from '../services/nativeBridge';
 import { useAppLanguage } from '../hooks/useAppLanguage';
+import { buildPublicShareUrl } from '../services/shareUrl';
 
 interface PWAInstallButtonProps {
   variant?: 'pill' | 'compact';
@@ -21,7 +22,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
 
   const handleCopyInstallUrl = async () => {
-    const url = typeof window !== 'undefined' ? `${window.location.origin}/?pwa=1` : 'https://baserocky.com/?pwa=1';
+    const url = buildPublicShareUrl('/?pwa=1');
     NativeBridge.hapticFeedback('light');
     await NativeBridge.copyToClipboard(url);
     setCopiedLink(true);

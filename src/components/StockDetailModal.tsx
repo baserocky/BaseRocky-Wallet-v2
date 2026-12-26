@@ -24,6 +24,7 @@ import {
   Wallet,
   Globe
 } from 'lucide-react';
+import { getPublicShareCurrentUrl } from '../services/shareUrl';
 import { StockAsset, NetworkId, FuturesPosition } from '../types';
 import { StockLogo } from './StockLogo';
 import { StockPnlBannerModal } from './StockPnlBannerModal';
@@ -734,7 +735,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
             <button
               type="button"
               onClick={() => {
-                NativeBridge.copyToClipboard(window.location.href);
+                NativeBridge.copyToClipboard(getPublicShareCurrentUrl());
                 showToast({ type: 'info', title: isId ? 'Tautan Disalin' : 'Link Copied', message: `${currentStock.symbol} link copied.` });
               }}
               className="p-2 rounded-full hover:bg-neutral-800 text-slate-400 hover:text-white transition-colors"

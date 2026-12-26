@@ -3,6 +3,7 @@ import { useWallet } from '../context/WalletContext';
 import { NetworkId, MonitoredContract, Language } from '../types';
 import { CryptoIcon } from './CryptoIcon';
 import { NativeBridge } from '../services/nativeBridge';
+import { buildPublicShareUrl } from '../services/shareUrl';
 import { formatAddress } from '../services/crypto';
 import { SUPPORTED_NETWORKS } from '../services/networks';
 import { getStoredAppLanguage, LANGUAGE_CHANGED_EVENT, setStoredAppLanguage } from '../services/i18n';
@@ -1155,7 +1156,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
                     type="button"
                     onClick={() => {
                       const myCode = referralProfile?.referralCode || 'BROCK8888';
-                      const shareUrl = `${window.location.origin}?ref=${myCode}&presale=${campaign.tokenSymbol.toLowerCase()}`;
+                      const shareUrl = buildPublicShareUrl(`?ref=${encodeURIComponent(myCode)}&presale=${encodeURIComponent(campaign.tokenSymbol.toLowerCase())}`);
                       NativeBridge.copyToClipboard(shareUrl);
                       NativeBridge.hapticFeedback('success');
                       setCopiedPresaleRef(true);

@@ -3,6 +3,7 @@ import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
 import { NotificationService } from '../services/notificationService';
 import { WebPushService } from '../services/webPushService';
+import { getPublicShareCurrentUrl } from '../services/shareUrl';
 import { AppNotificationItem, NotificationCategory, NotificationSettings } from '../types';
 import {
   X,
@@ -127,13 +128,13 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
 
   const handleOpenDirect = () => {
     NativeBridge.hapticFeedback('medium');
-    const directUrl = window.location.href;
+    const directUrl = getPublicShareCurrentUrl();
     window.open(directUrl, '_blank');
   };
 
   const handleCopyLink = () => {
     NativeBridge.hapticFeedback('light');
-    const directUrl = window.location.href;
+    const directUrl = getPublicShareCurrentUrl();
     navigator.clipboard.writeText(directUrl);
     setCopiedLink(true);
     showToast({

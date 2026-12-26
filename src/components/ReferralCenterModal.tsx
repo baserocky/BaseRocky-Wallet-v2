@@ -23,6 +23,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import confetti from 'canvas-confetti';
 import { useWallet } from '../context/WalletContext';
 import { ReferralPosterModal } from './ReferralPosterModal';
+import { buildPublicShareUrl } from '../services/shareUrl';
 import { ReferralHistoryModal } from './ReferralHistoryModal';
 import {
   DEFAULT_REFERRAL_IDR_CONFIG,
@@ -120,7 +121,7 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
 
   if (!isOpen) return null;
 
-  const inviteUrl = `${window.location.origin}?ref=${currentCode}`;
+  const inviteUrl = buildPublicShareUrl(`?ref=${encodeURIComponent(currentCode)}`);
   const idrCfg = idrSummary?.config || DEFAULT_REFERRAL_IDR_CONFIG;
   const commissionPerInviteIdr = idrCfg.commissionPerInviteIdr;
   const displayBoundCode = idrSummary?.boundReferrerCode || referralProfile?.boundReferrerCode;

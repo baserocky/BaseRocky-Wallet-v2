@@ -4,6 +4,7 @@ import { X, Copy, Check, Share2, Sparkles, Shield, Gift, ArrowRight } from 'luci
 import { motion, AnimatePresence } from 'motion/react';
 import confetti from 'canvas-confetti';
 import { useAppLanguage } from '../hooks/useAppLanguage';
+import { buildPublicShareUrl } from '../services/shareUrl';
 
 interface ReferralPosterModalProps {
   isOpen: boolean;
@@ -18,7 +19,7 @@ export const ReferralPosterModal: React.FC<ReferralPosterModalProps> = ({
 }) => {
   const { isId } = useAppLanguage();
   const [copied, setCopied] = useState(false);
-  const inviteUrl = `${window.location.origin}?ref=${referralCode}`;
+  const inviteUrl = buildPublicShareUrl(`?ref=${encodeURIComponent(referralCode)}`);
 
   if (!isOpen) return null;
 

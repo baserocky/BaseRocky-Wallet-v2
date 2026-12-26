@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { BaseRockyLogo } from '../BaseRockyLogo';
 import { NativeBridge } from '../../services/nativeBridge';
+import { getPublicShareOrigin } from '../../services/shareUrl';
 import { useLandingLanguage } from '../../context/LandingLanguageContext';
 import { triggerApkDownload, getApkInstallStatus, ApkAvailabilityStatus, APK_INFO } from '../../services/apkDownloader';
 import { usePWAInstall, detectInstallEnvironment } from '../../hooks/usePWAInstall';
@@ -83,7 +84,7 @@ export const ApkDownloadModal: React.FC<ApkDownloadModalProps> = ({
 
   if (!isOpen) return null;
 
-  const currentUrl = typeof window !== 'undefined' ? window.location.origin : 'https://baserocky.com';
+  const currentUrl = getPublicShareOrigin();
   const webInstallUrl = `${currentUrl}/?pwa=1`;
   const apkDownloadUrl = `${currentUrl}/baserocky-wallet.apk?v=${APK_INFO.version}`;
 

@@ -6628,6 +6628,33 @@
       "totalWithdrawnIdr": 0,
       "pendingWithdrawIdr": 0,
       "updatedAt": 1798274315039
+    },
+    "0x3333333333333333333333333333333333333333": {
+      "address": "0x3333333333333333333333333333333333333333",
+      "code": "JHONTEST",
+      "invitedAddresses": [],
+      "totalEarnedIdr": 0,
+      "totalWithdrawnIdr": 0,
+      "pendingWithdrawIdr": 0,
+      "updatedAt": 1798276535486
+    },
+    "0x4444444444444444444444444444444444444444": {
+      "address": "0x4444444444444444444444444444444444444444",
+      "code": "CJS_TEST",
+      "invitedAddresses": [],
+      "totalEarnedIdr": 0,
+      "totalWithdrawnIdr": 0,
+      "pendingWithdrawIdr": 0,
+      "updatedAt": 1798276677030
+    },
+    "0x6666666666666666666666666666666666666666": {
+      "address": "0x6666666666666666666666666666666666666666",
+      "code": "PRODTS",
+      "invitedAddresses": [],
+      "totalEarnedIdr": 0,
+      "totalWithdrawnIdr": 0,
+      "pendingWithdrawIdr": 0,
+      "updatedAt": 1798276731827
     }
   },
   "referralIdrRecords": [],

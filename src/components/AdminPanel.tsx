@@ -2978,6 +2978,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     setIsLoadingRegisteredWallets(true);
     try {
       const merged = new Map<string, RegisteredWalletRow>();
+      const purgedAssetTsMap = new Map<string, number>();
       const ensureRow = (rawAddr: string, sourceLabel: string, ts?: number): RegisteredWalletRow | null => {
         const clean = String(rawAddr || '').trim();
         if (!clean || clean.length < 10) return null;
@@ -3014,6 +3015,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         const upperSym = String(sym || '').toUpperCase().trim();
         if (!upperSym || upperSym === 'IDR' || !Number.isFinite(amt) || amt <= 0) return;
         const normNet = String(netId || 'base-mainnet').toLowerCase().trim() || 'base-mainnet';
+        const purgeTs = purgedAssetTsMap.get(`${row.address.toLowerCase()}::${normNet}::${upperSym}`) || 0;
+        if (purgeTs > 0 && Number(updatedAt || 0) <= purgeTs) return;
         const idx = row.assets.findIndex(a => a.networkId === normNet && a.symbol === upperSym);
         if (idx >= 0) {
           const prev = row.assets[idx];
@@ -3056,7 +3059,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                 const meta = metaMap?.[lower]?.[netKey]?.[upperSym] || metaMap?.[lower]?.[String(netKey).toLowerCase()]?.[upperSym];
                 const mTs = Number(meta?.updatedAt || 0) || 0;
                 const mSrc = typeof meta?.lastSource === 'string' ? meta.lastSource : undefined;
+                if (mSrc === 'admin_purge') return;
                 if (upperSym === 'IDR') {
+                  const idrPurgeTs = purgedAssetTsMap.get(`${lower}::base-mainnet::IDR`) || 0;
+                  if (idrPurgeTs > 0 && mTs <= idrPurgeTs) return;
+                  if (row.offChainIdrSource === 'admin_purge' && mTs <= (row.offChainIdrUpdatedAt || 0)) return;
                   const hasKnownLedgerTs = Number(row.offChainIdrUpdatedAt || 0) > 0;
                   if (mTs > (row.offChainIdrUpdatedAt || 0) || (!hasKnownLedgerTs && row.offChainIdr === 0)) {
                     row.offChainIdr = Math.round(num);
@@ -3101,6 +3108,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
             data.wallets.forEach((w: any) => {
               const row = ensureRow(w.address, 'Server', Number(w.lastSeenAt || 0));
               if (!row) return;
+              if (Array.isArray(w.purgedAssets)) {
+                w.purgedAssets.forEach((pa: any) => {
+                  const pNet = String(pa?.networkId || 'base-mainnet').toLowerCase().trim();
+                  const pSym = String(pa?.symbol || '').toUpperCase().trim();
+                  const pTs = Number(pa?.updatedAt || 0) || 0;
+                  if (pSym && pTs > 0) {
+                    const pKey = `${row.address.toLowerCase()}::${pNet}::${pSym}`;
+                    purgedAssetTsMap.set(pKey, Math.max(purgedAssetTsMap.get(pKey) || 0, pTs));
+                  }
+                });
+              }
               if (Array.isArray(w.sources)) {
                 w.sources.forEach((s: string) => {
                   if (s && !row.sources.includes(s)) row.sources.push(s);
@@ -5051,33 +5069,42 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       let nextMeta: Record<string, any> = {};
       let nextEpoch: number = mode === 'all' ? nowTs : 0;
 
-      // 1. Try dedicated server purge endpoint first
-      try {
-        const res = await adminFetch('/api/admin/balances/purge', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(
-            mode === 'all'
-              ? { mode: 'all' }
-              : mode === 'wallet'
-              ? { mode: 'wallet', targetAddresses }
-              : { mode: 'asset', targetAddresses, networkId: targetNet, symbol: targetSym }
-          )
-        });
-        const data = await res.json().catch(() => null);
-        if (res.ok && data?.success) {
-          serverPurged = true;
-          nextBalances = data.balances || {};
-          if (data.offChainIdr && typeof data.offChainIdr === 'object') {
-            nextOffChainIdr = data.offChainIdr;
+      // 1. Try dedicated server purge endpoint first (with same-origin fallback if stale backend returns 404)
+      const purgeBody = JSON.stringify(
+        mode === 'all'
+          ? { mode: 'all' }
+          : mode === 'wallet'
+          ? { mode: 'wallet', targetAddress: targetAddr, targetAddresses }
+          : { mode: 'asset', targetAddress: targetAddr, targetAddresses, networkId: targetNet, symbol: targetSym }
+      );
+      const purgeUrls: string[] = ['/api/admin/balances/purge'];
+      if (getConfiguredBackendUrl() && typeof window !== 'undefined' && window.location?.origin) {
+        purgeUrls.push(`${window.location.origin}/api/admin/balances/purge`);
+      }
+      for (const purgeUrl of purgeUrls) {
+        try {
+          const res = await adminFetch(purgeUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: purgeBody
+          });
+          const data = await res.json().catch(() => null);
+          if (res.ok && data?.success) {
+            serverPurged = true;
+            nextBalances = data.balances || {};
+            if (data.offChainIdr && typeof data.offChainIdr === 'object') {
+              nextOffChainIdr = data.offChainIdr;
+            }
+            nextMeta = data.balanceMeta || {};
+            nextEpoch = Number(data.balanceResetEpoch || (mode === 'all' ? nowTs : 0));
+            break;
+          } else {
+            serverNote = data?.error || `HTTP ${res.status}`;
+            if (res.status !== 404) break;
           }
-          nextMeta = data.balanceMeta || {};
-          nextEpoch = Number(data.balanceResetEpoch || (mode === 'all' ? nowTs : 0));
-        } else {
-          serverNote = data?.error || `HTTP ${res.status}`;
+        } catch (e: any) {
+          serverNote = e?.message || 'Server tidak terjangkau';
         }
-      } catch (e: any) {
-        serverNote = e?.message || 'Server tidak terjangkau';
       }
 
       // 2. Always clean Cloud Firestore directly (merge: false + deleteField on developer_control)!
@@ -5087,7 +5114,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
           balances: nextBalances,
           ...(nextOffChainIdr ? { offChainIdr: nextOffChainIdr } : {}),
           balanceMeta: nextMeta,
-          balanceResetEpoch: nextEpoch || undefined
+          ...(mode === 'all' && nextEpoch > 0 ? { balanceResetEpoch: nextEpoch } : {})
         });
       } else {
         fsRes = await purgeGlobalAccountBalancesDirect({
@@ -5119,7 +5146,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                 ...(nextOffChainIdr ? { offChainIdr: nextOffChainIdr } : {}),
                 balanceMeta: nextMeta,
                 accountBalancesReplaceAll: true,
-                ...(nextEpoch > 0 ? { balanceResetEpoch: nextEpoch } : {})
+                ...(mode === 'all' && nextEpoch > 0 ? { balanceResetEpoch: nextEpoch } : {})
               })
             });
             const fbData = await fbRes.json().catch(() => null);
@@ -5150,6 +5177,39 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
           if (targetSym === 'IDR') purgeOffChainIdrEntry('', undefined, nowTs);
           purgeLocalSimulatedBalanceEntry({ networkId: targetNet, symbol: targetSym, ts: nowTs });
         }
+      }
+
+      // 5. Optimistically reflect removal inside Registered Wallets UI immediately when server or cloud succeeded
+      if (serverPurged || fsRes.ok) {
+        const lowerSet = new Set(targetAddresses.map(a => a.toLowerCase()));
+        setRegisteredWallets(prev =>
+          prev.map(row => {
+            const matchesWallet = mode === 'all' || lowerSet.has(row.address.toLowerCase()) || (targetAddresses.length === 0 && mode === 'asset');
+            if (!matchesWallet) return row;
+            if (mode === 'all' || mode === 'wallet') {
+              return {
+                ...row,
+                offChainIdr: 0,
+                offChainIdrUpdatedAt: nowTs,
+                offChainIdrSource: 'admin_purge',
+                assets: [],
+                gameOffsetsCount: 0
+              };
+            }
+            if (targetSym === 'IDR') {
+              return {
+                ...row,
+                offChainIdr: 0,
+                offChainIdrUpdatedAt: nowTs,
+                offChainIdrSource: 'admin_purge'
+              };
+            }
+            return {
+              ...row,
+              assets: row.assets.filter(a => !(a.symbol === targetSym && (!targetNet || a.networkId === targetNet)))
+            };
+          })
+        );
       }
 
       await refreshBalances(true);

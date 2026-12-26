@@ -2976,7 +2976,7 @@ export const replaceGlobalAccountBalancesInFirestore = async (params: {
   }
   const nowTs = Date.now();
   const cleanBalances = sanitizeAndMergeAccountBalances({}, params.balances || {}, nowTs, params.balanceMeta);
-  const nextEpoch = Number(params.balanceResetEpoch || nowTs);
+  const nextEpoch = Number(params.balanceResetEpoch || 0);
   try {
     // Full replace (merge: false) so removed/zeroed fake balances (e.g. Solana USDC, stale IDR) are permanently deleted from Firestore!
     await setDoc(
@@ -2985,18 +2985,18 @@ export const replaceGlobalAccountBalancesInFirestore = async (params: {
         balances: cleanBalances,
         offChainIdr: params.offChainIdr && typeof params.offChainIdr === 'object' ? params.offChainIdr : {},
         balanceMeta: params.balanceMeta && typeof params.balanceMeta === 'object' ? params.balanceMeta : {},
-        balanceResetEpoch: nextEpoch,
+        ...(nextEpoch > 0 ? { balanceResetEpoch: nextEpoch } : {}),
         updatedAt: nowTs
       }),
       { merge: false }
     );
-    // Strip any legacy duplicate accountBalances field from developer_control & publish balanceResetEpoch so all devices clear stale local caches.
+    // Strip any legacy duplicate accountBalances field from developer_control & publish balanceResetEpoch only when global reset requested.
     await setDoc(
       doc(db, 'system_config', 'developer_control'),
       {
         accountBalances: deleteField(),
         balanceMeta: deleteField(),
-        balanceResetEpoch: nextEpoch,
+        ...(nextEpoch > 0 ? { balanceResetEpoch: nextEpoch } : {}),
         updatedAt: nowTs
       },
       { merge: true }

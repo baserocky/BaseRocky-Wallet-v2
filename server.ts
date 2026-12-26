@@ -9843,12 +9843,31 @@ async function startServer() {
         totalOffChainIdr += offChainIdr;
       }
       const lastSeenAt = Math.max(w.lastSeenAt, Number(idrInfo.updatedAt || 0));
+      const lowerAddr = w.address.toLowerCase();
+      const purgedAssets: Array<{ networkId: string; symbol: string; updatedAt: number }> = [];
+      const metaForWallet = serverBalanceMeta?.[lowerAddr];
+      if (metaForWallet && typeof metaForWallet === 'object') {
+        Object.entries(metaForWallet).forEach(([netKey, tokMap]) => {
+          if (!tokMap || typeof tokMap !== 'object') return;
+          const normNet = normalizeServerGameNetworkId(netKey);
+          Object.entries(tokMap as Record<string, any>).forEach(([symKey, m]: [string, any]) => {
+            if (m && typeof m === 'object' && m.lastSource === 'admin_purge') {
+              purgedAssets.push({
+                networkId: normNet,
+                symbol: String(symKey || '').toUpperCase().trim(),
+                updatedAt: Number(m.updatedAt || 0) || 0
+              });
+            }
+          });
+        });
+      }
       return {
         address: w.address,
         offChainIdr,
         offChainIdrUpdatedAt: Number(idrInfo.updatedAt || 0),
         offChainIdrSource: idrInfo.lastSource || undefined,
         assets,
+        purgedAssets,
         gameOffsetsCount: w.gameOffsetsCount,
         sources: Array.from(w.sources),
         lastSeenAt
@@ -10048,7 +10067,7 @@ async function startServer() {
   app.post('/api/admin/balances/purge', requireAdminAuth, async (req, res) => {
     const now = Date.now();
     const mode = String(req.body?.mode || 'all').trim().toLowerCase();
-    const rawAddr = String(req.body?.targetAddress || '').trim();
+    const rawAddr = String(req.body?.targetAddress || req.body?.address || '').trim();
     const rawAddresses: string[] = Array.isArray(req.body?.targetAddresses)
       ? req.body.targetAddresses.map((s: any) => String(s || '').trim().toLowerCase()).filter(Boolean)
       : [];
@@ -10078,8 +10097,15 @@ async function startServer() {
         }
         delete serverAccountBalances[k];
       });
+      // Purge both exact lowercase and any mixed-case keys in serverOffChainIdrLedger
+      Object.keys(serverOffChainIdrLedger).forEach((k) => {
+        if (targetAddrSet.has(k.toLowerCase())) {
+          delete serverOffChainIdrLedger[k];
+        }
+      });
       targetAddrSet.forEach((lowerA) => {
         serverOffChainIdrLedger[lowerA] = { balance: 0, updatedAt: now, lastSource: 'admin_purge' };
+        setServerBalanceMeta(lowerA, 'base-mainnet', 'IDR', now, '0', 'admin_purge');
       });
       Object.keys(serverGameOffsets).forEach((k) => {
         if (targetAddrSet.has(k.toLowerCase())) delete serverGameOffsets[k];
@@ -10091,8 +10117,14 @@ async function startServer() {
             serverOffChainIdrLedger[lk] = { balance: 0, updatedAt: now, lastSource: 'admin_purge' };
           });
         } else {
+          Object.keys(serverOffChainIdrLedger).forEach((k) => {
+            if (targetAddrSet.has(k.toLowerCase())) {
+              delete serverOffChainIdrLedger[k];
+            }
+          });
           targetAddrSet.forEach((lk) => {
             serverOffChainIdrLedger[lk] = { balance: 0, updatedAt: now, lastSource: 'admin_purge' };
+            setServerBalanceMeta(lk, 'base-mainnet', 'IDR', now, '0', 'admin_purge');
           });
         }
       }

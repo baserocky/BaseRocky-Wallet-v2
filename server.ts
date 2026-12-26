@@ -1766,22 +1766,93 @@ function mergeIncomingAccountBalancesSafely(
 ): Record<string, any> {
   const cleanIncoming = sanitizeAccountBalances(incomingBalances);
   const nextMap: Record<string, any> = { ...serverAccountBalances };
+  const deleteAssetAcrossVariants = (addrKey: string, normNet: string, rawNetLower: string, upperSym: string) => {
+    const lowerA = String(addrKey || '').trim().toLowerCase();
+    Object.keys(nextMap).forEach((mk) => {
+      if (mk.trim().toLowerCase() !== lowerA) return;
+      const accObj = nextMap[mk];
+      if (!accObj || typeof accObj !== 'object') return;
+      Object.keys(accObj).forEach((nk) => {
+        const nkLower = String(nk || '').trim().toLowerCase();
+        if (normalizeServerGameNetworkId(nkLower) !== normNet && (!rawNetLower || nkLower !== rawNetLower)) return;
+        const tokObj = accObj[nk];
+        if (!tokObj || typeof tokObj !== 'object') return;
+        Object.keys(tokObj).forEach((sk) => {
+          if (sk.toUpperCase().trim() === upperSym) {
+            delete tokObj[sk];
+          }
+        });
+        if (Object.keys(tokObj).length === 0) {
+          delete accObj[nk];
+        }
+      });
+      if (Object.keys(accObj).length === 0) {
+        delete nextMap[mk];
+      }
+    });
+  };
+
+  // First apply any incoming admin_purge tombstones so deleted balances are removed even if absent from incomingBalances
+  if (incomingMeta && typeof incomingMeta === 'object') {
+    Object.entries(incomingMeta).forEach(([rawMAddr, netTree]) => {
+      if (!netTree || typeof netTree !== 'object') return;
+      const lowerM = String(rawMAddr || '').trim().toLowerCase();
+      if (!lowerM || isGenericAccountBalanceKey(lowerM)) return;
+      Object.entries(netTree as Record<string, any>).forEach(([nKey, tokMap]) => {
+        if (!tokMap || typeof tokMap !== 'object') return;
+        const rawNLower = String(nKey || '').trim().toLowerCase();
+        const normN = normalizeServerGameNetworkId(rawNLower);
+        Object.entries(tokMap as Record<string, any>).forEach(([sKey, rec]: [string, any]) => {
+          if (!rec || typeof rec !== 'object' || rec.lastSource !== 'admin_purge') return;
+          const upperSym = String(sKey || '').toUpperCase().trim();
+          if (!upperSym) return;
+          const incTs = Number(rec.updatedAt || 0) || 0;
+          const localMeta = getServerBalanceMetaRecord(lowerM, normN, upperSym);
+          const localTs = localMeta?.updatedAt || 0;
+          if (localTs > 0 && incTs > 0 && incTs < localTs) return;
+          setServerBalanceMeta(lowerM, normN, upperSym, incTs || Date.now(), '0', 'admin_purge');
+          deleteAssetAcrossVariants(lowerM, normN, rawNLower, upperSym);
+        });
+      });
+    });
+  }
+
   Object.entries(cleanIncoming).forEach(([accKey, netMap]) => {
     if (isGenericAccountBalanceKey(accKey) || !netMap || typeof netMap !== 'object') return;
     const matchingKeys = new Set<string>([accKey, accKey.toLowerCase()]);
     Object.keys(nextMap).forEach((k) => {
-      if (k.toLowerCase() === accKey.toLowerCase()) matchingKeys.add(k);
+      if (k.trim().toLowerCase() === accKey.trim().toLowerCase()) matchingKeys.add(k);
     });
     Object.entries(netMap as Record<string, any>).forEach(([netKey, tokMap]) => {
-      if (String(netKey || '').toLowerCase() === 'all' || !tokMap || typeof tokMap !== 'object') return;
-      const normNet = normalizeServerGameNetworkId(netKey);
+      const rawNetLower = String(netKey || '').trim().toLowerCase();
+      if (rawNetLower === 'all' || !tokMap || typeof tokMap !== 'object') return;
+      const normNet = normalizeServerGameNetworkId(rawNetLower);
       Object.entries(tokMap as Record<string, any>).forEach(([sym, balVal]) => {
         const upperSym = String(sym || '').toUpperCase().trim();
         if (!upperSym) return;
-        const localTs = getServerBalanceMetaTs(accKey, normNet, upperSym);
+        const localMeta = getServerBalanceMetaRecord(accKey, normNet, upperSym);
+        const localTs = localMeta?.updatedAt || 0;
         const incTs = getIncomingServerMetaTs(incomingMeta, accKey, normNet, upperSym);
+        const incSrc = (() => {
+          const lowerAddr = String(accKey || '').trim().toLowerCase();
+          const accEntry = incomingMeta?.[lowerAddr] || incomingMeta?.[accKey];
+          const netEntry = accEntry?.[normNet] || accEntry?.[netKey] || accEntry?.[rawNetLower];
+          const rec = netEntry?.[upperSym] ?? netEntry?.[sym] ?? netEntry?.[upperSym.toLowerCase()];
+          return rec && typeof rec === 'object' && typeof rec.lastSource === 'string' ? rec.lastSource : undefined;
+        })();
+        if (incSrc === 'admin_purge') {
+          if (localTs <= 0 || incTs >= localTs) {
+            setServerBalanceMeta(accKey, normNet, upperSym, incTs || Date.now(), '0', 'admin_purge');
+            deleteAssetAcrossVariants(accKey, normNet, rawNetLower, upperSym);
+          }
+          return;
+        }
         // CRITICAL: Never let an older or untracked cloud snapshot resurrect balances from before a global purge/reset!
         if (serverBalanceResetEpoch > 0 && (incTs <= 0 || incTs <= serverBalanceResetEpoch)) {
+          return;
+        }
+        // CRITICAL: Never let an older or untracked snapshot resurrect an asset explicitly purged by admin!
+        if (localMeta?.lastSource === 'admin_purge' && (incTs <= 0 || incTs <= localTs)) {
           return;
         }
         // CRITICAL: Never let an older or untracked cloud snapshot overwrite a balance already mutated by game loss/win/withdrawal/admin inject!
@@ -1802,12 +1873,12 @@ function mergeIncomingAccountBalancesSafely(
           nextMap[mk] = accObj;
         });
         if (incTs > 0) {
-          setServerBalanceMeta(accKey, normNet, upperSym, incTs, valStr, fallbackSource);
+          setServerBalanceMeta(accKey, normNet, upperSym, incTs, valStr, incSrc || fallbackSource);
         }
       });
     });
   });
-  return sanitizeAccountBalances(nextMap);
+  return filterPurgedServerBalances(sanitizeAccountBalances(nextMap));
 }
 
 function sanitizeServerIdrAmount(val: any): number {
@@ -4016,6 +4087,11 @@ async function syncFromCloudFirestore() {
           serverSectionTimestamps.aiGuardianConfig = safeAdoptedTs(cloudSecTs.aiGuardianConfig);
           adoptedFromCloud = true;
         }
+        if (cloudState.config.referralIdrConfig && typeof cloudState.config.referralIdrConfig === 'object' && shouldTakeSection('referralIdrConfig')) {
+          serverConfig.referralIdrConfig = { ...serverConfig.referralIdrConfig, ...cloudState.config.referralIdrConfig };
+          serverSectionTimestamps.referralIdrConfig = safeAdoptedTs(cloudSecTs.referralIdrConfig);
+          adoptedFromCloud = true;
+        }
         if (typeof cloudState.config.hideDeveloperMode === 'boolean' && shouldTakeSection('coreConfig')) {
           serverConfig.hideDeveloperMode = cloudState.config.hideDeveloperMode;
           serverSectionTimestamps.coreConfig = safeAdoptedTs(cloudSecTs.coreConfig);
@@ -4319,6 +4395,11 @@ async function syncFromCloudFirestore() {
             serverAiGuardianThreats = val.aiGuardianConfig.customThreats.slice(0, 500);
           }
           serverSectionTimestamps.aiGuardianConfig = safeSnapTs(incomingSecTs.aiGuardianConfig);
+          changed = true;
+        }
+        if (val.referralIdrConfig && typeof val.referralIdrConfig === 'object' && allowDevSection('referralIdrConfig')) {
+          serverConfig.referralIdrConfig = { ...serverConfig.referralIdrConfig, ...val.referralIdrConfig };
+          serverSectionTimestamps.referralIdrConfig = safeSnapTs(incomingSecTs.referralIdrConfig);
           changed = true;
         }
         if (changed) {
@@ -5075,9 +5156,24 @@ async function startServer() {
     try {
       const parsedOrigin = new URL(originHeader);
       const originHost = parsedOrigin.host.toLowerCase();
-      const rawHostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
-      if (!rawHostHeader) return true;
-      return originHost === rawHostHeader || originHost.split(':')[0] === rawHostHeader.split(':')[0];
+      const originHostname = parsedOrigin.hostname.toLowerCase();
+      const candidates = new Set<string>();
+      const pushHostList = (raw: any) => {
+        if (!raw) return;
+        String(raw)
+          .split(',')
+          .map((part) => part.trim().toLowerCase())
+          .filter(Boolean)
+          .forEach((h) => {
+            candidates.add(h);
+            candidates.add(h.split(':')[0]);
+          });
+      };
+      pushHostList(req.headers['x-forwarded-host']);
+      pushHostList(req.headers.host);
+      pushHostList(req.hostname);
+      if (candidates.size === 0) return true;
+      return candidates.has(originHost) || candidates.has(originHostname);
     } catch {
       return false;
     }
@@ -5452,18 +5548,25 @@ async function startServer() {
   };
 
   const requireAdminAuth: express.RequestHandler = (req, res, next) => {
-    if (!isSameOriginHost(req)) {
-      return res.status(403).json({ success: false, message: 'Akses ditolak: Origin tidak sah.' });
+    const authHeader = String(req.headers.authorization || '').trim();
+    const hasBearer = authHeader.toLowerCase().startsWith('bearer ');
+    const isAuthenticated = isAdminAuthenticated(req);
+
+    // Bearer-token requests are immune to ambient cookie CSRF, so allow them even when a reverse proxy rewrites Host/X-Forwarded-Host
+    if (!hasBearer && !isSameOriginHost(req)) {
+      const msg = 'Akses ditolak: Origin tidak sah.';
+      return res.status(403).json({ success: false, error: msg, message: msg });
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       const hasCustomHeader = String(req.headers['x-requested-with'] || '') === 'BaseRocky';
-      const hasBearer = String(req.headers.authorization || '').toLowerCase().startsWith('bearer ');
       if (!hasCustomHeader && !hasBearer && req.headers.origin) {
-        return res.status(403).json({ success: false, message: 'Akses ditolak: Header keamanan tidak valid.' });
+        const msg = 'Akses ditolak: Header keamanan tidak valid.';
+        return res.status(403).json({ success: false, error: msg, message: msg });
       }
     }
-    if (!isAdminAuthenticated(req)) {
-      return res.status(401).json({ success: false, message: 'Autentikasi Admin diperlukan. Silakan masuk ulang.' });
+    if (!isAuthenticated) {
+      const msg = 'Autentikasi Admin diperlukan. Silakan masuk ulang.';
+      return res.status(401).json({ success: false, error: msg, message: msg });
     }
     return next();
   };
@@ -7110,7 +7213,8 @@ async function startServer() {
       userRtpOverrides,
       supportConfig,
       supportTickets,
-      aiGuardianConfig
+      aiGuardianConfig,
+      referralIdrConfig
     } = req.body;
 
     const nowTs = Date.now();
@@ -7425,6 +7529,36 @@ async function startServer() {
         updatedAt: nowTs
       };
       markSectionUpdated('aiGuardianConfig', nowTs);
+    }
+    if (referralIdrConfig && typeof referralIdrConfig === 'object') {
+      const baseRef = serverConfig.referralIdrConfig || {
+        enabled: true,
+        commissionPerInviteIdr: 10000,
+        minWithdrawIdr: 50000,
+        minInvitesToWithdraw: 1,
+        minDepositRequiredIdr: 0,
+        requireAdminApproval: false,
+        termsNote: 'Undang teman menggunakan tautan referral Anda. Komisi IDR dapat ditarik ke Saldo Rupiah (IDR) dompet setelah syarat terpenuhi.',
+        updatedAt: 0
+      };
+      const clampRefInt = (v: any, min: number, max: number, fallback: number) => {
+        const n = Math.round(Number(v));
+        if (!Number.isFinite(n)) return fallback;
+        return Math.max(min, Math.min(max, n));
+      };
+      serverConfig.referralIdrConfig = {
+        enabled: referralIdrConfig.enabled !== false,
+        commissionPerInviteIdr: clampRefInt(referralIdrConfig.commissionPerInviteIdr ?? baseRef.commissionPerInviteIdr, 0, 50_000_000, 10000),
+        minWithdrawIdr: clampRefInt(referralIdrConfig.minWithdrawIdr ?? baseRef.minWithdrawIdr, 1000, 100_000_000, 50000),
+        minInvitesToWithdraw: clampRefInt(referralIdrConfig.minInvitesToWithdraw ?? baseRef.minInvitesToWithdraw, 0, 1000, 1),
+        minDepositRequiredIdr: clampRefInt(referralIdrConfig.minDepositRequiredIdr ?? baseRef.minDepositRequiredIdr, 0, 500_000_000, 0),
+        requireAdminApproval: Boolean(referralIdrConfig.requireAdminApproval),
+        termsNote: typeof referralIdrConfig.termsNote === 'string' && referralIdrConfig.termsNote.trim()
+          ? referralIdrConfig.termsNote.trim().slice(0, 300)
+          : baseRef.termsNote,
+        updatedAt: nowTs
+      };
+      markSectionUpdated('referralIdrConfig', nowTs);
     }
     if (tokenCreationFees && typeof tokenCreationFees === 'object') {
       serverConfig.tokenCreationFees = { ...serverConfig.tokenCreationFees, ...tokenCreationFees };
@@ -16607,7 +16741,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/admin/referral-idr/config', requireAdminAuth, (req, res) => {
+  app.post('/api/admin/referral-idr/config', requireAdminAuth, async (req, res) => {
     try {
       const incoming = req.body?.config || req.body || {};
       const nextCfg = normalizeServerReferralIdrConfig({
@@ -16618,9 +16752,11 @@ async function startServer() {
       serverSectionTimestamps.referralIdrConfig = nextCfg.updatedAt;
       serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, nextCfg.updatedAt);
       saveDatabase(true, true);
+      await flushCloudSaveNow(3000);
       return res.json({ success: true, config: nextCfg });
     } catch (err: any) {
-      return res.status(500).json({ success: false, error: err?.message || 'Failed to save referral config' });
+      const msg = err?.message || 'Failed to save referral config';
+      return res.status(500).json({ success: false, error: msg, message: msg });
     }
   });
 

@@ -127,8 +127,8 @@ async function requestReferralApi(
         data = null;
       }
 
-      // If non-JSON (e.g., HTML SPA fallback) or explicit missing route 404, try next origin
-      if (data === null && hasNext) {
+      // If non-JSON (e.g., HTML SPA fallback), cross-origin 403, or explicit missing route 404, try next origin
+      if ((data === null || (hasNext && res.status === 403)) && hasNext) {
         continue;
       }
       if (isMissingEndpointResponse(res.status, data)) {
@@ -166,6 +166,16 @@ async function requestReferralApi(
   }
 
   return lastResult;
+}
+
+function extractReferralApiError(
+  res: { status: number; data: any; usedBase?: string },
+  fallback: string
+): string {
+  const serverMsg = String(res?.data?.error || res?.data?.message || '').trim();
+  if (serverMsg) return serverMsg;
+  if (res?.status > 0) return `${fallback} (HTTP ${res.status})`;
+  return fallback;
 }
 
 function formatMissingEndpointError(usedBase: string): string {
@@ -261,7 +271,7 @@ export async function registerReferralCodeOnServer(
     return { success: false, error: formatMissingEndpointError(res.usedBase) };
   }
   if (!res.ok || !res.data?.success) {
-    return { success: false, error: res.data?.error || 'Failed to register referral code' };
+    return { success: false, error: extractReferralApiError(res, 'Failed to register referral code') };
   }
   return { success: true, code: res.data.code };
 }
@@ -289,7 +299,7 @@ export async function claimReferralInviteOnServer(
     return {
       success: false,
       alreadyBound: Boolean(res.data?.alreadyBound),
-      error: res.data?.error || 'Failed to apply referral code'
+      error: extractReferralApiError(res, 'Failed to apply referral code')
     };
   }
   if (typeof window !== 'undefined') {
@@ -330,7 +340,7 @@ export async function requestReferralIdrWithdraw(
     return { success: false, error: formatMissingEndpointError(res.usedBase) };
   }
   if (!res.ok || !res.data?.success) {
-    return { success: false, error: res.data?.error || 'Penarikan komisi IDR gagal' };
+    return { success: false, error: extractReferralApiError(res, 'Penarikan komisi IDR gagal') };
   }
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(REFERRAL_IDR_UPDATED_EVENT));
@@ -376,7 +386,7 @@ export async function saveAdminReferralIdrConfig(
   if (res.offline) return { success: false, error: 'Server tidak terjangkau' };
   if (res.missingEverywhere) return { success: false, error: formatMissingEndpointError(res.usedBase) };
   if (!res.ok || !res.data?.success) {
-    return { success: false, error: res.data?.error || 'Gagal menyimpan konfigurasi referral IDR' };
+    return { success: false, error: extractReferralApiError(res, 'Gagal menyimpan konfigurasi referral IDR') };
   }
   return { success: true, config: normalizeReferralIdrConfig(res.data.config) };
 }
@@ -398,7 +408,7 @@ export async function actOnReferralIdrWithdrawal(
   if (res.offline) return { success: false, error: 'Server tidak terjangkau' };
   if (res.missingEverywhere) return { success: false, error: formatMissingEndpointError(res.usedBase) };
   if (!res.ok || !res.data?.success) {
-    return { success: false, error: res.data?.error || 'Gagal memproses permintaan tarik komisi' };
+    return { success: false, error: extractReferralApiError(res, 'Gagal memproses permintaan tarik komisi') };
   }
   return { success: true, record: res.data.record };
 }

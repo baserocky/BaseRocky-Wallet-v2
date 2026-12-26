@@ -3152,6 +3152,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
       // 1. Server authoritative registered wallets directory (with same-origin & /api/balances fallback)
       let loadedFromServer = false;
+      let regFailNote = '';
       const regUrls: string[] = [`/api/admin/registered-wallets?_t=${Date.now()}`];
       if (getConfiguredBackendUrl() && typeof window !== 'undefined' && window.location?.origin) {
         regUrls.push(`${window.location.origin}/api/admin/registered-wallets?_t=${Date.now()}`);
@@ -3198,9 +3199,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
               });
               break;
             }
+            regFailNote = data?.error || data?.message || 'Respon tidak valid';
+          } else {
+            const errBody = await res.json().catch(() => null);
+            regFailNote = errBody?.error || errBody?.message || `HTTP ${res.status}`;
           }
-        } catch {
-          // try next url
+        } catch (err: any) {
+          regFailNote = err?.message || 'Network error';
         }
       }
 
@@ -3217,7 +3222,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
               if (fbData?.success) {
                 loadedFromServer = true;
                 ingestRawBalanceMaps(fbData.balances, fbData.offChainIdr, fbData.balanceMeta, 'Server');
-                statusParts.push('Server (Saldo)');
+                statusParts.push(regFailNote ? `Server (Saldo · reg: ${regFailNote})` : 'Server (Saldo)');
                 break;
               }
             }
@@ -5166,8 +5171,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
             nextEpoch = Number(data.balanceResetEpoch || (mode === 'all' ? nowTs : 0));
             break;
           } else {
-            serverNote = data?.error || `HTTP ${res.status}`;
-            if (res.status !== 404) break;
+            serverNote = data?.error || data?.message || `HTTP ${res.status}`;
+            if (res.status !== 404 && res.status !== 403) break;
           }
         } catch (e: any) {
           serverNote = e?.message || 'Server tidak terjangkau';
@@ -5301,6 +5306,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
               if (fbRes.ok && fbData?.success) {
                 serverPurged = true;
                 break;
+              } else if (!serverNote) {
+                serverNote = fbData?.error || fbData?.message || `HTTP ${fbRes.status}`;
               }
             } catch {}
           }

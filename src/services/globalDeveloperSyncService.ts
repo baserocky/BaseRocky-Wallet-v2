@@ -132,6 +132,7 @@ const PUBLIC_DEV_CONTROL_PRIORITY_KEYS = [
   'loanConfig',
   'supportConfig',
   'aiGuardianConfig',
+  'referralIdrConfig',
   'deletedFuturesPairSymbols',
   'lastUpdatedBy'
 ];
@@ -446,6 +447,7 @@ export interface GlobalDeveloperControlPayload {
   kenoConfig?: KenoConfig;
   userRtpOverrides?: Record<string, UserGameRtpOverride>;
   aiGuardianConfig?: any;
+  referralIdrConfig?: any;
   updatedAt?: number;
   lastUpdatedBy?: string;
 }
@@ -2461,6 +2463,7 @@ export const broadcastDeveloperControlGlobally = async (
   if (payload.supportConfig) sectionTimestamps.supportConfig = nowTs;
   if (payload.supportTickets) sectionTimestamps.supportTickets = nowTs;
   if (payload.aiGuardianConfig) sectionTimestamps.aiGuardianConfig = nowTs;
+  if (payload.referralIdrConfig) sectionTimestamps.referralIdrConfig = nowTs;
   if (typeof payload.hideDeveloperMode === 'boolean') sectionTimestamps.coreConfig = nowTs;
 
   const fullPayload = stripUndefinedDeep({
@@ -2930,7 +2933,8 @@ export const broadcastDeveloperControlGlobally = async (
           writeTasks.length > 0 ||
           typeof publicMainPayload.hideDeveloperMode === 'boolean' ||
           Boolean(publicMainPayload.activeCampaignId) ||
-          Boolean(publicMainPayload.aiGuardianConfig)
+          Boolean(publicMainPayload.aiGuardianConfig) ||
+          Boolean(publicMainPayload.referralIdrConfig)
         ) {
           writeTasks.push({
             key: '__main__',

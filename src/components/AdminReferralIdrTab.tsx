@@ -19,6 +19,8 @@ import {
   formatIdrShort,
   saveAdminReferralIdrConfig
 } from '../services/referralIdrService';
+import { globalDeveloperSyncService } from '../services/globalDeveloperSyncService';
+import { isCloudGlobalWriteReady } from '../services/adminFirestoreAtomicService';
 
 interface AdminReferralIdrTabProps {
   showToast: (toast: { type: 'success' | 'error' | 'info' | 'warning'; title: string; message?: string }) => void;
@@ -51,18 +53,47 @@ export const AdminReferralIdrTab: React.FC<AdminReferralIdrTabProps> = ({ showTo
   const handleSave = async () => {
     setIsSaving(true);
     try {
-      const res = await saveAdminReferralIdrConfig(config);
-      if (!res.success || !res.config) {
-        showToast({ type: 'error', title: 'Gagal Menyimpan', message: res.error || 'Terjadi kesalahan.' });
+      const nextDraft: ReferralIdrConfig = {
+        ...config,
+        updatedAt: Date.now()
+      };
+      const res = await saveAdminReferralIdrConfig(nextDraft);
+      const canCloudWrite = isCloudGlobalWriteReady();
+
+      if (res.success && res.config) {
+        setConfig(res.config);
+        try {
+          await globalDeveloperSyncService.broadcastUpdate({ referralIdrConfig: res.config });
+        } catch {
+          // server save already succeeded
+        }
+        showToast({
+          type: 'success',
+          title: 'Pengaturan Referral IDR Disimpan',
+          message: `Komisi per teman: ${formatIdrShort(res.config.commissionPerInviteIdr)}`
+        });
+        await loadData();
         return;
       }
-      setConfig(res.config);
+
+      if (canCloudWrite) {
+        const cloudRes = await globalDeveloperSyncService.broadcastUpdate({ referralIdrConfig: nextDraft });
+        if (cloudRes?.firestoreOk) {
+          setConfig(nextDraft);
+          showToast({
+            type: 'warning',
+            title: 'Disimpan di Cloud Firestore Saja',
+            message: `Cloud Global tersimpan, namun Server menolak: ${res.error || 'Gagal menghubungi server'}`
+          });
+          return;
+        }
+      }
+
       showToast({
-        type: 'success',
-        title: 'Pengaturan Referral IDR Disimpan',
-        message: `Komisi per teman: ${formatIdrShort(res.config.commissionPerInviteIdr)}`
+        type: 'error',
+        title: 'Gagal Menyimpan',
+        message: res.error || 'Terjadi kesalahan saat menyimpan konfigurasi referral IDR.'
       });
-      await loadData();
     } finally {
       setIsSaving(false);
     }

@@ -68,6 +68,7 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
   // Edit personal referral code modal state
   const [isEditingCode, setIsEditingCode] = useState(false);
   const [newCustomCode, setNewCustomCode] = useState(referralProfile?.referralCode || 'ROCKY888');
+  const [customCodeError, setCustomCodeError] = useState<string | null>(null);
 
   // Sub-modals
   const [isPosterOpen, setIsPosterOpen] = useState(false);
@@ -76,12 +77,33 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
 
   const currentCode = idrSummary?.referralCode || referralProfile?.referralCode || 'ROCKY888';
 
+  // Reset transient state cleanly when switching wallets so previous wallet's code/errors never leak
+  useEffect(() => {
+    setIdrSummary(null);
+    setBindError(null);
+    setBindSuccess(null);
+    setInputBindCode('');
+    setIsEditingCode(false);
+    setCustomCodeError(null);
+    setNewCustomCode(referralProfile?.referralCode || '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [walletAddress]);
+
   const syncIdrSummary = useCallback(async () => {
     if (!walletAddress) return;
-    await registerReferralCodeOnServer(walletAddress, referralProfile?.referralCode || currentCode).catch(() => {});
-    const data = await fetchReferralIdrSummary(walletAddress, referralProfile?.referralCode || currentCode);
-    if (data) setIdrSummary(data);
-  }, [walletAddress, referralProfile?.referralCode, currentCode]);
+    // Fetch authoritative server profile for THIS wallet first (do NOT push stale code from another wallet)
+    const data = await fetchReferralIdrSummary(walletAddress);
+    if (data) {
+      setIdrSummary(data);
+      if (data.referralCode) {
+        setNewCustomCode(data.referralCode);
+        if (referralProfile?.referralCode !== data.referralCode) {
+          updateReferralCode(data.referralCode);
+        }
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [walletAddress]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -165,16 +187,22 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
   };
 
   const handleSaveCustomCode = async () => {
-    const clean = newCustomCode.trim().toUpperCase();
-    if (!clean) return;
+    const clean = newCustomCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+    if (clean.length < 3) {
+      setCustomCodeError(isId ? 'Kode referral minimal 3 karakter.' : 'Referral code must be at least 3 characters.');
+      return;
+    }
+    setCustomCodeError(null);
     if (walletAddress) {
       const reg = await registerReferralCodeOnServer(walletAddress, clean);
-      if (!reg.success && reg.error) {
-        setBindError(reg.error);
+      if (!reg.success) {
+        setCustomCodeError(reg.error || (isId ? 'Gagal menyimpan kode referral.' : 'Failed to save referral code.'));
+        return;
       }
     }
     updateReferralCode(clean);
     setIsEditingCode(false);
+    setCustomCodeError(null);
     confetti({ particleCount: 30, spread: 50 });
     syncIdrSummary();
   };
@@ -234,37 +262,41 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
               <div className="absolute top-0 right-0 w-44 h-44 bg-cyan-500/15 rounded-full blur-3xl pointer-events-none" />
               <div className="absolute bottom-0 left-0 w-36 h-36 bg-blue-600/15 rounded-full blur-2xl pointer-events-none" />
 
-              {/* Floating Animated Reward Bubbles */}
-              <div className="flex justify-center items-center py-2 relative">
+              {/* Non-overlapping Reward Badges + Center Icon Row */}
+              <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 py-2 relative">
+                {/* Left Reward Badge */}
+                <motion.div
+                  animate={{ y: [-2, 2, -2] }}
+                  transition={{ repeat: Infinity, duration: 3, ease: 'easeInOut' }}
+                  className="justify-self-end px-2.5 py-1.5 rounded-2xl bg-gray-900/90 border border-emerald-500/40 shadow-lg flex items-center gap-1.5 backdrop-blur-sm max-w-full"
+                >
+                  <div className="w-4 h-4 shrink-0 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center text-[9px] font-bold">
+                    $
+                  </div>
+                  <div className="min-w-0 leading-tight">
+                    <span className="text-[11px] font-black text-emerald-400 block whitespace-nowrap">+{formatIdrShort(commissionPerInviteIdr)}</span>
+                    <span className="text-[9px] text-gray-400 block">{isId ? '/ Teman' : '/ Friend'}</span>
+                  </div>
+                </motion.div>
+
                 {/* Center Mascot Badge */}
-                <div className="relative z-10 w-16 h-16 rounded-2xl bg-gradient-to-br from-cyan-400 to-blue-600 p-0.5 shadow-xl shadow-cyan-500/30 flex items-center justify-center">
+                <div className="relative z-10 w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-br from-cyan-400 to-blue-600 p-0.5 shadow-xl shadow-cyan-500/30 flex items-center justify-center shrink-0">
                   <div className="w-full h-full bg-gray-950 rounded-[14px] overflow-hidden flex items-center justify-center">
                     <img src="/baserocky.png" alt="BaseRocky" className="w-full h-full object-cover" />
                   </div>
                 </div>
 
-                {/* Left Floating Bubble */}
+                {/* Right Rebate Badge */}
                 <motion.div
-                  animate={{ y: [-4, 4, -4] }}
-                  transition={{ repeat: Infinity, duration: 3, ease: 'easeInOut' }}
-                  className="absolute left-4 top-1 px-3 py-1.5 rounded-2xl bg-gray-900/90 border border-emerald-500/40 shadow-lg flex items-center gap-1.5 backdrop-blur-sm"
-                >
-                  <div className="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center text-[10px] font-bold">
-                    $
-                  </div>
-                  <span className="text-xs font-black text-emerald-400">+{formatIdrShort(commissionPerInviteIdr)}</span>
-                  <span className="text-[9px] text-gray-400">{isId ? '/ Teman' : '/ Friend'}</span>
-                </motion.div>
-
-                {/* Right Floating Bubble */}
-                <motion.div
-                  animate={{ y: [4, -4, 4] }}
+                  animate={{ y: [2, -2, 2] }}
                   transition={{ repeat: Infinity, duration: 3.5, ease: 'easeInOut' }}
-                  className="absolute right-4 top-1 px-3 py-1.5 rounded-2xl bg-gray-900/90 border border-cyan-500/40 shadow-lg flex items-center gap-1.5 backdrop-blur-sm"
+                  className="justify-self-start px-2.5 py-1.5 rounded-2xl bg-gray-900/90 border border-cyan-500/40 shadow-lg flex items-center gap-1.5 backdrop-blur-sm max-w-full"
                 >
-                  <Zap className="w-3.5 h-3.5 text-cyan-400" />
-                  <span className="text-xs font-black text-cyan-300">{isId ? 'Rabat 60%' : '60% Rebate'}</span>
-                  <span className="text-[9px] text-gray-400">Live</span>
+                  <Zap className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
+                  <div className="min-w-0 leading-tight">
+                    <span className="text-[11px] font-black text-cyan-300 block whitespace-nowrap">{isId ? 'Rabat 60%' : '60% Rebate'}</span>
+                    <span className="text-[9px] text-gray-400 block">Live</span>
+                  </div>
                 </motion.div>
               </div>
 
@@ -529,13 +561,23 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
                   type="text"
                   maxLength={12}
                   value={newCustomCode}
-                  onChange={e => setNewCustomCode(e.target.value.toUpperCase())}
-                  className="w-full px-3 py-2 rounded-xl bg-black border border-gray-700 text-white font-mono text-sm uppercase focus:border-cyan-500 focus:outline-none mb-3"
+                  onChange={e => {
+                    setNewCustomCode(e.target.value.toUpperCase());
+                    setCustomCodeError(null);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl bg-black border border-gray-700 text-white font-mono text-sm uppercase focus:border-cyan-500 focus:outline-none mb-2"
                 />
 
-                <div className="flex items-center gap-2">
+                {customCodeError && (
+                  <p className="text-[11px] text-rose-400 mb-3">{customCodeError}</p>
+                )}
+
+                <div className="flex items-center gap-2 mt-1">
                   <button
-                    onClick={() => setIsEditingCode(false)}
+                    onClick={() => {
+                      setIsEditingCode(false);
+                      setCustomCodeError(null);
+                    }}
                     className="flex-1 py-2 rounded-xl bg-gray-800 text-gray-300 text-xs font-semibold hover:bg-gray-700"
                   >
                     {isId ? 'Batal' : 'Cancel'}

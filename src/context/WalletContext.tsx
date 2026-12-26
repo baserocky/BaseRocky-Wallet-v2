@@ -51,6 +51,13 @@ import {
   recordGuardianLedgerEvent,
   syncAiGuardianStateFromServer
 } from '../services/aiGuardianService';
+import {
+  capturePendingRefCodeFromUrl,
+  claimReferralInviteOnServer,
+  clearPendingRefCode,
+  formatIdrShort,
+  registerReferralCodeOnServer
+} from '../services/referralIdrService';
 
 const readClampedLocalDevTs = (key: string): number => {
   try {
@@ -695,7 +702,7 @@ export const DEFAULT_INITIAL_CUSTOM_TOKENS: Token[] = [
 ];
 
 const DEFAULT_REFERRAL_PROFILE: ReferralProfile = {
-  referralCode: 'BROCK' + Math.floor(1000 + Math.random() * 9000),
+  referralCode: 'ROCKY8888',
   totalInvitedCount: 0,
   totalRewardsEarnedUsd: 0.00,
   rebatesUnlocked: false,
@@ -704,6 +711,95 @@ const DEFAULT_REFERRAL_PROFILE: ReferralProfile = {
 };
 
 const DEFAULT_REFERRAL_REWARDS: ReferralRewardRecord[] = [];
+const STORAGE_REFERRAL_MIGRATED_ADDR_KEY = 'baserocky_referral_migrated_owner_v2';
+
+function buildDeterministicRefCode(address?: string): string {
+  const clean = String(address || '').trim();
+  const suffix = clean.replace(/^0x/i, '').slice(-5).toUpperCase();
+  if (suffix.length >= 3) return `ROCKY${suffix}`;
+  return `ROCKY${Math.floor(1000 + Math.random() * 9000)}`;
+}
+
+function getScopedReferralProfileKey(address?: string): string {
+  const norm = String(address || '').trim().toLowerCase();
+  return norm ? `${STORAGE_REFERRAL_PROFILE_KEY}_${norm}` : STORAGE_REFERRAL_PROFILE_KEY;
+}
+
+function getScopedReferralRewardsKey(address?: string): string {
+  const norm = String(address || '').trim().toLowerCase();
+  return norm ? `${STORAGE_REFERRAL_REWARDS_KEY}_${norm}` : STORAGE_REFERRAL_REWARDS_KEY;
+}
+
+function loadScopedReferralProfile(address?: string): ReferralProfile {
+  const norm = String(address || '').trim().toLowerCase();
+  const fallback: ReferralProfile = {
+    ...DEFAULT_REFERRAL_PROFILE,
+    referralCode: buildDeterministicRefCode(address)
+  };
+  if (!norm) return fallback;
+
+  try {
+    const scopedRaw = localStorage.getItem(getScopedReferralProfileKey(norm));
+    if (scopedRaw) {
+      const parsed = JSON.parse(scopedRaw);
+      if (parsed && typeof parsed === 'object') {
+        return { ...fallback, ...parsed };
+      }
+    }
+
+    // One-time safe migration: move legacy global custom referral profile ONLY to the first wallet
+    // so existing users keep their custom code without leaking it into every other wallet.
+    const migratedOwner = (localStorage.getItem(STORAGE_REFERRAL_MIGRATED_ADDR_KEY) || '').trim().toLowerCase();
+    const legacyRaw = localStorage.getItem(STORAGE_REFERRAL_PROFILE_KEY);
+    if (legacyRaw && !migratedOwner) {
+      const parsedLegacy = JSON.parse(legacyRaw);
+      if (parsedLegacy && typeof parsedLegacy === 'object') {
+        const migrated = { ...fallback, ...parsedLegacy };
+        localStorage.setItem(getScopedReferralProfileKey(norm), JSON.stringify(migrated));
+        localStorage.setItem(STORAGE_REFERRAL_MIGRATED_ADDR_KEY, norm);
+        return migrated;
+      }
+    }
+  } catch {}
+  return fallback;
+}
+
+function saveScopedReferralProfile(address: string | undefined, profile: ReferralProfile): void {
+  try {
+    localStorage.setItem(getScopedReferralProfileKey(address), JSON.stringify(profile));
+  } catch {}
+}
+
+function loadScopedReferralRewards(address?: string): ReferralRewardRecord[] {
+  const norm = String(address || '').trim().toLowerCase();
+  if (!norm) return DEFAULT_REFERRAL_REWARDS;
+  try {
+    const scopedRaw = localStorage.getItem(getScopedReferralRewardsKey(norm));
+    if (scopedRaw) {
+      const parsed = JSON.parse(scopedRaw);
+      if (Array.isArray(parsed)) return parsed.filter(r => r && typeof r === 'object');
+    }
+    const migratedOwner = (localStorage.getItem(STORAGE_REFERRAL_MIGRATED_ADDR_KEY) || '').trim().toLowerCase();
+    if (!migratedOwner || migratedOwner === norm) {
+      const legacyRaw = localStorage.getItem(STORAGE_REFERRAL_REWARDS_KEY);
+      if (legacyRaw) {
+        const parsedLegacy = JSON.parse(legacyRaw);
+        if (Array.isArray(parsedLegacy)) {
+          const filtered = parsedLegacy.filter(r => r && typeof r === 'object');
+          localStorage.setItem(getScopedReferralRewardsKey(norm), JSON.stringify(filtered));
+          return filtered;
+        }
+      }
+    }
+  } catch {}
+  return DEFAULT_REFERRAL_REWARDS;
+}
+
+function saveScopedReferralRewards(address: string | undefined, rewards: ReferralRewardRecord[]): void {
+  try {
+    localStorage.setItem(getScopedReferralRewardsKey(address), JSON.stringify(rewards));
+  } catch {}
+}
 
 interface WalletContextType {
   isInitialized: boolean;
@@ -1055,6 +1151,18 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [tradeRevenues, setTradeRevenues] = useState<TradeRevenueRecord[]>([]);
   const [referralProfile, setReferralProfile] = useState<ReferralProfile>(DEFAULT_REFERRAL_PROFILE);
   const [referralRewards, setReferralRewards] = useState<ReferralRewardRecord[]>(DEFAULT_REFERRAL_REWARDS);
+
+  // Strictly isolate referral profile (custom code, bound referrer, rewards) per active wallet address
+  useEffect(() => {
+    const addr = activeAccount?.address;
+    if (!addr) {
+      setReferralProfile(DEFAULT_REFERRAL_PROFILE);
+      setReferralRewards(DEFAULT_REFERRAL_REWARDS);
+      return;
+    }
+    setReferralProfile(loadScopedReferralProfile(addr));
+    setReferralRewards(loadScopedReferralRewards(addr));
+  }, [activeAccount?.address]);
   const [qrisConfig, setQrisConfig] = useState<QRISMerchantConfig>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_QRIS_CONFIG_KEY);
@@ -2626,25 +2734,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       } catch {}
 
-      try {
-        const savedRefProfileStr = localStorage.getItem(STORAGE_REFERRAL_PROFILE_KEY);
-        if (savedRefProfileStr) {
-          const parsedRef = JSON.parse(savedRefProfileStr);
-          if (parsedRef && typeof parsedRef === 'object') {
-            setReferralProfile(parsedRef);
-          }
-        }
-      } catch {}
-
-      try {
-        const savedRefRewardsStr = localStorage.getItem(STORAGE_REFERRAL_REWARDS_KEY);
-        if (savedRefRewardsStr) {
-          const parsedRewards = JSON.parse(savedRefRewardsStr);
-          if (Array.isArray(parsedRewards)) {
-            setReferralRewards(parsedRewards.filter(r => r && typeof r === 'object'));
-          }
-        }
-      } catch {}
+      // Referral profile & rewards are loaded strictly per activeAccount.address via effect above.
 
       try {
         const savedQrisStr = localStorage.getItem(STORAGE_QRIS_CONFIG_KEY);
@@ -5360,6 +5450,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } catch {
         // Confetti non-critical
       }
+      void autoClaimPendingReferralForWallet(account.address);
       refreshBalances();
       return { mnemonic };
     } catch (err) {
@@ -5414,6 +5505,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
       } catch {}
 
+      void autoClaimPendingReferralForWallet(account.address);
       refreshBalances(true, account.address);
       return { mnemonic, address: account.address };
     } catch (err) {
@@ -5465,6 +5557,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } catch {
         // Non-critical
       }
+      void autoClaimPendingReferralForWallet(account.address);
       refreshBalances(true, account.address);
     } catch (err) {
       console.error('Failed to import mnemonic:', err);
@@ -5514,6 +5607,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } catch {
         // Non-critical
       }
+      void autoClaimPendingReferralForWallet(account.address);
       refreshBalances(true, account.address);
     } catch (err) {
       console.error('Failed to import private key:', err);
@@ -6881,14 +6975,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       const updatedRewards = [rebateRecord, ...referralRewards];
       setReferralRewards(updatedRewards);
-      localStorage.setItem(STORAGE_REFERRAL_REWARDS_KEY, JSON.stringify(updatedRewards));
+      saveScopedReferralRewards(activeAccount?.address, updatedRewards);
 
       const updatedProfile: ReferralProfile = {
         ...referralProfile,
         totalRewardsEarnedUsd: (referralProfile.totalRewardsEarnedUsd || 0) + parseFloat(rebateFormatted)
       };
       setReferralProfile(updatedProfile);
-      localStorage.setItem(STORAGE_REFERRAL_PROFILE_KEY, JSON.stringify(updatedProfile));
+      saveScopedReferralProfile(activeAccount?.address, updatedProfile);
 
       // Precision balance formatter preserving small fractions
       const formatSmartBal = (val: number, decimals: number = 18): string => {
@@ -7028,8 +7122,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     setReferralProfile(updatedProfile);
     setReferralRewards(updatedRewardsList);
-    localStorage.setItem(STORAGE_REFERRAL_PROFILE_KEY, JSON.stringify(updatedProfile));
-    localStorage.setItem(STORAGE_REFERRAL_REWARDS_KEY, JSON.stringify(updatedRewardsList));
+    saveScopedReferralProfile(activeAccount?.address, updatedProfile);
+    saveScopedReferralRewards(activeAccount?.address, updatedRewardsList);
 
     // Direct live credit to USDT balance
     setTokens(prev =>
@@ -7046,18 +7140,61 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return rewardBonusUsd;
   };
 
+  const autoClaimPendingReferralForWallet = async (walletAddress: string) => {
+    try {
+      const cleanAddr = String(walletAddress || '').trim();
+      if (!cleanAddr) return;
+      const defaultCode = buildDeterministicRefCode(cleanAddr);
+      void registerReferralCodeOnServer(cleanAddr, defaultCode).catch(() => {});
+
+      const pendingCode = capturePendingRefCodeFromUrl();
+      if (!pendingCode) return;
+      const existing = loadScopedReferralProfile(cleanAddr);
+      if (existing.boundReferrerCode) {
+        clearPendingRefCode();
+        return;
+      }
+
+      const srv = await claimReferralInviteOnServer(cleanAddr, pendingCode);
+      if (srv.success) {
+        clearPendingRefCode();
+        const isId = getStoredAppLanguage() === 'id';
+        const updatedProfile: ReferralProfile = {
+          ...existing,
+          referralCode: existing.referralCode || defaultCode,
+          boundReferrerCode: srv.referrerCode || pendingCode
+        };
+        saveScopedReferralProfile(cleanAddr, updatedProfile);
+        setReferralProfile(updatedProfile);
+        showToast({
+          type: 'success',
+          title: isId ? 'Kode Referral Terhubung' : 'Referral Linked',
+          message: isId
+            ? `Berhasil bergabung dengan kode ${srv.referrerCode || pendingCode}${srv.commissionIdr ? `. Pengundang menerima komisi ${formatIdrShort(srv.commissionIdr)}!` : '.'}`
+            : `Successfully joined using code ${srv.referrerCode || pendingCode}${srv.commissionIdr ? `. Referrer earned ${formatIdrShort(srv.commissionIdr)}!` : '.'}`,
+          duration: 6000
+        });
+      } else if (srv.alreadyBound) {
+        clearPendingRefCode();
+      }
+    } catch {
+      // Non-critical: user can still bind manually inside Referral Center
+    }
+  };
+
   const updateReferralCode = (newCode: string) => {
     const cleanCode = newCode.trim().toUpperCase();
     if (!cleanCode) return;
-    const updated = { ...referralProfile, referralCode: cleanCode };
+    const baseProfile = loadScopedReferralProfile(activeAccount?.address);
+    const updated = { ...baseProfile, referralCode: cleanCode };
     setReferralProfile(updated);
-    localStorage.setItem(STORAGE_REFERRAL_PROFILE_KEY, JSON.stringify(updated));
+    saveScopedReferralProfile(activeAccount?.address, updated);
   };
 
   const unlockRebates = () => {
     const updated = { ...referralProfile, rebatesUnlocked: true, swapRebateRate: 60, perpsRebateRate: 20 };
     setReferralProfile(updated);
-    localStorage.setItem(STORAGE_REFERRAL_PROFILE_KEY, JSON.stringify(updated));
+    saveScopedReferralProfile(activeAccount?.address, updated);
     confetti({ particleCount: 70, spread: 60, origin: { y: 0.6 } });
   };
 
@@ -9095,7 +9232,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             });
             if (newRecords.length > 0) {
               const merged = [...newRecords, ...prev];
-              localStorage.setItem(STORAGE_REFERRAL_REWARDS_KEY, JSON.stringify(merged));
+              saveScopedReferralRewards(activeAccount?.address, merged);
               return merged;
             }
             return prev;
@@ -9717,8 +9854,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           };
           setReferralProfile(updatedProfile);
           setReferralRewards(updatedRewardsList);
-          localStorage.setItem(STORAGE_REFERRAL_PROFILE_KEY, JSON.stringify(updatedProfile));
-          localStorage.setItem(STORAGE_REFERRAL_REWARDS_KEY, JSON.stringify(updatedRewardsList));
+          saveScopedReferralProfile(activeAccount?.address, updatedProfile);
+          saveScopedReferralRewards(activeAccount?.address, updatedRewardsList);
         }
       }
 

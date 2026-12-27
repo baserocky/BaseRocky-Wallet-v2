@@ -1092,6 +1092,9 @@ interface WalletContextType {
     cloudCount: number;
     isAdminAuthorized: boolean | null;
     warning: string | null;
+    syncedIds: string[];
+    unsyncedIds: string[];
+    backendOrigin: string;
   };
   fetchServerLoanData: (forAdmin?: boolean, explicitAddress?: string) => Promise<void>;
   updateLoanConfig: (newConfig: Partial<LoanGlobalConfig>) => Promise<void>;
@@ -1313,12 +1316,18 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     cloudCount: number;
     isAdminAuthorized: boolean | null;
     warning: string | null;
+    syncedIds: string[];
+    unsyncedIds: string[];
+    backendOrigin: string;
   }>({
     lastSyncedAt: 0,
     serverCount: 0,
     cloudCount: 0,
     isAdminAuthorized: null,
-    warning: null
+    warning: null,
+    syncedIds: [],
+    unsyncedIds: [],
+    backendOrigin: ''
   });
   const loanConfigRef = useRef<LoanGlobalConfig>(loanConfig);
   loanConfigRef.current = loanConfig;
@@ -13091,10 +13100,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             applyIncomingLoanConfig(effectiveData.loanConfig);
           }
           if (Array.isArray(effectiveData.positions)) {
-            serverPositions = effectiveData.positions;
+            serverPositions = effectiveData.positions.map((p: any) => ({ ...p, serverSynced: true }));
             setLoanPositions(prev => {
               const keptPrev = serverDeletedSet.size > 0 ? prev.filter(p => !serverDeletedSet.has(p.id)) : prev;
-              const merged = mergeLoanPositions(effectiveData.positions, keptPrev);
+              const merged = mergeLoanPositions(serverPositions, keptPrev);
               saveLocalLoanPositions(merged);
               return merged;
             });
@@ -13149,10 +13158,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               batchSynced = true;
               if (Array.isArray(syncData.positions)) {
                 const delSet = new Set<string>(Array.isArray(syncData.deletedIds) ? syncData.deletedIds : []);
-                serverPositions = syncData.positions;
+                serverPositions = syncData.positions.map((p: any) => ({ ...p, serverSynced: true }));
                 setLoanPositions(prev => {
                   const keptPrev = delSet.size > 0 ? prev.filter(p => !delSet.has(p.id)) : prev;
-                  const merged = mergeLoanPositions(syncData.positions, keptPrev);
+                  const merged = mergeLoanPositions(serverPositions, keptPrev);
                   saveLocalLoanPositions(merged);
                   return merged;
                 });
@@ -13184,8 +13193,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 if (bRes.ok && bData?.success) {
                   itemOk = true;
                   if (bData.position) {
+                    const syncedItem = { ...bData.position, serverSynced: true };
+                    serverPositions = mergeLoanPositions([syncedItem], serverPositions);
                     setLoanPositions(prev => {
-                      const merged = mergeLoanPositions([bData.position], prev);
+                      const merged = mergeLoanPositions([syncedItem], prev);
                       saveLocalLoanPositions(merged);
                       return merged;
                     });
@@ -13351,6 +13362,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const cl = cloudById.get(cp.id);
             if (!cl) return true;
             if (cl.status !== cp.status) return true;
+            if ((Number(cp.updatedAt) || 0) > (Number(cl.updatedAt) || 0) + 1000) return true;
+            if ((Number(cp.rejectedAt) || 0) !== (Number(cl.rejectedAt) || 0)) return true;
+            if ((Number(cp.liquidatedAt) || 0) !== (Number(cl.liquidatedAt) || 0)) return true;
+            if ((Number(cp.approvedAt) || 0) !== (Number(cl.approvedAt) || 0)) return true;
+            if ((Number(cp.collateralAmount) || 0) > (Number(cl.collateralAmount) || 0) + 1e-6) return true;
             if ((Number(cp.totalRepaidAmount) || 0) > (Number(cl.totalRepaidAmount) || 0) + 0.01) return true;
             return false;
           });
@@ -13376,12 +13392,29 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         : 'Server pinjaman belum merespons — data sementara tersimpan lokal.';
     }
 
+    const syncedIdList = serverPositions.map(p => p?.id).filter(Boolean) as string[];
+    const syncedIdSet = new Set(syncedIdList);
+    const localSnapshot = mergeLoanPositions(loanPositionsRef.current || [], loadLocalLoanPositions());
+    const unsyncedIdList = localSnapshot
+      .filter((p) => {
+        if (!p?.id || serverDeletedSet.has(p.id)) return false;
+        if (!forAdmin && lookupLowerSet.size > 0) {
+          const pAddr = (p.userAddress || '').trim().toLowerCase();
+          if (!lookupLowerSet.has(pAddr)) return false;
+        }
+        return !syncedIdSet.has(p.id);
+      })
+      .map(p => p.id);
+
     setLoanSyncStatus({
       lastSyncedAt: Date.now(),
       serverCount: serverPositions.length,
       cloudCount,
       isAdminAuthorized: serverAdminFlag,
-      warning
+      warning,
+      syncedIds: syncedIdList,
+      unsyncedIds: unsyncedIdList,
+      backendOrigin: workingBase || getActiveBackendOriginLabel()
     });
   }, [activeAccount?.address, web3Connection?.address]);
 
@@ -13796,6 +13829,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
 
     let syncedToServer = false;
+    let lastBorrowErr = '';
     {
       const configuredBase = (getConfiguredBackendUrl() || '').replace(/\/+$/, '');
       const borrowUrls: string[] = [];
@@ -13813,23 +13847,31 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             body: JSON.stringify({ position: newLoan })
           });
           const bCt = (res.headers.get('content-type') || '').toLowerCase();
-          if (bCt.includes('text/html')) continue;
+          if (bCt.includes('text/html')) {
+            lastBorrowErr = `HTTP ${res.status} (HTML)`;
+            continue;
+          }
           const data = await res.json().catch(() => null);
           if (res.ok && data?.success) {
             syncedToServer = true;
             if (data?.position) Object.assign(newLoan, data.position);
             break;
           }
-        } catch {}
+          lastBorrowErr = `HTTP ${res.status}: ${data?.message || data?.error || 'gagal'}`;
+        } catch (err: any) {
+          lastBorrowErr = err?.message || 'network error';
+        }
       }
     }
+    newLoan.serverSynced = syncedToServer;
+    newLoan.updatedAt = now;
     if (!syncedToServer) {
       showToast({
         type: 'warning',
         title: isIdLoanO ? 'Tersimpan Lokal Sementara' : 'Saved Locally Only',
         message: isIdLoanO
-          ? 'Server belum merespons pengajuan pinjaman. Pastikan koneksi ke server aktif agar terlihat di Admin Panel.'
-          : 'Server did not respond to loan submission. Please check backend connection so it appears in Admin Panel.'
+          ? `Server belum menerima pengajuan (${lastBorrowErr || 'koneksi terputus'}). Tekan Kirim Ulang di Pinjaman Saya agar tampil di Admin Panel.`
+          : `Server did not receive loan request (${lastBorrowErr || 'connection error'}). Retry from My Loans so it appears in Admin Panel.`
       });
     }
 
@@ -13838,6 +13880,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       saveLocalLoanPositions(next);
       return next;
     });
+    setLoanSyncStatus(prev => ({
+      ...prev,
+      syncedIds: syncedToServer ? Array.from(new Set([...prev.syncedIds, newLoan.id])) : prev.syncedIds,
+      unsyncedIds: syncedToServer
+        ? prev.unsyncedIds.filter(id => id !== newLoan.id)
+        : Array.from(new Set([...prev.unsyncedIds, newLoan.id]))
+    }));
     try {
       window.dispatchEvent(new CustomEvent(LOAN_POSITIONS_UPDATED_EVENT, { detail: newLoan }));
     } catch {}
@@ -14189,35 +14238,24 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   ) => {
     const pos = loanPositionsRef.current.find(p => p.id === positionId);
     const now = Date.now();
+    const wasPending = pos?.status === 'pending_approval';
 
-    if (action === 'approve' && pos && pos.status === 'pending_approval') {
-      const targetNet = pos.borrowSymbol === 'IDR' ? 'base-mainnet' : pos.borrowNetworkId;
-      const borMap = getAccountBalances(pos.userAddress, targetNet);
-      const curBor = parseFloat(borMap[pos.borrowSymbol] || borMap[pos.borrowSymbol.toUpperCase()] || '0') || 0;
-      const nextBor = curBor + pos.principalAmount;
-      const fmtBor = pos.borrowSymbol === 'IDR' ? String(Math.round(nextBor)) : nextBor.toFixed(6).replace(/\.?0+$/, '') || '0';
-      saveAccountTokenBalance(pos.userAddress, targetNet, pos.borrowSymbol, fmtBor, true);
-    } else if (action === 'reject' && pos && pos.status === 'pending_approval') {
-      const colMap = getAccountBalances(pos.userAddress, pos.collateralNetworkId);
-      const curCol = parseFloat(colMap[pos.collateralSymbol] || colMap[pos.collateralSymbol.toUpperCase()] || '0') || 0;
-      const nextCol = curCol + pos.collateralAmount;
-      saveAccountTokenBalance(pos.userAddress, pos.collateralNetworkId, pos.collateralSymbol, nextCol.toFixed(6).replace(/\.?0+$/, '') || '0', true);
-    }
-
-    // Compute updated list synchronously outside React updater so Firestore & server never receive an empty/stale array
+    // Build proposed list outside React updater so server & Firestore never get stale snapshots
     const baseList = loanPositionsRef.current || [];
-    const updatedPositionsList: LoanPositionRecord[] = action === 'delete'
+    const proposedList: LoanPositionRecord[] = action === 'delete'
       ? baseList.filter(p => p.id !== positionId)
       : baseList.map(p => {
           if (p.id !== positionId) return p;
-          if (action === 'approve') return { ...p, status: 'active' as const, approvedAt: now, lastInterestCalcAt: now, note: note || p.note };
-          if (action === 'reject') return { ...p, status: 'rejected' as const, repaidAt: now, note: note || p.note };
-          if (action === 'liquidate') return { ...p, status: 'liquidated' as const, liquidatedAt: now, note: note || p.note };
+          if (action === 'approve') return { ...p, status: 'active' as const, approvedAt: p.approvedAt || now, lastInterestCalcAt: now, updatedAt: now, note: note || p.note };
+          if (action === 'reject') return { ...p, status: 'rejected' as const, rejectedAt: now, repaidAt: now, updatedAt: now, note: note || p.note };
+          if (action === 'liquidate') return { ...p, status: 'liquidated' as const, liquidatedAt: now, updatedAt: now, note: note || p.note };
           return p;
         });
-    const updatedTarget = updatedPositionsList.find(p => p.id === positionId) || pos;
+    const fallbackTarget = pos;
 
     let serverActionOk = false;
+    let lastServerErr = '';
+    let serverActionData: any = null;
     const configuredBase = (getConfiguredBackendUrl() || '').replace(/\/+$/, '');
     const sameOriginBase = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
     const actionBases = Array.from(new Set([configuredBase, '', sameOriginBase].filter((v, i, arr) => arr.indexOf(v) === i)));
@@ -14229,16 +14267,23 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const res = await adminFetch(actionUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action, note, position: updatedTarget })
+          body: JSON.stringify({ action, note, position: fallbackTarget })
         });
         const ct = (res.headers.get('content-type') || '').toLowerCase();
-        if (ct.includes('text/html')) continue;
+        if (ct.includes('text/html')) {
+          lastServerErr = `HTTP ${res.status} (HTML)`;
+          continue;
+        }
         const data = await res.json().catch(() => null);
         if (res.ok && data?.success) {
           serverActionOk = true;
+          serverActionData = data;
           break;
         }
-      } catch {}
+        lastServerErr = `HTTP ${res.status}: ${data?.message || data?.error || 'gagal'}`;
+      } catch (err: any) {
+        lastServerErr = err?.message || 'network error';
+      }
     }
 
     // Fallback: sync full updated list to /api/admin/loan/sync if action endpoint was unreachable or missed the record
@@ -14249,7 +14294,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const sRes = await adminFetch(syncUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ positions: updatedPositionsList })
+            body: JSON.stringify({ positions: proposedList })
           });
           const sCt = (sRes.headers.get('content-type') || '').toLowerCase();
           if (sCt.includes('text/html')) continue;
@@ -14258,19 +14303,92 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             serverActionOk = true;
             break;
           }
-        } catch {}
+          lastServerErr = `HTTP ${sRes.status}: ${sData?.message || sData?.error || 'gagal'}`;
+        } catch (err: any) {
+          lastServerErr = err?.message || 'network error';
+        }
       }
     }
 
+    // Apply authoritative server balance settlement (off-chain IDR or crypto) when returned
+    const serverUpdatedTs = Number(serverActionData?.updatedAt) || now;
+    let settledOnServer = false;
+    if (serverActionData?.credited || serverActionData?.refunded) {
+      settledOnServer = true;
+      const targetSym = String(action === 'approve' ? pos?.borrowSymbol : pos?.collateralSymbol || '').toUpperCase();
+      const targetNet = targetSym === 'IDR' ? 'base-mainnet' : String((action === 'approve' ? pos?.borrowNetworkId : pos?.collateralNetworkId) || 'base-mainnet');
+      const targetAddr = String(pos?.userAddress || '').trim();
+      if (targetSym === 'IDR' && serverActionData.offChainIdr && typeof serverActionData.offChainIdr === 'object') {
+        mergeIncomingOffChainIdrLedger(serverActionData.offChainIdr);
+        if (serverActionData.newBalance !== undefined && targetAddr) {
+          const finalIdrNum = Math.max(0, Math.round(parseFloat(String(serverActionData.newBalance).replace(/,/g, '')) || 0));
+          setOffChainIdrBalance({
+            address: targetAddr,
+            extraVariants: [targetAddr],
+            balance: finalIdrNum,
+            updatedAt: serverUpdatedTs,
+            lastSource: action === 'approve' ? 'loan_disburse' : 'loan_refund',
+            mirrorLegacy: true,
+            emitEvent: true
+          });
+        }
+        saveOffChainIdrEntryToFirestore(serverActionData.offChainIdr, serverUpdatedTs, serverActionData.balances).catch(() => {});
+      } else if (targetAddr && serverActionData.newBalance !== undefined) {
+        saveAccountTokenBalance(targetAddr, targetNet, targetSym, String(serverActionData.newBalance), false);
+      }
+    }
+
+    // Fallback local balance update only if server did not settle (e.g. older backend or offline)
+    if (!settledOnServer && pos && wasPending) {
+      if (action === 'approve') {
+        const targetNet = pos.borrowSymbol === 'IDR' ? 'base-mainnet' : pos.borrowNetworkId;
+        const borMap = getAccountBalances(pos.userAddress, targetNet);
+        const curBor = parseFloat(borMap[pos.borrowSymbol] || borMap[pos.borrowSymbol.toUpperCase()] || '0') || 0;
+        const nextBor = curBor + pos.principalAmount;
+        const fmtBor = pos.borrowSymbol === 'IDR' ? String(Math.round(nextBor)) : nextBor.toFixed(6).replace(/\.?0+$/, '') || '0';
+        saveAccountTokenBalance(pos.userAddress, targetNet, pos.borrowSymbol, fmtBor, true);
+      } else if (action === 'reject') {
+        const colMap = getAccountBalances(pos.userAddress, pos.collateralNetworkId);
+        const curCol = parseFloat(colMap[pos.collateralSymbol] || colMap[pos.collateralSymbol.toUpperCase()] || '0') || 0;
+        const nextCol = curCol + pos.collateralAmount;
+        saveAccountTokenBalance(pos.userAddress, pos.collateralNetworkId, pos.collateralSymbol, nextCol.toFixed(6).replace(/\.?0+$/, '') || '0', true);
+      }
+    }
+
+    const updatedPositionsList: LoanPositionRecord[] = action === 'delete'
+      ? proposedList
+      : serverActionData?.position
+      ? mergeLoanPositions([{ ...serverActionData.position, serverSynced: true }], proposedList)
+      : proposedList.map(p => (p.id === positionId ? { ...p, serverSynced: serverActionOk ? true : p.serverSynced } : p));
+
     saveLocalLoanPositions(updatedPositionsList);
     setLoanPositions(updatedPositionsList);
-    await saveLoanPositionsToFirestore(updatedPositionsList).catch(() => {});
+    const fsRes = await saveLoanPositionsToFirestore(updatedPositionsList).catch((err: any) => ({ ok: false, error: err?.message || 'gagal' }));
 
     if (!serverActionOk) {
       showToast({
         type: 'warning',
         title: 'Status Belum Tersinkron ke Server',
-        message: 'Perubahan tersimpan di Cloud Admin, tetapi server belum merespons sehingga HP user mungkin masih menampilkan status lama. Coba klik Segarkan.'
+        message: `Gagal kirim ke server (${lastServerErr || 'offline'}). HP user belum akan berubah sampai server menerima status ini. Login ulang Admin jika 401/403.`
+      });
+    } else if (!fsRes?.ok) {
+      showToast({
+        type: 'warning',
+        title: 'Tersinkron Server, Cloud Tertunda',
+        message: `Status sudah aktif di server, tetapi cadangan Firestore gagal (${fsRes?.error || 'auth diperlukan'}).`
+      });
+    } else {
+      showToast({
+        type: 'success',
+        title:
+          action === 'approve'
+            ? 'Pinjaman Disetujui & Disinkronkan'
+            : action === 'reject'
+            ? 'Pinjaman Ditolak & Disinkronkan'
+            : action === 'liquidate'
+            ? 'Pinjaman Dilikuidasi'
+            : 'Catatan Pinjaman Dihapus',
+        message: 'Status sudah diperbarui di Server dan Cloud Firestore.'
       });
     }
 

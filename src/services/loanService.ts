@@ -401,8 +401,8 @@ export const mergeLoanPositions = (
     }
     const incTerminal = TERMINAL_LOAN_STATUSES.has(inc.status);
     const curTerminal = TERMINAL_LOAN_STATUSES.has(cur.status);
-    const curTs = Math.max(cur.repaidAt || 0, cur.liquidatedAt || 0, cur.lastInterestCalcAt || 0, cur.approvedAt || 0, cur.createdAt || 0);
-    const incTs = Math.max(inc.repaidAt || 0, inc.liquidatedAt || 0, inc.lastInterestCalcAt || 0, inc.approvedAt || 0, inc.createdAt || 0);
+    const curTs = Math.max(cur.updatedAt || 0, cur.rejectedAt || 0, cur.repaidAt || 0, cur.liquidatedAt || 0, cur.lastInterestCalcAt || 0, cur.approvedAt || 0, cur.createdAt || 0);
+    const incTs = Math.max(inc.updatedAt || 0, inc.rejectedAt || 0, inc.repaidAt || 0, inc.liquidatedAt || 0, inc.lastInterestCalcAt || 0, inc.approvedAt || 0, inc.createdAt || 0);
     let winner = incTs >= curTs ? inc : cur;
     let loser = winner === inc ? cur : inc;
     if (incTerminal && !curTerminal) {
@@ -431,7 +431,12 @@ export const mergeLoanPositions = (
       totalRepaidAmount: Math.max(Number(cur.totalRepaidAmount) || 0, Number(inc.totalRepaidAmount) || 0),
       approvedAt: winner.approvedAt ?? loser.approvedAt,
       repaidAt: winner.repaidAt ?? loser.repaidAt,
+      rejectedAt: winner.rejectedAt ?? loser.rejectedAt,
       liquidatedAt: winner.liquidatedAt ?? loser.liquidatedAt,
+      updatedAt: Math.max(Number(cur.updatedAt) || 0, Number(inc.updatedAt) || 0) || undefined,
+      disbursedCredited: Boolean(cur.disbursedCredited || inc.disbursedCredited) || undefined,
+      collateralRefunded: Boolean(cur.collateralRefunded || inc.collateralRefunded) || undefined,
+      serverSynced: cur.serverSynced === true || inc.serverSynced === true ? true : (winner.serverSynced ?? loser.serverSynced),
       repayTxHash: winner.repayTxHash || loser.repayTxHash,
       collateralTxHash: winner.collateralTxHash || loser.collateralTxHash,
       explorerUrl: winner.explorerUrl || loser.explorerUrl,

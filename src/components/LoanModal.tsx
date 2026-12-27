@@ -783,31 +783,42 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                           </div>
                         </div>
 
-                        <span
-                          className={`px-2 py-0.5 rounded-lg text-[10px] font-black uppercase shrink-0 ${
-                            pos.status === 'active'
-                              ? metrics.isMarginCall
-                                ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
-                                : 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
-                              : pos.status === 'pending_approval'
-                              ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
-                              : pos.status === 'repaid'
-                              ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/40'
-                              : 'bg-rose-500/20 text-rose-300 border border-rose-400/40'
-                          }`}
-                        >
-                          {pos.status === 'active'
-                            ? metrics.isMarginCall
-                              ? 'Margin Call'
-                              : isId ? 'Aktif' : 'Active'
-                            : pos.status === 'pending_approval'
-                            ? isId ? 'Menunggu Admin' : 'Pending Admin'
-                            : pos.status === 'repaid'
-                            ? isId ? 'Lunas' : 'Repaid'
-                            : pos.status === 'liquidated'
-                            ? isId ? 'Terlikuidasi' : 'Liquidated'
-                            : isId ? 'Ditolak' : 'Rejected'}
-                        </span>
+                        {(() => {
+                          const isUnsyncedLocal =
+                            pos.serverSynced === false ||
+                            (loanSyncStatus?.lastSyncedAt > 0 && Array.isArray(loanSyncStatus?.unsyncedIds) && loanSyncStatus.unsyncedIds.includes(pos.id));
+                          return (
+                            <span
+                              className={`px-2 py-0.5 rounded-lg text-[10px] font-black uppercase shrink-0 ${
+                                isUnsyncedLocal && pos.status === 'pending_approval'
+                                  ? 'bg-orange-500/20 text-orange-300 border border-orange-400/40'
+                                  : pos.status === 'active'
+                                  ? metrics.isMarginCall
+                                    ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
+                                    : 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+                                  : pos.status === 'pending_approval'
+                                  ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
+                                  : pos.status === 'repaid'
+                                  ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/40'
+                                  : 'bg-rose-500/20 text-rose-300 border border-rose-400/40'
+                              }`}
+                            >
+                              {isUnsyncedLocal && pos.status === 'pending_approval'
+                                ? isId ? 'Belum Tersinkron' : 'Not Synced'
+                                : pos.status === 'active'
+                                ? metrics.isMarginCall
+                                  ? 'Margin Call'
+                                  : isId ? 'Aktif' : 'Active'
+                                : pos.status === 'pending_approval'
+                                ? isId ? 'Menunggu Admin' : 'Pending Admin'
+                                : pos.status === 'repaid'
+                                ? isId ? 'Lunas' : 'Repaid'
+                                : pos.status === 'liquidated'
+                                ? isId ? 'Terlikuidasi' : 'Liquidated'
+                                : isId ? 'Ditolak' : 'Rejected'}
+                            </span>
+                          );
+                        })()}
                       </div>
 
                       {/* LTV Bar */}
@@ -868,13 +879,60 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                         </div>
                       )}
 
-                      {pos.status === 'pending_approval' && (
-                        <div className="flex items-center gap-2 text-[11px] text-amber-300 bg-amber-500/10 border border-amber-400/25 rounded-xl p-2.5">
-                          <Clock className="w-4 h-4 shrink-0" />
+                      {pos.status === 'pending_approval' && (() => {
+                        const isUnsyncedLocal =
+                          pos.serverSynced === false ||
+                          (loanSyncStatus?.lastSyncedAt > 0 && Array.isArray(loanSyncStatus?.unsyncedIds) && loanSyncStatus.unsyncedIds.includes(pos.id));
+                        return isUnsyncedLocal ? (
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-orange-200 bg-orange-500/10 border border-orange-400/30 rounded-xl p-2.5">
+                            <span>
+                              {isId
+                                ? 'Data ini belum diterima server Admin. Tekan Kirim Ulang agar tampil di Admin Panel.'
+                                : 'This loan has not reached the Admin server yet. Tap Resend so it appears in Admin Panel.'}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={isRefreshing}
+                              onClick={async () => {
+                                setIsRefreshing(true);
+                                await fetchServerLoanData(false, (activeAccount?.address || activeAddress || '').trim()).catch(() => {});
+                                setIsRefreshing(false);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-orange-400/20 hover:bg-orange-400/30 text-orange-100 font-bold text-[10px] shrink-0"
+                            >
+                              {isId ? 'Kirim Ulang' : 'Resend'}
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2 text-[11px] text-amber-300 bg-amber-500/10 border border-amber-400/25 rounded-xl p-2.5">
+                            <Clock className="w-4 h-4 shrink-0" />
+                            <span>
+                              {isId
+                                ? 'Jaminan Anda sudah dikunci aman & terdaftar di server. Dana pinjaman akan dicairkan setelah disetujui Admin.'
+                                : 'Your collateral is safely locked & synced with the server. Loan funds will be disbursed upon Admin approval.'}
+                            </span>
+                          </div>
+                        );
+                      })()}
+
+                      {pos.status === 'rejected' && (
+                        <div className="flex items-center gap-2 text-[11px] text-rose-300 bg-rose-500/10 border border-rose-400/25 rounded-xl p-2.5">
+                          <AlertTriangle className="w-4 h-4 shrink-0" />
                           <span>
                             {isId
-                              ? 'Jaminan Anda sudah dikunci aman. Dana pinjaman akan dicairkan setelah disetujui Admin.'
-                              : 'Your collateral is safely locked. Loan funds will be disbursed upon Admin approval.'}
+                              ? `Pengajuan pinjaman ditolak Admin.${pos.note ? ` Catatan: ${pos.note}` : ' Jaminan dikembalikan ke saldo Anda.'}`
+                              : `Loan request rejected by Admin.${pos.note ? ` Note: ${pos.note}` : ' Collateral refunded to your balance.'}`}
+                          </span>
+                        </div>
+                      )}
+
+                      {pos.status === 'liquidated' && (
+                        <div className="flex items-center gap-2 text-[11px] text-rose-300 bg-rose-500/10 border border-rose-400/25 rounded-xl p-2.5">
+                          <AlertTriangle className="w-4 h-4 shrink-0" />
+                          <span>
+                            {isId
+                              ? `Pinjaman telah dilikuidasi.${pos.note ? ` Catatan: ${pos.note}` : ''}`
+                              : `Loan has been liquidated.${pos.note ? ` Note: ${pos.note}` : ''}`}
                           </span>
                         </div>
                       )}
@@ -892,6 +950,13 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                           </span>
                         </div>
                       )}
+
+                      <div className="flex items-center justify-between gap-2 text-[9.5px] font-mono text-slate-500">
+                        <span>ID: {pos.id.slice(-10)}</span>
+                        <span>
+                          {new Date(pos.createdAt).toLocaleString('id-ID', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                      </div>
 
                       {/* Explorer link if onchain */}
                       {pos.explorerUrl && (
@@ -1021,6 +1086,13 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                     </div>
                   );
                 })
+              )}
+              {loanSyncStatus?.lastSyncedAt > 0 && (
+                <p className="text-[9.5px] font-mono text-slate-500 text-center pt-1 break-all">
+                  {isId ? 'Sinkron terakhir' : 'Last sync'}:{' '}
+                  {new Date(loanSyncStatus.lastSyncedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                  {loanSyncStatus.backendOrigin ? ` · ${loanSyncStatus.backendOrigin.replace(/^https?:\/\//i, '')}` : ''}
+                </p>
               )}
             </div>
           )}

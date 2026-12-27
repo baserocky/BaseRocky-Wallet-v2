@@ -445,6 +445,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [isClosingPositionId, setIsClosingPositionId] = useState<string | null>(null);
   const [confirmClosePosId, setConfirmClosePosId] = useState<string | null>(null);
   const [confirmDeletePosId, setConfirmDeletePosId] = useState<string | null>(null);
+  const [processingLoanId, setProcessingLoanId] = useState<string | null>(null);
 
   // Sync positions when futures, earn_staking, or pinjaman_loan tab is opened
   useEffect(() => {
@@ -19175,9 +19176,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     <p className="text-[11px] text-slate-400 mt-0.5">
                       Menunggu: {(loanPositions || []).filter(p => p.status === 'pending_approval').length} · Aktif: {(loanPositions || []).filter(p => p.status === 'active').length} · Lunas: {(loanPositions || []).filter(p => p.status === 'repaid').length} · Ditolak: {(loanPositions || []).filter(p => p.status === 'rejected').length} · Likuidasi: {(loanPositions || []).filter(p => p.status === 'liquidated').length} · Total: {(loanPositions || []).length}
                     </p>
-                    <p className="text-[10px] font-mono text-slate-500 mt-0.5">
+                    <p className="text-[10px] font-mono text-slate-500 mt-0.5 break-all">
                       Sumber: Server ({loanSyncStatus?.serverCount ?? 0}) · Cloud ({loanSyncStatus?.cloudCount ?? 0})
                       {loanSyncStatus?.isAdminAuthorized === false && ' · Auth Admin: Ditolak'}
+                      {loanSyncStatus?.backendOrigin ? ` · Host: ${loanSyncStatus.backendOrigin.replace(/^https?:\/\//i, '')}` : ''}
                     </p>
                     {loanSyncStatus?.warning && (
                       <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[10.5px] text-amber-300 flex flex-wrap items-center justify-between gap-2">
@@ -19260,7 +19262,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                               </span>
                             </div>
                             <div className="text-[10px] font-mono text-slate-400 truncate">
-                              User: {pos.userAddress} · Escrow: {pos.devCollateralWallet}
+                              User: {pos.userAddress} · Tenor {pos.termDays}H
+                            </div>
+                            <div className="text-[9.5px] font-mono text-slate-500 truncate">
+                              ID: {pos.id.slice(-10)} · {new Date(pos.createdAt).toLocaleString('id-ID', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                              {pos.note ? ` · ${pos.note}` : ''}
                             </div>
                           </div>
 
@@ -19269,30 +19275,52 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                               <>
                                 <button
                                   type="button"
-                                  onClick={() => adminProcessLoanAction(pos.id, 'approve')}
-                                  className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-400/30 text-[10px] font-extrabold"
+                                  disabled={processingLoanId === pos.id}
+                                  onClick={async () => {
+                                    setProcessingLoanId(pos.id);
+                                    try {
+                                      await adminProcessLoanAction(pos.id, 'approve');
+                                    } finally {
+                                      setProcessingLoanId(null);
+                                    }
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 disabled:opacity-50 text-emerald-300 border border-emerald-400/30 text-[10px] font-extrabold"
                                 >
-                                  Setujui & Cairkan
+                                  {processingLoanId === pos.id ? 'Memproses...' : 'Setujui & Cairkan'}
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => adminProcessLoanAction(pos.id, 'reject')}
-                                  className="px-2.5 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-400/30 text-[10px] font-extrabold"
+                                  disabled={processingLoanId === pos.id}
+                                  onClick={async () => {
+                                    setProcessingLoanId(pos.id);
+                                    try {
+                                      await adminProcessLoanAction(pos.id, 'reject');
+                                    } finally {
+                                      setProcessingLoanId(null);
+                                    }
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 disabled:opacity-50 text-rose-300 border border-rose-400/30 text-[10px] font-extrabold"
                                 >
-                                  Tolak
+                                  {processingLoanId === pos.id ? 'Memproses...' : 'Tolak'}
                                 </button>
                               </>
                             )}
                             {pos.status === 'active' && (
                               <button
                                 type="button"
-                                onClick={() => {
+                                disabled={processingLoanId === pos.id}
+                                onClick={async () => {
                                   if (!confirm(`Likuidasi jaminan ${pos.collateralAmount} ${pos.collateralSymbol} pada pinjaman ${pos.id}?`)) return;
-                                  adminProcessLoanAction(pos.id, 'liquidate', 'Dilikuidasi oleh Admin');
+                                  setProcessingLoanId(pos.id);
+                                  try {
+                                    await adminProcessLoanAction(pos.id, 'liquidate', 'Dilikuidasi oleh Admin');
+                                  } finally {
+                                    setProcessingLoanId(null);
+                                  }
                                 }}
-                                className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-400/30 text-[10px] font-extrabold"
+                                className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 disabled:opacity-50 text-amber-300 border border-amber-400/30 text-[10px] font-extrabold"
                               >
-                                Likuidasi
+                                {processingLoanId === pos.id ? 'Memproses...' : 'Likuidasi'}
                               </button>
                             )}
                             <span
@@ -19306,15 +19334,29 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                                   : 'text-rose-400 bg-rose-500/10'
                               }`}
                             >
-                              {pos.status}
+                              {pos.status === 'pending_approval'
+                                ? 'MENUNGGU ADMIN'
+                                : pos.status === 'active'
+                                ? 'AKTIF'
+                                : pos.status === 'repaid'
+                                ? 'LUNAS'
+                                : pos.status === 'liquidated'
+                                ? 'LIKUIDASI'
+                                : 'DITOLAK'}
                             </span>
                             <button
                               type="button"
-                              onClick={() => {
+                              disabled={processingLoanId === pos.id}
+                              onClick={async () => {
                                 if (!confirm(`Hapus catatan pinjaman ${pos.id}?`)) return;
-                                adminProcessLoanAction(pos.id, 'delete');
+                                setProcessingLoanId(pos.id);
+                                try {
+                                  await adminProcessLoanAction(pos.id, 'delete');
+                                } finally {
+                                  setProcessingLoanId(null);
+                                }
                               }}
-                              className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20"
+                              className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-50 text-rose-400 border border-rose-500/20"
                               title="Hapus Pinjaman"
                             >
                               <Trash2 className="w-3.5 h-3.5" />

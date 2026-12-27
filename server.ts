@@ -1038,7 +1038,11 @@ interface ServerLoanPosition {
   lastInterestCalcAt: number;
   approvedAt?: number;
   repaidAt?: number;
+  rejectedAt?: number;
   liquidatedAt?: number;
+  updatedAt?: number;
+  disbursedCredited?: boolean;
+  collateralRefunded?: boolean;
   status: 'pending_approval' | 'active' | 'repaid' | 'rejected' | 'liquidated';
   devCollateralWallet: string;
   settlementType: 'onchain' | 'internal';
@@ -1073,8 +1077,8 @@ function isValidLoanPositionShape(pos: any): pos is ServerLoanPosition {
 function mergeServerLoanPositionPair(cur: ServerLoanPosition, inc: ServerLoanPosition): ServerLoanPosition {
   const curTerminal = TERMINAL_LOAN_STATUS_SET.has(cur.status);
   const incTerminal = TERMINAL_LOAN_STATUS_SET.has(inc.status);
-  const curTs = Math.max(cur.repaidAt || 0, cur.liquidatedAt || 0, cur.lastInterestCalcAt || 0, cur.approvedAt || 0, cur.createdAt || 0);
-  const incTs = Math.max(inc.repaidAt || 0, inc.liquidatedAt || 0, inc.lastInterestCalcAt || 0, inc.approvedAt || 0, inc.createdAt || 0);
+  const curTs = Math.max(cur.updatedAt || 0, cur.rejectedAt || 0, cur.repaidAt || 0, cur.liquidatedAt || 0, cur.lastInterestCalcAt || 0, cur.approvedAt || 0, cur.createdAt || 0);
+  const incTs = Math.max(inc.updatedAt || 0, inc.rejectedAt || 0, inc.repaidAt || 0, inc.liquidatedAt || 0, inc.lastInterestCalcAt || 0, inc.approvedAt || 0, inc.createdAt || 0);
 
   let winner = incTs >= curTs ? inc : cur;
   let loser = winner === inc ? cur : inc;
@@ -1105,7 +1109,11 @@ function mergeServerLoanPositionPair(cur: ServerLoanPosition, inc: ServerLoanPos
     totalRepaidAmount: Math.max(Number(cur.totalRepaidAmount) || 0, Number(inc.totalRepaidAmount) || 0),
     approvedAt: winner.approvedAt ?? loser.approvedAt,
     repaidAt: winner.repaidAt ?? loser.repaidAt,
+    rejectedAt: winner.rejectedAt ?? loser.rejectedAt,
     liquidatedAt: winner.liquidatedAt ?? loser.liquidatedAt,
+    updatedAt: Math.max(Number(cur.updatedAt) || 0, Number(inc.updatedAt) || 0) || undefined,
+    disbursedCredited: Boolean(cur.disbursedCredited || inc.disbursedCredited) || undefined,
+    collateralRefunded: Boolean(cur.collateralRefunded || inc.collateralRefunded) || undefined,
     repayTxHash: winner.repayTxHash || loser.repayTxHash,
     collateralTxHash: winner.collateralTxHash || loser.collateralTxHash,
     explorerUrl: winner.explorerUrl || loser.explorerUrl,
@@ -7062,6 +7070,8 @@ async function startServer() {
       deletedIds: serverDeletedLoanIds.slice(-200),
       isAdmin,
       allCount: serverLoanPositions.length,
+      serverTime: Date.now(),
+      backendHost: String(req.get('host') || ''),
       stats: computeServerLoanStats(),
       loanConfig: serverConfig.loanConfig
     });
@@ -7118,7 +7128,11 @@ async function startServer() {
       lastInterestCalcAt: Number(pos.lastInterestCalcAt) || createdAt,
       approvedAt: Number(pos.approvedAt) || (resolvedStatus === 'active' || resolvedStatus === 'repaid' ? createdAt : undefined),
       repaidAt: Number(pos.repaidAt) || (resolvedStatus === 'repaid' ? now : undefined),
+      rejectedAt: Number(pos.rejectedAt) || (resolvedStatus === 'rejected' ? (Number(pos.repaidAt) || now) : undefined),
       liquidatedAt: Number(pos.liquidatedAt) || (resolvedStatus === 'liquidated' ? now : undefined),
+      updatedAt: Number(pos.updatedAt) || Math.max(Number(pos.rejectedAt) || 0, Number(pos.repaidAt) || 0, Number(pos.liquidatedAt) || 0, Number(pos.approvedAt) || 0, createdAt),
+      disbursedCredited: pos.disbursedCredited === true ? true : undefined,
+      collateralRefunded: pos.collateralRefunded === true ? true : undefined,
       status: resolvedStatus,
       devCollateralWallet: pos.devCollateralWallet || devWallet,
       settlementType: pos.settlementType === 'onchain' ? 'onchain' : 'internal',
@@ -7171,7 +7185,8 @@ async function startServer() {
 
     res.json({
       success: true,
-      position: storedPos,
+      serverSynced: true,
+      position: { ...storedPos, serverSynced: true },
       stats: computeServerLoanStats()
     });
   });
@@ -7333,60 +7348,141 @@ async function startServer() {
   });
 
   app.post('/api/admin/loan/:id/action', requireAdminAuth, (req, res) => {
-    const { id } = req.params;
-    const { action, note, position: fallbackPos } = req.body || {};
-    const now = Date.now();
-    let idx = serverLoanPositions.findIndex(p => p.id === id);
+    try {
+      const { id } = req.params;
+      const { action, note, position: fallbackPos } = req.body || {};
+      const now = Date.now();
+      let idx = serverLoanPositions.findIndex(p => p.id === id);
 
-    if (action === 'delete') {
-      if (idx >= 0) {
-        serverLoanPositions.splice(idx, 1);
+      if (action === 'delete') {
+        if (idx >= 0) {
+          serverLoanPositions.splice(idx, 1);
+        }
+        if (id && !serverDeletedLoanIds.includes(id)) {
+          serverDeletedLoanIds.push(id);
+          if (serverDeletedLoanIds.length > 500) serverDeletedLoanIds = serverDeletedLoanIds.slice(-500);
+        }
+        markSectionUpdated('loanPositions', now);
+        saveDatabase(true, true);
+        void flushCloudSaveNow(3000);
+        return res.json({ success: true, deleted: true, deletedIds: serverDeletedLoanIds.slice(-200), stats: computeServerLoanStats() });
       }
-      if (id && !serverDeletedLoanIds.includes(id)) {
-        serverDeletedLoanIds.push(id);
-        if (serverDeletedLoanIds.length > 500) serverDeletedLoanIds = serverDeletedLoanIds.slice(-500);
+
+      if (idx < 0 && fallbackPos && isValidLoanPositionShape({ ...fallbackPos, id })) {
+        const restored = normalizeIncomingLoanRecord({
+          ...fallbackPos,
+          id,
+          status: fallbackPos.status === 'rejected' || fallbackPos.status === 'liquidated' || fallbackPos.status === 'active'
+            ? 'pending_approval'
+            : fallbackPos.status
+        }, true);
+        serverLoanPositions = mergeServerLoanPositions([restored], serverLoanPositions);
+        idx = serverLoanPositions.findIndex(p => p.id === id);
       }
-      markSectionUpdated('loanPositions', now);
+
+      if (idx < 0) {
+        return res.status(404).json({ success: false, message: 'Posisi pinjaman tidak ditemukan di server.' });
+      }
+      const pos = serverLoanPositions[idx];
+      const previousStatus = pos.status;
+
+      let credited = false;
+      let refunded = false;
+      let newBalance: string | undefined;
+      let offChainIdrPatch: Record<string, { balance: number; updatedAt: number; lastSource: string }> | undefined;
+      let balancesPatch: Record<string, Record<string, Record<string, string>>> | undefined;
+      let writeTs = now;
+
+      if (action === 'approve') {
+        pos.status = 'active';
+        pos.approvedAt = pos.approvedAt || now;
+        pos.lastInterestCalcAt = now;
+        pos.updatedAt = now;
+        if (note) pos.note = note;
+
+        if (previousStatus === 'pending_approval' && !pos.disbursedCredited && pos.userAddress && !isGenericAccountBalanceKey(pos.userAddress)) {
+          const borSym = String(pos.borrowSymbol || '').toUpperCase();
+          const borNet = String(pos.borrowNetworkId || 'base-mainnet');
+          const borAmt = Number(pos.principalAmount) || 0;
+          if (borAmt > 0) {
+            if (borSym === 'IDR') {
+              const idrInfo = resolveServerIdrBalanceInfo(pos.userAddress, [pos.userAddress]);
+              const nextIdr = Math.max(0, Math.round(idrInfo.balance + borAmt));
+              writeTs = Math.max(now, idrInfo.updatedAt + 1);
+              const writeRes = setServerOffChainIdr(pos.userAddress, nextIdr, writeTs, 'loan_disburse', [pos.userAddress]);
+              newBalance = writeRes.formatted;
+              offChainIdrPatch = writeRes.ledgerPatch;
+            } else {
+              const adj = adjustServerWalletBalance(pos.userAddress, borNet, borSym, borAmt);
+              setServerBalanceMeta(pos.userAddress, borNet, borSym, writeTs, adj.formatted, 'loan_disburse');
+              newBalance = adj.formatted;
+              balancesPatch = { [pos.userAddress.toLowerCase()]: { [borNet]: { [borSym]: adj.formatted } } };
+            }
+            pos.disbursedCredited = true;
+            markSectionUpdated('accountBalances', writeTs);
+            credited = true;
+          }
+        }
+      } else if (action === 'reject') {
+        pos.status = 'rejected';
+        pos.rejectedAt = now;
+        pos.repaidAt = now;
+        pos.updatedAt = now;
+        if (note) pos.note = note;
+
+        if (previousStatus === 'pending_approval' && !pos.collateralRefunded && pos.userAddress && !isGenericAccountBalanceKey(pos.userAddress)) {
+          const colSym = String(pos.collateralSymbol || '').toUpperCase();
+          const colNet = String(pos.collateralNetworkId || 'base-mainnet');
+          const colAmt = Number(pos.collateralAmount) || 0;
+          if (colAmt > 0) {
+            if (colSym === 'IDR') {
+              const idrInfo = resolveServerIdrBalanceInfo(pos.userAddress, [pos.userAddress]);
+              const nextIdr = Math.max(0, Math.round(idrInfo.balance + colAmt));
+              writeTs = Math.max(now, idrInfo.updatedAt + 1);
+              const writeRes = setServerOffChainIdr(pos.userAddress, nextIdr, writeTs, 'loan_refund', [pos.userAddress]);
+              newBalance = writeRes.formatted;
+              offChainIdrPatch = writeRes.ledgerPatch;
+            } else {
+              const adj = adjustServerWalletBalance(pos.userAddress, colNet, colSym, colAmt);
+              setServerBalanceMeta(pos.userAddress, colNet, colSym, writeTs, adj.formatted, 'loan_refund');
+              newBalance = adj.formatted;
+              balancesPatch = { [pos.userAddress.toLowerCase()]: { [colNet]: { [colSym]: adj.formatted } } };
+            }
+            pos.collateralRefunded = true;
+            markSectionUpdated('accountBalances', writeTs);
+            refunded = true;
+          }
+        }
+      } else if (action === 'liquidate') {
+        pos.status = 'liquidated';
+        pos.liquidatedAt = now;
+        pos.updatedAt = now;
+        if (note) pos.note = note;
+      } else {
+        return res.status(400).json({ success: false, message: 'Aksi admin loan tidak dikenal.' });
+      }
+
+      markSectionUpdated('loanPositions', writeTs);
       saveDatabase(true, true);
-      return res.json({ success: true, deleted: true, deletedIds: serverDeletedLoanIds.slice(-200), stats: computeServerLoanStats() });
+      void flushCloudSaveNow(3000);
+      return res.json({
+        success: true,
+        position: pos,
+        credited,
+        refunded,
+        newBalance,
+        offChainIdr: offChainIdrPatch,
+        balances: balancesPatch,
+        balanceMeta: serverBalanceMeta,
+        updatedAt: writeTs,
+        stats: computeServerLoanStats()
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        message: err?.message || 'Gagal memproses aksi pinjaman di server.'
+      });
     }
-
-    if (idx < 0 && fallbackPos && isValidLoanPositionShape({ ...fallbackPos, id })) {
-      const restored = normalizeIncomingLoanRecord({ ...fallbackPos, id }, true);
-      serverLoanPositions = mergeServerLoanPositions([restored], serverLoanPositions);
-      idx = serverLoanPositions.findIndex(p => p.id === id);
-    }
-
-    if (idx < 0) {
-      return res.status(404).json({ success: false, message: 'Posisi pinjaman tidak ditemukan.' });
-    }
-    const pos = serverLoanPositions[idx];
-
-    if (action === 'approve') {
-      pos.status = 'active';
-      pos.approvedAt = now;
-      pos.lastInterestCalcAt = now;
-      if (note) pos.note = note;
-    } else if (action === 'reject') {
-      pos.status = 'rejected';
-      pos.repaidAt = now;
-      if (note) pos.note = note;
-    } else if (action === 'liquidate') {
-      pos.status = 'liquidated';
-      pos.liquidatedAt = now;
-      if (note) pos.note = note;
-    } else {
-      return res.status(400).json({ success: false, message: 'Aksi admin loan tidak dikenal.' });
-    }
-
-    markSectionUpdated('loanPositions', now);
-    saveDatabase(true, true);
-    void flushCloudSaveNow(3000);
-    res.json({
-      success: true,
-      position: pos,
-      stats: computeServerLoanStats()
-    });
   });
 
   app.delete('/api/admin/loan/position/:id', requireAdminAuth, (req, res) => {

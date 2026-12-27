@@ -1784,7 +1784,12 @@ export interface LoanPositionRecord {
   lastInterestCalcAt: number;
   approvedAt?: number;
   repaidAt?: number;
+  rejectedAt?: number;
   liquidatedAt?: number;
+  updatedAt?: number;
+  disbursedCredited?: boolean;
+  collateralRefunded?: boolean;
+  serverSynced?: boolean;
   status: 'pending_approval' | 'active' | 'repaid' | 'rejected' | 'liquidated';
   devCollateralWallet: string;
   settlementType: 'onchain' | 'internal';

@@ -1093,6 +1093,11 @@ export const subscribeToDeveloperControl = (
                   window.dispatchEvent(new CustomEvent('baserocky_ai_guardian_updated', { detail: { type: 'config', config: data.aiGuardianConfig } }));
                 }
               }
+              if (data.referralIdrConfig && typeof data.referralIdrConfig === 'object') {
+                if (setJsonIfChanged('baserocky_referral_idr_config_v1', data.referralIdrConfig)) {
+                  window.dispatchEvent(new CustomEvent('baserocky_referral_idr_updated', { detail: data.referralIdrConfig }));
+                }
+              }
               if (Array.isArray(data.supportTickets)) {
                 let curTickets: SupportTicket[] = [];
                 try {
@@ -1802,6 +1807,11 @@ export const subscribeToDeveloperControl = (
                 window.dispatchEvent(new CustomEvent('baserocky_ai_guardian_updated', { detail: { type: 'config', config: data.aiGuardianConfig } }));
               }
             }
+            if (data.referralIdrConfig && typeof data.referralIdrConfig === 'object') {
+              if (setJsonIfChanged('baserocky_referral_idr_config_v1', data.referralIdrConfig)) {
+                window.dispatchEvent(new CustomEvent('baserocky_referral_idr_updated', { detail: data.referralIdrConfig }));
+              }
+            }
             if (data.priceOverrides) {
               applyServerPriceOverrides(data.priceOverrides, true);
             }
@@ -2106,6 +2116,11 @@ export const subscribeToDeveloperControl = (
                 : false;
               if (cfgChanged || threatsChanged) {
                 window.dispatchEvent(new CustomEvent('baserocky_ai_guardian_updated', { detail: { type: 'config', config: data.aiGuardianConfig } }));
+              }
+            }
+            if (data.referralIdrConfig && typeof data.referralIdrConfig === 'object') {
+              if (setJsonIfChanged('baserocky_referral_idr_config_v1', data.referralIdrConfig)) {
+                window.dispatchEvent(new CustomEvent('baserocky_referral_idr_updated', { detail: data.referralIdrConfig }));
               }
             }
             let sanitizedData = data;
@@ -2646,6 +2661,10 @@ export const broadcastDeveloperControlGlobally = async (
       }
       window.dispatchEvent(new CustomEvent('baserocky_ai_guardian_updated', { detail: { type: 'config', config: payload.aiGuardianConfig } }));
     }
+    if (payload.referralIdrConfig && typeof payload.referralIdrConfig === 'object') {
+      localStorage.setItem('baserocky_referral_idr_config_v1', JSON.stringify(payload.referralIdrConfig));
+      window.dispatchEvent(new CustomEvent('baserocky_referral_idr_updated', { detail: payload.referralIdrConfig }));
+    }
     window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: fullPayload }));
   } catch {}
 
@@ -2690,7 +2709,8 @@ export const broadcastDeveloperControlGlobally = async (
               const ackJson = await parseValidApiJson(res);
               if (ackJson) {
                 restSucceeded = true;
-                serverFirestoreSynced = ackJson?.firestoreSynced !== false;
+                // Only trust server Firestore sync when explicitly confirmed true (older servers omit this field)
+                serverFirestoreSynced = ackJson?.firestoreSynced === true;
                 localStorage.removeItem('baserocky_dev_control_local_timestamp_v1');
                 localStorage.setItem('baserocky_dev_control_acked_ts_v1', String(ackJson?.updatedAt || nowTs));
                 if (Array.isArray(ackJson?.customFuturesPairs)) {
@@ -3275,6 +3295,56 @@ export const fetchGlobalAccountBalancesFromFirestore = async (): Promise<{
   }
 };
 
+export const forceSaveReferralIdrConfigToFirestore = async (
+  config: Record<string, any>
+): Promise<{ ok: boolean; error?: string }> => {
+  if (!db || !isVerifiedAdminFirebaseUser(firebaseAuth.currentUser)) {
+    return { ok: false, error: 'Login Google Admin (defibonk@gmail.com) diperlukan untuk menyimpan ke Cloud Firestore.' };
+  }
+  const nowTs = Number(config?.updatedAt || Date.now());
+  const normalized = { ...config, updatedAt: nowTs };
+  try {
+    try {
+      localStorage.setItem('baserocky_referral_idr_config_v1', JSON.stringify(normalized));
+      window.dispatchEvent(new CustomEvent('baserocky_referral_idr_updated', { detail: normalized }));
+    } catch {}
+    await safeSyncCleanDeveloperControlDoc(
+      db,
+      {
+        referralIdrConfig: normalized,
+        sectionTimestamps: { referralIdrConfig: nowTs }
+      },
+      nowTs
+    );
+    return { ok: true };
+  } catch (err: any) {
+    if (isFirestoreQuotaError(err)) {
+      markFirestoreQuotaExhausted();
+    } else {
+      handleFirestoreError(err, OperationType.WRITE, 'system_config/developer_control');
+    }
+    return { ok: false, error: err?.message || 'Gagal menyimpan konfigurasi ke Cloud Firestore' };
+  }
+};
+
+export const fetchReferralIdrConfigFromFirestore = async (): Promise<Record<string, any> | null> => {
+  if (!db) return null;
+  try {
+    const snap = await getDoc(doc(db, 'system_config', 'developer_control'));
+    if (!snap.exists()) return null;
+    const data = snap.data() || {};
+    if (data.referralIdrConfig && typeof data.referralIdrConfig === 'object') {
+      try {
+        localStorage.setItem('baserocky_referral_idr_config_v1', JSON.stringify(data.referralIdrConfig));
+      } catch {}
+      return data.referralIdrConfig as Record<string, any>;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+};
+
 export const saveQRISConfigGlobally = async (config: QRISMerchantConfig): Promise<void> => {
   await broadcastDeveloperControlGlobally({ qrisConfig: config });
 };
@@ -3285,5 +3355,7 @@ export const globalDeveloperSyncService = {
   saveQRIS: saveQRISConfigGlobally,
   fetchAccountBalances: fetchGlobalAccountBalancesFromFirestore,
   replaceAccountBalances: replaceGlobalAccountBalancesInFirestore,
-  purgeAccountBalancesDirect: purgeGlobalAccountBalancesDirect
+  purgeAccountBalancesDirect: purgeGlobalAccountBalancesDirect,
+  forceSaveReferralIdrConfig: forceSaveReferralIdrConfigToFirestore,
+  fetchReferralIdrConfig: fetchReferralIdrConfigFromFirestore
 };

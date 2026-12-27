@@ -7703,6 +7703,7 @@ async function startServer() {
       slotEngineConfig ||
       userRtpOverrides ||
       aiGuardianConfig ||
+      referralIdrConfig ||
       Boolean(accountBalances && typeof accountBalances === 'object')
     );
     const firestoreSynced = hasCriticalCatalogChange ? await flushCloudSaveNow(5000) : false;
@@ -7729,6 +7730,7 @@ async function startServer() {
       kenoConfig: serverConfig.kenoConfig,
       slotEngineConfig: serverConfig.slotEngineConfig,
       userRtpOverrides: serverConfig.userRtpOverrides,
+      referralIdrConfig: serverConfig.referralIdrConfig,
       supportConfig: serverConfig.supportConfig,
       supportTickets: serverSupportTickets,
       campaigns: serverCampaigns,

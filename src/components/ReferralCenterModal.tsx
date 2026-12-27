@@ -34,6 +34,7 @@ import {
   clearPendingRefCode,
   fetchReferralIdrSummary,
   formatIdrShort,
+  readCachedReferralIdrConfig,
   registerReferralCodeOnServer
 } from '../services/referralIdrService';
 
@@ -113,16 +114,21 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
     if (pendingRef && !referralProfile?.boundReferrerCode && !idrSummary?.boundReferrerCode) {
       setInputBindCode((prev) => prev || pendingRef);
     }
-    const handler = () => syncIdrSummary();
+    const handler = () => {
+      syncIdrSummary();
+      setCachedIdrCfg(readCachedReferralIdrConfig());
+    };
     window.addEventListener(REFERRAL_IDR_UPDATED_EVENT, handler);
     return () => window.removeEventListener(REFERRAL_IDR_UPDATED_EVENT, handler);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, walletAddress]);
 
+  const [cachedIdrCfg, setCachedIdrCfg] = useState(() => readCachedReferralIdrConfig());
+
   if (!isOpen) return null;
 
   const inviteUrl = buildPublicShareUrl(`?ref=${encodeURIComponent(currentCode)}`);
-  const idrCfg = idrSummary?.config || DEFAULT_REFERRAL_IDR_CONFIG;
+  const idrCfg = idrSummary?.config || cachedIdrCfg || DEFAULT_REFERRAL_IDR_CONFIG;
   const commissionPerInviteIdr = idrCfg.commissionPerInviteIdr;
   const displayBoundCode = idrSummary?.boundReferrerCode || referralProfile?.boundReferrerCode;
   const displayInvitedCount = Math.max(idrSummary?.invitedCount || 0, referralProfile?.totalInvitedCount || 0);

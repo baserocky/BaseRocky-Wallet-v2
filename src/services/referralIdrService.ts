@@ -4,6 +4,7 @@ import { isServerRpcProxyAvailable } from './networks';
 
 export const PENDING_REF_CODE_STORAGE_KEY = 'baserocky_pending_ref_code';
 export const REFERRAL_IDR_UPDATED_EVENT = 'baserocky_referral_idr_updated';
+export const REFERRAL_IDR_CONFIG_STORAGE_KEY = 'baserocky_referral_idr_config_v1';
 
 export const DEFAULT_REFERRAL_IDR_CONFIG: ReferralIdrConfig = {
   enabled: true,
@@ -100,13 +101,29 @@ async function requestReferralApi(
   path: string,
   init: RequestInit = {},
   useAdmin = false
-): Promise<{ ok: boolean; status: number; data: any; usedBase: string; missingEverywhere: boolean; offline: boolean }> {
+): Promise<{
+  ok: boolean;
+  status: number;
+  data: any;
+  usedBase: string;
+  missingEverywhere: boolean;
+  offline: boolean;
+  htmlFallback: boolean;
+}> {
   const bases = getCandidateApiBases();
   if (bases.length === 0) {
-    return { ok: false, status: 0, data: null, usedBase: '', missingEverywhere: false, offline: true };
+    return { ok: false, status: 0, data: null, usedBase: '', missingEverywhere: false, offline: true, htmlFallback: false };
   }
 
-  let lastResult = { ok: false, status: 0, data: null as any, usedBase: bases[0], missingEverywhere: false, offline: false };
+  let lastResult = {
+    ok: false,
+    status: 0,
+    data: null as any,
+    usedBase: bases[0],
+    missingEverywhere: false,
+    offline: false,
+    htmlFallback: false
+  };
 
   for (let i = 0; i < bases.length; i++) {
     const base = bases[i];
@@ -119,6 +136,7 @@ async function requestReferralApi(
     try {
       const fetcher = useAdmin ? adminFetch : fetch;
       const res = await fetcher(url, init);
+      const contentType = String(res.headers?.get?.('content-type') || '').toLowerCase();
       const text = await res.text().catch(() => '');
       let data: any = null;
       try {
@@ -126,9 +144,20 @@ async function requestReferralApi(
       } catch {
         data = null;
       }
+      const looksLikeHtml =
+        data === null && (contentType.includes('text/html') || /^\s*<!doctype|^\s*<html/i.test(text));
 
       // If non-JSON (e.g., HTML SPA fallback), cross-origin 403, or explicit missing route 404, try next origin
       if ((data === null || (hasNext && res.status === 403)) && hasNext) {
+        lastResult = {
+          ok: false,
+          status: res.status,
+          data: {},
+          usedBase: base,
+          missingEverywhere: false,
+          offline: false,
+          htmlFallback: looksLikeHtml || data === null
+        };
         continue;
       }
       if (isMissingEndpointResponse(res.status, data)) {
@@ -138,19 +167,33 @@ async function requestReferralApi(
           data,
           usedBase: base,
           missingEverywhere: true,
-          offline: false
+          offline: false,
+          htmlFallback: false
         };
         if (hasNext) continue;
         return lastResult;
       }
 
+      if (data === null) {
+        return {
+          ok: false,
+          status: res.status,
+          data: {},
+          usedBase: base,
+          missingEverywhere: false,
+          offline: false,
+          htmlFallback: true
+        };
+      }
+
       return {
-        ok: res.ok && data !== null,
+        ok: res.ok,
         status: res.status,
-        data: data || {},
+        data,
         usedBase: base,
         missingEverywhere: false,
-        offline: false
+        offline: false,
+        htmlFallback: false
       };
     } catch (err: any) {
       lastResult = {
@@ -159,7 +202,8 @@ async function requestReferralApi(
         data: { error: err?.message || 'Network error' },
         usedBase: base,
         missingEverywhere: false,
-        offline: false
+        offline: false,
+        htmlFallback: false
       };
       if (hasNext) continue;
     }
@@ -168,13 +212,20 @@ async function requestReferralApi(
   return lastResult;
 }
 
+function formatHtmlFallbackError(usedBase?: string): string {
+  const origin = describeOrigin(usedBase || '');
+  return `Server di ${origin} mengembalikan halaman HTML, bukan API Referral JSON. Pastikan aplikasi terhubung ke server Node.js terbaru (bukan hosting statis) atau perbarui URL Backend di Pengaturan.`;
+}
+
 function extractReferralApiError(
-  res: { status: number; data: any; usedBase?: string },
+  res: { status: number; data: any; usedBase?: string; htmlFallback?: boolean },
   fallback: string
 ): string {
+  if (res?.htmlFallback) return formatHtmlFallbackError(res.usedBase);
   const serverMsg = String(res?.data?.error || res?.data?.message || '').trim();
   if (serverMsg) return serverMsg;
-  if (res?.status > 0) return `${fallback} (HTTP ${res.status})`;
+  if (res?.status > 0 && res.status !== 200) return `${fallback} (HTTP ${res.status})`;
+  if (res?.status === 200) return formatHtmlFallbackError(res.usedBase);
   return fallback;
 }
 
@@ -182,9 +233,9 @@ function formatMissingEndpointError(usedBase: string): string {
   const origin = describeOrigin(usedBase);
   const configured = getConfiguredBackendUrl();
   if (configured && usedBase === configured.replace(/\/+$/, '')) {
-    return `Server backend (${origin}) belum memiliki endpoint Referral IDR. Perbarui server.cjs di hosting tersebut atau reset URL Backend di Pengaturan.`;
+    return `Server backend (${origin}) belum memiliki endpoint Referral IDR. Perbarui server backend di hosting tersebut atau reset URL Backend di Pengaturan.`;
   }
-  return `Endpoint Referral IDR belum aktif di ${origin}. Silakan muat ulang atau perbarui server.`;
+  return `Endpoint Referral IDR belum aktif di ${origin}. Pastikan menggunakan server Node.js terbaru.`;
 }
 
 export function formatIdrShort(amount: number): string {
@@ -238,10 +289,42 @@ export function clearPendingRefCode(): void {
   }
 }
 
+export function readCachedReferralIdrConfig(): ReferralIdrConfig | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(REFERRAL_IDR_CONFIG_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      return normalizeReferralIdrConfig(parsed);
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export function saveCachedReferralIdrConfig(config: Partial<ReferralIdrConfig>): ReferralIdrConfig {
+  const normalized = normalizeReferralIdrConfig(config);
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(REFERRAL_IDR_CONFIG_STORAGE_KEY, JSON.stringify(normalized));
+      window.dispatchEvent(new CustomEvent(REFERRAL_IDR_UPDATED_EVENT, { detail: normalized }));
+    } catch {
+      // ignore
+    }
+  }
+  return normalized;
+}
+
 export async function fetchReferralIdrConfig(): Promise<ReferralIdrConfig> {
   const res = await requestReferralApi('/api/referral-idr/config');
-  if (!res.ok) return DEFAULT_REFERRAL_IDR_CONFIG;
-  return normalizeReferralIdrConfig(res.data?.config);
+  if (res.ok && res.data?.config) {
+    return saveCachedReferralIdrConfig(res.data.config);
+  }
+  const cached = readCachedReferralIdrConfig();
+  if (cached) return cached;
+  return DEFAULT_REFERRAL_IDR_CONFIG;
 }
 
 export async function fetchReferralIdrSummary(address?: string, code?: string): Promise<ReferralIdrSummary | null> {
@@ -250,16 +333,19 @@ export async function fetchReferralIdrSummary(address?: string, code?: string): 
   if (code) qs.set('code', code);
   const res = await requestReferralApi(`/api/referral-idr/summary?${qs.toString()}`);
   if (!res.ok || !res.data?.success || !res.data?.summary) return null;
+  const normCfg = normalizeReferralIdrConfig(res.data.summary.config);
+  const cached = readCachedReferralIdrConfig();
+  const resolvedCfg = cached && (cached.updatedAt || 0) > (normCfg.updatedAt || 0) ? cached : saveCachedReferralIdrConfig(normCfg);
   return {
     ...res.data.summary,
-    config: normalizeReferralIdrConfig(res.data.summary.config)
+    config: resolvedCfg
   };
 }
 
 export async function registerReferralCodeOnServer(
   address: string,
   code: string
-): Promise<{ success: boolean; code?: string; error?: string }> {
+): Promise<{ success: boolean; code?: string; htmlFallback?: boolean; error?: string }> {
   if (!address || !code) return { success: false, error: 'Offline' };
   const res = await requestReferralApi('/api/referral-idr/register-code', {
     method: 'POST',
@@ -271,7 +357,11 @@ export async function registerReferralCodeOnServer(
     return { success: false, error: formatMissingEndpointError(res.usedBase) };
   }
   if (!res.ok || !res.data?.success) {
-    return { success: false, error: extractReferralApiError(res, 'Failed to register referral code') };
+    return {
+      success: false,
+      htmlFallback: res.htmlFallback,
+      error: extractReferralApiError(res, 'Failed to register referral code')
+    };
   }
   return { success: true, code: res.data.code };
 }
@@ -373,7 +463,7 @@ export async function fetchAdminReferralIdrOverview(): Promise<AdminReferralIdrO
 
 export async function saveAdminReferralIdrConfig(
   config: Partial<ReferralIdrConfig>
-): Promise<{ success: boolean; config?: ReferralIdrConfig; error?: string }> {
+): Promise<{ success: boolean; config?: ReferralIdrConfig; htmlFallback?: boolean; missingEverywhere?: boolean; error?: string }> {
   const res = await requestReferralApi(
     '/api/admin/referral-idr/config',
     {
@@ -384,18 +474,24 @@ export async function saveAdminReferralIdrConfig(
     true
   );
   if (res.offline) return { success: false, error: 'Server tidak terjangkau' };
-  if (res.missingEverywhere) return { success: false, error: formatMissingEndpointError(res.usedBase) };
-  if (!res.ok || !res.data?.success) {
-    return { success: false, error: extractReferralApiError(res, 'Gagal menyimpan konfigurasi referral IDR') };
+  if (res.missingEverywhere) {
+    return { success: false, missingEverywhere: true, error: formatMissingEndpointError(res.usedBase) };
   }
-  return { success: true, config: normalizeReferralIdrConfig(res.data.config) };
+  if (!res.ok || !res.data?.success) {
+    return {
+      success: false,
+      htmlFallback: res.htmlFallback,
+      error: extractReferralApiError(res, 'Gagal menyimpan konfigurasi referral IDR')
+    };
+  }
+  return { success: true, config: saveCachedReferralIdrConfig(res.data.config) };
 }
 
 export async function actOnReferralIdrWithdrawal(
   recordId: string,
   action: 'approve' | 'reject',
   note?: string
-): Promise<{ success: boolean; record?: ReferralIdrRecord; error?: string }> {
+): Promise<{ success: boolean; record?: ReferralIdrRecord; htmlFallback?: boolean; error?: string }> {
   const res = await requestReferralApi(
     `/api/admin/referral-idr/withdrawals/${encodeURIComponent(recordId)}/action`,
     {
@@ -408,7 +504,11 @@ export async function actOnReferralIdrWithdrawal(
   if (res.offline) return { success: false, error: 'Server tidak terjangkau' };
   if (res.missingEverywhere) return { success: false, error: formatMissingEndpointError(res.usedBase) };
   if (!res.ok || !res.data?.success) {
-    return { success: false, error: extractReferralApiError(res, 'Gagal memproses permintaan tarik komisi') };
+    return {
+      success: false,
+      htmlFallback: res.htmlFallback,
+      error: extractReferralApiError(res, 'Gagal memproses permintaan tarik komisi')
+    };
   }
   return { success: true, record: res.data.record };
 }

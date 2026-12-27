@@ -17,7 +17,10 @@ import {
   actOnReferralIdrWithdrawal,
   fetchAdminReferralIdrOverview,
   formatIdrShort,
-  saveAdminReferralIdrConfig
+  normalizeReferralIdrConfig,
+  readCachedReferralIdrConfig,
+  saveAdminReferralIdrConfig,
+  saveCachedReferralIdrConfig
 } from '../services/referralIdrService';
 import { globalDeveloperSyncService } from '../services/globalDeveloperSyncService';
 import { isCloudGlobalWriteReady } from '../services/adminFirestoreAtomicService';
@@ -28,18 +31,43 @@ interface AdminReferralIdrTabProps {
 
 export const AdminReferralIdrTab: React.FC<AdminReferralIdrTabProps> = ({ showToast }) => {
   const [overview, setOverview] = useState<AdminReferralIdrOverview | null>(null);
-  const [config, setConfig] = useState<ReferralIdrConfig>(DEFAULT_REFERRAL_IDR_CONFIG);
+  const [config, setConfig] = useState<ReferralIdrConfig>(() => readCachedReferralIdrConfig() || DEFAULT_REFERRAL_IDR_CONFIG);
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [processingId, setProcessingId] = useState<string | null>(null);
+  const [backendWarning, setBackendWarning] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const data = await fetchAdminReferralIdrOverview();
+      const [data, cloudCfgRaw] = await Promise.all([
+        fetchAdminReferralIdrOverview(),
+        globalDeveloperSyncService.fetchReferralIdrConfig().catch(() => null)
+      ]);
+      const cloudCfg = cloudCfgRaw ? normalizeReferralIdrConfig(cloudCfgRaw) : null;
+      const cachedCfg = readCachedReferralIdrConfig();
+
       if (data) {
         setOverview(data);
-        setConfig(data.config);
+        setBackendWarning(null);
+        const srvCfg = data.config;
+        const bestCfg =
+          cloudCfg && (cloudCfg.updatedAt || 0) > (srvCfg.updatedAt || 0)
+            ? cloudCfg
+            : srvCfg;
+        setConfig(bestCfg);
+        saveCachedReferralIdrConfig(bestCfg);
+      } else {
+        const bestFallback =
+          cloudCfg && (!cachedCfg || (cloudCfg.updatedAt || 0) >= (cachedCfg.updatedAt || 0))
+            ? cloudCfg
+            : cachedCfg;
+        if (bestFallback) {
+          setConfig(bestFallback);
+        }
+        setBackendWarning(
+          'Endpoint server Referral IDR belum aktif atau mengembalikan HTML. Pengaturan tetap tersimpan global melalui Cloud Firestore saat Google Admin aktif, namun antrean penarikan membutuhkan server Node.js terbaru.'
+        );
       }
     } finally {
       setIsLoading(false);
@@ -62,10 +90,12 @@ export const AdminReferralIdrTab: React.FC<AdminReferralIdrTabProps> = ({ showTo
 
       if (res.success && res.config) {
         setConfig(res.config);
-        try {
-          await globalDeveloperSyncService.broadcastUpdate({ referralIdrConfig: res.config });
-        } catch {
-          // server save already succeeded
+        setBackendWarning(null);
+        saveCachedReferralIdrConfig(res.config);
+        if (canCloudWrite) {
+          await globalDeveloperSyncService.forceSaveReferralIdrConfig(res.config).catch(() => {});
+        } else {
+          await globalDeveloperSyncService.broadcastUpdate({ referralIdrConfig: res.config }).catch(() => {});
         }
         showToast({
           type: 'success',
@@ -77,13 +107,19 @@ export const AdminReferralIdrTab: React.FC<AdminReferralIdrTabProps> = ({ showTo
       }
 
       if (canCloudWrite) {
-        const cloudRes = await globalDeveloperSyncService.broadcastUpdate({ referralIdrConfig: nextDraft });
-        if (cloudRes?.firestoreOk) {
+        const directRes = await globalDeveloperSyncService.forceSaveReferralIdrConfig(nextDraft);
+        if (directRes.ok) {
           setConfig(nextDraft);
+          saveCachedReferralIdrConfig(nextDraft);
+          if (res.htmlFallback || res.missingEverywhere) {
+            setBackendWarning(
+              res.error || 'Endpoint server Referral IDR mengembalikan HTML/tidak tersedia. Perubahan disimpan langsung ke Cloud Firestore.'
+            );
+          }
           showToast({
             type: 'warning',
-            title: 'Disimpan di Cloud Firestore Saja',
-            message: `Cloud Global tersimpan, namun Server menolak: ${res.error || 'Gagal menghubungi server'}`
+            title: 'Disimpan ke Cloud Firestore',
+            message: `Pengaturan global tersimpan di Cloud (${formatIdrShort(nextDraft.commissionPerInviteIdr)}/teman). Catatan server: ${res.error || 'Server belum terupdate'}`
           });
           return;
         }
@@ -125,6 +161,11 @@ export const AdminReferralIdrTab: React.FC<AdminReferralIdrTabProps> = ({ showTo
 
   return (
     <div className="space-y-4">
+      {backendWarning && (
+        <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 leading-relaxed">
+          {backendWarning}
+        </div>
+      )}
       {/* Header & KPI Stats */}
       <div className="p-4 bg-[#141b26] border border-[#222c3c] rounded-2xl space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#212c3d] pb-3">

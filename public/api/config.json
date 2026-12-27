@@ -191,109 +191,109 @@
     "devCollateralEvmWallet": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
     "devCollateralSolanaWallet": "8jymmnpYNb8kQLyCVXjQ6RwJgqGUiaeaeYyxqcaTqTpE",
     "devIdrTreasuryLabel": "Kas Likuiditas Pinjaman Developer (IDR)",
-    "initialMaxLtvPercent": 300,
-    "marginCallLtvPercent": 300,
-    "liquidationLtvPercent": 300,
+    "initialMaxLtvPercent": 500,
+    "marginCallLtvPercent": 500,
+    "liquidationLtvPercent": 500,
     "liquidationPenaltyPercent": 100,
     "borrowAssets": {
       "USDT": {
+        "name": "Tether USD (USDT)",
         "enabled": true,
+        "networkId": "ethereum",
         "minBorrow": 100,
+        "description": "Pinjaman likuiditas USDT cepat dengan bunga tahunan kompetitif.",
         "aprPercent": 20.5,
         "maxBorrow": 250000,
-        "networkId": "ethereum",
-        "description": "Pinjaman likuiditas USDT cepat dengan bunga tahunan kompetitif.",
-        "name": "Tether USD (USDT)",
         "symbol": "USDT"
       },
       "USDC": {
-        "name": "USD Coin (USDC)",
-        "symbol": "USDC",
         "enabled": true,
-        "minBorrow": 100,
         "aprPercent": 20.8,
-        "maxBorrow": 250000,
+        "minBorrow": 100,
         "networkId": "base-mainnet",
+        "symbol": "USDC",
+        "maxBorrow": 250000,
+        "name": "USD Coin (USDC)",
         "description": "Pinjaman stabil USDC jaringan Base / Ethereum, bebas biaya tersembunyi."
       },
       "IDR": {
-        "networkId": "base-mainnet",
-        "description": "Pinjaman tunai Rupiah langsung masuk ke saldo IDR dompet Anda.",
-        "maxBorrow": 2500000000,
-        "enabled": true,
         "aprPercent": 60,
+        "networkId": "base-mainnet",
+        "symbol": "IDR",
+        "enabled": true,
         "minBorrow": 350000,
         "name": "Rupiah Digital (IDR)",
-        "symbol": "IDR"
+        "maxBorrow": 250000000,
+        "description": "Pinjaman tunai Rupiah langsung masuk ke saldo IDR dompet Anda."
       }
     },
     "collateralAssets": {
       "BTC": {
+        "minCollateral": 0.005,
+        "name": "Bitcoin (BTC)",
         "maxLtvPercent": 175,
         "networkId": "base-mainnet",
-        "name": "Bitcoin (BTC)",
-        "minCollateral": 0.0002,
         "enabled": true,
         "symbol": "BTC"
       },
       "ETH": {
-        "minCollateral": 0.005,
-        "symbol": "ETH",
         "enabled": true,
         "name": "Ethereum (ETH)",
+        "networkId": "ethereum",
         "maxLtvPercent": 175,
-        "networkId": "ethereum"
+        "minCollateral": 0.05,
+        "symbol": "ETH"
       },
       "BNB": {
+        "symbol": "BNB",
+        "enabled": true,
+        "networkId": "bsc",
         "name": "BNB Smart Chain (BNB)",
         "maxLtvPercent": 100,
-        "minCollateral": 0.02,
-        "networkId": "bsc",
-        "enabled": true,
-        "symbol": "BNB"
+        "minCollateral": 0.05
       },
       "SOL": {
-        "symbol": "SOL",
-        "maxLtvPercent": 300,
         "enabled": true,
+        "minCollateral": 0.5,
         "name": "Solana (SOL)",
-        "minCollateral": 0.1,
+        "maxLtvPercent": 300,
+        "symbol": "SOL",
         "networkId": "solana"
       },
       "BROCK": {
-        "maxLtvPercent": 55,
-        "symbol": "BROCK",
-        "minCollateral": 100,
-        "name": "BaseRocky Token (BROCK)",
         "enabled": false,
-        "networkId": "base-mainnet"
+        "networkId": "base-mainnet",
+        "minCollateral": 100,
+        "symbol": "BROCK",
+        "maxLtvPercent": 55,
+        "name": "BaseRocky Token (BROCK)"
       },
       "USDT": {
-        "minCollateral": 5,
         "maxLtvPercent": 300,
-        "name": "Tether USD (USDT)",
         "networkId": "ethereum",
-        "enabled": true,
-        "symbol": "USDT"
+        "minCollateral": 50,
+        "symbol": "USDT",
+        "name": "Tether USD (USDT)",
+        "enabled": true
       },
       "USDC": {
-        "enabled": true,
-        "name": "USD Coin (USDC)",
+        "networkId": "base-mainnet",
         "symbol": "USDC",
         "maxLtvPercent": 300,
-        "networkId": "base-mainnet",
-        "minCollateral": 5
+        "enabled": true,
+        "minCollateral": 50,
+        "name": "USD Coin (USDC)"
       },
       "IDR": {
-        "minCollateral": 50000,
-        "symbol": "IDR",
         "enabled": true,
-        "maxLtvPercent": 300,
+        "minCollateral": 450000,
+        "networkId": "base-mainnet",
+        "maxLtvPercent": 500,
         "name": "Rupiah Digital (IDR)",
-        "networkId": "base-mainnet"
+        "symbol": "IDR"
       }
     },
-    "updatedAt": 1798274143642
+    "updatedAt": 1798364212351
   },
   "stockMarketConfig": {
     "enabled": true,
@@ -3646,8 +3646,8 @@
     "coreConfig": 1794841766723,
     "earnConfig": 1797231860437,
     "earnPositions": 1795586103399,
-    "loanPositions": 1795586103399,
-    "loanConfig": 1798274143647,
+    "loanPositions": 1798364588343,
+    "loanConfig": 1798364212354,
     "supportConfig": 1795586103399,
     "supportTickets": 1795586103399,
     "futuresMarketConfig": 1798296355785,
@@ -3655,7 +3655,8 @@
     "pulseIndexConfig": 1797494208317,
     "userRtpOverrides": 1795586103399,
     "limboConfig": 1796383926352,
-    "aiGuardianConfig": 1797679575300
+    "aiGuardianConfig": 1797679575300,
+    "referralIdrConfig": 1798362414464
   },
-  "updatedAt": 1798348146414
+  "updatedAt": 1798364588343
 }

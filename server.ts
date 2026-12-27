@@ -1046,6 +1046,93 @@ interface ServerLoanPosition {
 }
 
 let serverLoanPositions: ServerLoanPosition[] = [];
+let serverDeletedLoanIds: string[] = [];
+
+const TERMINAL_LOAN_STATUS_SET = new Set(['repaid', 'rejected', 'liquidated']);
+
+function isValidLoanPositionShape(pos: any): pos is ServerLoanPosition {
+  return Boolean(
+    pos &&
+    typeof pos === 'object' &&
+    typeof pos.id === 'string' &&
+    pos.id.trim().length > 0 &&
+    typeof pos.userAddress === 'string' &&
+    pos.userAddress.trim().length > 0 &&
+    typeof pos.collateralSymbol === 'string' &&
+    typeof pos.borrowSymbol === 'string' &&
+    Number.isFinite(Number(pos.collateralAmount)) &&
+    Number(pos.collateralAmount) > 0 &&
+    Number.isFinite(Number(pos.principalAmount)) &&
+    Number(pos.principalAmount) > 0
+  );
+}
+
+function mergeServerLoanPositionPair(cur: ServerLoanPosition, inc: ServerLoanPosition): ServerLoanPosition {
+  const curTerminal = TERMINAL_LOAN_STATUS_SET.has(cur.status);
+  const incTerminal = TERMINAL_LOAN_STATUS_SET.has(inc.status);
+  const curTs = Math.max(cur.repaidAt || 0, cur.liquidatedAt || 0, cur.lastInterestCalcAt || 0, cur.approvedAt || 0, cur.createdAt || 0);
+  const incTs = Math.max(inc.repaidAt || 0, inc.liquidatedAt || 0, inc.lastInterestCalcAt || 0, inc.approvedAt || 0, inc.createdAt || 0);
+
+  let winner = incTs >= curTs ? inc : cur;
+  let loser = winner === inc ? cur : inc;
+  if (incTerminal && !curTerminal) {
+    winner = inc;
+    loser = cur;
+  } else if (curTerminal && !incTerminal) {
+    winner = cur;
+    loser = inc;
+  } else if (cur.status === 'active' && inc.status === 'pending_approval') {
+    winner = cur;
+    loser = inc;
+  } else if (inc.status === 'active' && cur.status === 'pending_approval') {
+    winner = inc;
+    loser = cur;
+  }
+
+  const bothActive = cur.status === 'active' && inc.status === 'active';
+  const mergedRemaining = bothActive
+    ? Math.min(Number(cur.remainingPrincipal) || 0, Number(inc.remainingPrincipal) || 0)
+    : Number(winner.remainingPrincipal ?? loser.remainingPrincipal ?? winner.principalAmount);
+
+  return {
+    ...loser,
+    ...winner,
+    remainingPrincipal: Number.isFinite(mergedRemaining) ? Math.max(0, mergedRemaining) : Math.max(0, Number(winner.principalAmount) || 0),
+    accruedInterestPaid: Math.max(Number(cur.accruedInterestPaid) || 0, Number(inc.accruedInterestPaid) || 0),
+    totalRepaidAmount: Math.max(Number(cur.totalRepaidAmount) || 0, Number(inc.totalRepaidAmount) || 0),
+    approvedAt: winner.approvedAt ?? loser.approvedAt,
+    repaidAt: winner.repaidAt ?? loser.repaidAt,
+    liquidatedAt: winner.liquidatedAt ?? loser.liquidatedAt,
+    repayTxHash: winner.repayTxHash || loser.repayTxHash,
+    collateralTxHash: winner.collateralTxHash || loser.collateralTxHash,
+    explorerUrl: winner.explorerUrl || loser.explorerUrl,
+    note: winner.note || loser.note
+  };
+}
+
+function mergeServerLoanPositions(
+  incoming: any[],
+  current: ServerLoanPosition[] = serverLoanPositions
+): ServerLoanPosition[] {
+  const deletedSet = new Set(serverDeletedLoanIds);
+  const map = new Map<string, ServerLoanPosition>();
+  (Array.isArray(current) ? current : []).forEach((p) => {
+    if (p?.id && !deletedSet.has(p.id)) {
+      map.set(p.id, p);
+    }
+  });
+  (Array.isArray(incoming) ? incoming : []).forEach((inc) => {
+    if (!isValidLoanPositionShape(inc)) return;
+    if (deletedSet.has(inc.id)) return;
+    const cur = map.get(inc.id);
+    if (!cur) {
+      map.set(inc.id, inc);
+      return;
+    }
+    map.set(inc.id, mergeServerLoanPositionPair(cur, inc));
+  });
+  return Array.from(map.values()).sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+}
 
 function computeServerLoanStats() {
   let activeCount = 0;
@@ -4020,7 +4107,7 @@ async function syncFromCloudFirestore() {
           adoptedFromCloud = true;
         }
         if (Array.isArray(cloudState.loanPositions) && shouldTakeSection('loanPositions')) {
-          serverLoanPositions = cloudState.loanPositions;
+          serverLoanPositions = mergeServerLoanPositions(cloudState.loanPositions, serverLoanPositions);
           serverSectionTimestamps.loanPositions = safeAdoptedTs(cloudSecTs.loanPositions);
           adoptedFromCloud = true;
         }
@@ -4328,7 +4415,7 @@ async function syncFromCloudFirestore() {
           changed = true;
         }
         if (Array.isArray(val.loanPositions) && allowDevSection('loanPositions')) {
-          serverLoanPositions = val.loanPositions;
+          serverLoanPositions = mergeServerLoanPositions(val.loanPositions, serverLoanPositions);
           serverSectionTimestamps.loanPositions = safeSnapTs(incomingSecTs.loanPositions);
           changed = true;
         }
@@ -4507,7 +4594,7 @@ async function syncFromCloudFirestore() {
           };
           changed = true;
         } else if (field === 'loanPositions' && Array.isArray(val)) {
-          serverLoanPositions = val;
+          serverLoanPositions = mergeServerLoanPositions(val, serverLoanPositions);
           changed = true;
         } else if (field === 'supportConfig' && typeof val === 'object') {
           serverConfig.supportConfig = { ...serverConfig.supportConfig, ...val };
@@ -4629,8 +4716,13 @@ function loadDatabase() {
         if (Array.isArray(parsed.earnPositions)) {
           serverEarnPositions = parsed.earnPositions;
         }
+        if (Array.isArray(parsed.deletedLoanIds)) {
+          serverDeletedLoanIds = Array.from(
+            new Set<string>(parsed.deletedLoanIds.filter((id: any): id is string => typeof id === 'string' && id.trim().length > 0))
+          ).slice(-500);
+        }
         if (Array.isArray(parsed.loanPositions)) {
-          serverLoanPositions = parsed.loanPositions;
+          serverLoanPositions = mergeServerLoanPositions(parsed.loanPositions, []);
         }
         if (Array.isArray(parsed.supportTickets)) {
           serverSupportTickets = parsed.supportTickets;
@@ -4953,6 +5045,7 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
       futuresStats: serverFuturesStats,
       earnPositions: serverEarnPositions,
       loanPositions: serverLoanPositions,
+      deletedLoanIds: serverDeletedLoanIds.slice(-500),
       supportTickets: serverSupportTickets,
       config: serverConfig,
       liquidityPools: serverLiquidityPools,
@@ -6827,17 +6920,32 @@ async function startServer() {
   });
 
   app.get('/api/loan/positions', (req, res) => {
-    const { address, scope } = req.query;
+    res.setHeader('Content-Type', 'application/json; charset=UTF-8');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    const { address, addresses, scope } = req.query;
     const isAdmin = isAdminAuthenticated(req);
     const wantsAll = isAdmin && String(scope || '').toLowerCase() === 'all';
+    const targetSet = new Set<string>();
+    if (typeof address === 'string' && address.trim()) {
+      address.split(',').forEach((a) => {
+        const clean = a.trim().toLowerCase();
+        if (clean) targetSet.add(clean);
+      });
+    }
+    if (typeof addresses === 'string' && addresses.trim()) {
+      addresses.split(',').forEach((a) => {
+        const clean = a.trim().toLowerCase();
+        if (clean) targetSet.add(clean);
+      });
+    }
     let filtered = isAdmin ? serverLoanPositions : [];
-    if (!wantsAll && address && typeof address === 'string' && address.trim()) {
-      const target = address.trim().toLowerCase();
-      filtered = serverLoanPositions.filter(p => (p.userAddress || '').toLowerCase() === target);
+    if (!wantsAll && targetSet.size > 0) {
+      filtered = serverLoanPositions.filter(p => targetSet.has((p.userAddress || '').trim().toLowerCase()));
     }
     res.json({
       success: true,
       positions: filtered,
+      deletedIds: serverDeletedLoanIds.slice(-200),
       isAdmin,
       allCount: serverLoanPositions.length,
       stats: computeServerLoanStats(),
@@ -6845,45 +6953,34 @@ async function startServer() {
     });
   });
 
-  app.post('/api/loan/borrow', (req, res) => {
-    const pos = req.body?.position || req.body;
-    if (
-      !pos ||
-      !pos.userAddress ||
-      !pos.collateralSymbol ||
-      !pos.borrowSymbol ||
-      !Number.isFinite(Number(pos.collateralAmount)) ||
-      Number(pos.collateralAmount) <= 0 ||
-      !Number.isFinite(Number(pos.principalAmount)) ||
-      Number(pos.principalAmount) <= 0
-    ) {
-      return res.status(400).json({ success: false, message: 'Data pengajuan pinjaman tidak valid.' });
-    }
+  const normalizeIncomingLoanRecord = (pos: any, isBackfill = false): ServerLoanPosition => {
+    const now = Date.now();
     const colSym = String(pos.collateralSymbol).toUpperCase();
     const borSym = String(pos.borrowSymbol).toUpperCase();
     const colCfg = (serverConfig.loanConfig?.collateralAssets as any)?.[colSym];
     const borCfg = (serverConfig.loanConfig?.borrowAssets as any)?.[borSym];
-
-    if (serverConfig.loanConfig?.enabled === false) {
-      return res.status(403).json({ success: false, message: 'Fitur Pinjaman sedang dinonaktifkan oleh Admin.' });
-    }
-    if (colCfg && colCfg.enabled === false) {
-      return res.status(403).json({ success: false, message: `Jaminan ${colSym} sedang dinonaktifkan.` });
-    }
-    if (borCfg && borCfg.enabled === false) {
-      return res.status(403).json({ success: false, message: `Aset pinjaman ${borSym} sedang dinonaktifkan.` });
-    }
-
-    const now = Date.now();
     const termDays = Number(pos.termDays) || 30;
     const isAutoApprove = serverConfig.loanConfig?.autoApproveInstantLoan !== false;
     const devWallet = colSym === 'SOL'
-      ? (serverConfig.loanConfig?.devCollateralSolanaWallet || pos.devCollateralWallet)
-      : (serverConfig.loanConfig?.devCollateralEvmWallet || pos.devCollateralWallet);
+      ? (serverConfig.loanConfig?.devCollateralSolanaWallet || pos.devCollateralWallet || '')
+      : (serverConfig.loanConfig?.devCollateralEvmWallet || pos.devCollateralWallet || '');
 
-    const newPos: ServerLoanPosition = {
-      id: pos.id || `loan_${now}_${Math.random().toString(36).slice(2, 8)}`,
-      userAddress: pos.userAddress,
+    const validStatuses = new Set(['pending_approval', 'active', 'repaid', 'rejected', 'liquidated']);
+    const resolvedStatus: ServerLoanPosition['status'] =
+      validStatuses.has(pos.status)
+        ? pos.status
+        : (isAutoApprove ? 'active' : 'pending_approval');
+
+    const createdAt = Number(pos.createdAt) || now;
+    const principalAmount = Number(pos.principalAmount);
+    const hasExplicitRemaining = pos.remainingPrincipal !== undefined && pos.remainingPrincipal !== null && Number.isFinite(Number(pos.remainingPrincipal));
+    const remainingPrincipal = resolvedStatus === 'repaid'
+      ? 0
+      : (isBackfill && hasExplicitRemaining ? Math.max(0, Number(pos.remainingPrincipal)) : (hasExplicitRemaining ? Math.max(0, Number(pos.remainingPrincipal)) : principalAmount));
+
+    return {
+      id: typeof pos.id === 'string' && pos.id.trim() ? pos.id.trim() : `loan_${now}_${Math.random().toString(36).slice(2, 8)}`,
+      userAddress: String(pos.userAddress).trim(),
       collateralSymbol: colSym,
       collateralNetworkId: pos.collateralNetworkId || colCfg?.networkId || 'base-mainnet',
       collateralAmount: Number(pos.collateralAmount),
@@ -6891,8 +6988,8 @@ async function startServer() {
       collateralValueUsd: Number(pos.collateralValueUsd) || 0,
       borrowSymbol: borSym,
       borrowNetworkId: pos.borrowNetworkId || borCfg?.networkId || 'base-mainnet',
-      principalAmount: Number(pos.principalAmount),
-      remainingPrincipal: Number(pos.principalAmount),
+      principalAmount,
+      remainingPrincipal,
       principalUsd: Number(pos.principalUsd) || 0,
       aprPercent: Number(pos.aprPercent) || Number(borCfg?.aprPercent || 9.5),
       termDays,
@@ -6900,33 +6997,108 @@ async function startServer() {
       marginCallLtvPercent: Number(pos.marginCallLtvPercent || serverConfig.loanConfig?.marginCallLtvPercent || 78),
       liquidationLtvPercent: Number(pos.liquidationLtvPercent || serverConfig.loanConfig?.liquidationLtvPercent || 85),
       liquidationPriceUsd: Number(pos.liquidationPriceUsd) || 0,
-      accruedInterestPaid: 0,
-      totalRepaidAmount: 0,
-      createdAt: Number(pos.createdAt) || now,
-      dueAt: Number(pos.dueAt) || (now + termDays * 86400000),
-      lastInterestCalcAt: Number(pos.lastInterestCalcAt) || now,
-      approvedAt: isAutoApprove ? now : undefined,
-      status: pos.status || (isAutoApprove ? 'active' : 'pending_approval'),
-      devCollateralWallet: devWallet,
+      accruedInterestPaid: Math.max(0, Number(pos.accruedInterestPaid) || 0),
+      totalRepaidAmount: Math.max(0, Number(pos.totalRepaidAmount) || 0),
+      createdAt,
+      dueAt: Number(pos.dueAt) || (createdAt + termDays * 86400000),
+      lastInterestCalcAt: Number(pos.lastInterestCalcAt) || createdAt,
+      approvedAt: Number(pos.approvedAt) || (resolvedStatus === 'active' || resolvedStatus === 'repaid' ? createdAt : undefined),
+      repaidAt: Number(pos.repaidAt) || (resolvedStatus === 'repaid' ? now : undefined),
+      liquidatedAt: Number(pos.liquidatedAt) || (resolvedStatus === 'liquidated' ? now : undefined),
+      status: resolvedStatus,
+      devCollateralWallet: pos.devCollateralWallet || devWallet,
       settlementType: pos.settlementType === 'onchain' ? 'onchain' : 'internal',
-      collateralTxHash: pos.collateralTxHash || `LOAN-${now.toString(36).toUpperCase()}`,
+      collateralTxHash: pos.collateralTxHash || `LOAN-${createdAt.toString(36).toUpperCase()}`,
+      repayTxHash: pos.repayTxHash || undefined,
       explorerUrl: pos.explorerUrl,
       note: pos.note
     };
+  };
 
-    const idx = serverLoanPositions.findIndex(p => p.id === newPos.id);
-    if (idx >= 0) {
-      serverLoanPositions[idx] = newPos;
-    } else {
-      serverLoanPositions.unshift(newPos);
+  app.post('/api/loan/borrow', (req, res) => {
+    const pos = req.body?.position || req.body;
+    const isBackfill = Boolean(req.body?.isBackfill);
+    if (!isValidLoanPositionShape(pos)) {
+      return res.status(400).json({ success: false, message: 'Data pengajuan pinjaman tidak valid.' });
     }
+    const colSym = String(pos.collateralSymbol).toUpperCase();
+    const borSym = String(pos.borrowSymbol).toUpperCase();
+    const colCfg = (serverConfig.loanConfig?.collateralAssets as any)?.[colSym];
+    const borCfg = (serverConfig.loanConfig?.borrowAssets as any)?.[borSym];
+
+    if (!isBackfill) {
+      if (serverConfig.loanConfig?.enabled === false) {
+        return res.status(403).json({ success: false, message: 'Fitur Pinjaman sedang dinonaktifkan oleh Admin.' });
+      }
+      if (colCfg && colCfg.enabled === false) {
+        return res.status(403).json({ success: false, message: `Jaminan ${colSym} sedang dinonaktifkan.` });
+      }
+      if (borCfg && borCfg.enabled === false) {
+        return res.status(403).json({ success: false, message: `Aset pinjaman ${borSym} sedang dinonaktifkan.` });
+      }
+    }
+
+    if (serverDeletedLoanIds.includes(pos.id)) {
+      return res.json({
+        success: true,
+        deleted: true,
+        deletedIds: serverDeletedLoanIds.slice(-200),
+        stats: computeServerLoanStats()
+      });
+    }
+
+    const now = Date.now();
+    const normalizedPos = normalizeIncomingLoanRecord(pos, isBackfill);
+    serverLoanPositions = mergeServerLoanPositions([normalizedPos], serverLoanPositions);
+    const storedPos = serverLoanPositions.find(p => p.id === normalizedPos.id) || normalizedPos;
     markSectionUpdated('loanPositions', now);
     saveDatabase(true, true);
     void flushCloudSaveNow(3000);
 
     res.json({
       success: true,
-      position: newPos,
+      position: storedPos,
+      stats: computeServerLoanStats()
+    });
+  });
+
+  app.post('/api/loan/sync', (req, res) => {
+    const incomingList = Array.isArray(req.body?.positions) ? req.body.positions : [];
+    const deletedSet = new Set(serverDeletedLoanIds);
+    const validIncoming: ServerLoanPosition[] = [];
+    for (const rawPos of incomingList.slice(0, 200)) {
+      if (!isValidLoanPositionShape(rawPos)) continue;
+      if (deletedSet.has(rawPos.id)) continue;
+      validIncoming.push(normalizeIncomingLoanRecord(rawPos, true));
+    }
+    const beforeSnapshot = JSON.stringify(serverLoanPositions);
+    if (validIncoming.length > 0) {
+      serverLoanPositions = mergeServerLoanPositions(validIncoming, serverLoanPositions);
+    }
+    const changed = JSON.stringify(serverLoanPositions) !== beforeSnapshot;
+    if (changed) {
+      const now = Date.now();
+      markSectionUpdated('loanPositions', now);
+      saveDatabase(true, true);
+      void flushCloudSaveNow(3000);
+    }
+    const syncedAddresses = new Set<string>();
+    validIncoming.forEach((p) => syncedAddresses.add(p.userAddress.toLowerCase()));
+    if (typeof req.body?.addresses === 'string') {
+      req.body.addresses.split(',').forEach((a: string) => {
+        const clean = a.trim().toLowerCase();
+        if (clean) syncedAddresses.add(clean);
+      });
+    }
+    const userPositions = syncedAddresses.size > 0
+      ? serverLoanPositions.filter(p => syncedAddresses.has((p.userAddress || '').trim().toLowerCase()))
+      : [];
+    res.json({
+      success: true,
+      syncedCount: validIncoming.length,
+      changed,
+      positions: userPositions,
+      deletedIds: serverDeletedLoanIds.slice(-200),
       stats: computeServerLoanStats()
     });
   });
@@ -7020,9 +7192,13 @@ async function startServer() {
 
     if (action === 'delete') {
       serverLoanPositions.splice(idx, 1);
+      if (id && !serverDeletedLoanIds.includes(id)) {
+        serverDeletedLoanIds.push(id);
+        if (serverDeletedLoanIds.length > 500) serverDeletedLoanIds = serverDeletedLoanIds.slice(-500);
+      }
       markSectionUpdated('loanPositions', now);
       saveDatabase(true, true);
-      return res.json({ success: true, deleted: true, stats: computeServerLoanStats() });
+      return res.json({ success: true, deleted: true, deletedIds: serverDeletedLoanIds.slice(-200), stats: computeServerLoanStats() });
     }
 
     if (action === 'approve') {
@@ -7055,10 +7231,15 @@ async function startServer() {
   app.delete('/api/admin/loan/position/:id', requireAdminAuth, (req, res) => {
     const { id } = req.params;
     serverLoanPositions = serverLoanPositions.filter(p => p.id !== id);
+    if (id && !serverDeletedLoanIds.includes(id)) {
+      serverDeletedLoanIds.push(id);
+      if (serverDeletedLoanIds.length > 500) serverDeletedLoanIds = serverDeletedLoanIds.slice(-500);
+    }
     markSectionUpdated('loanPositions');
     saveDatabase(true, true);
     res.json({
       success: true,
+      deletedIds: serverDeletedLoanIds.slice(-200),
       stats: computeServerLoanStats()
     });
   });
@@ -7286,7 +7467,7 @@ async function startServer() {
       markSectionUpdated('loanConfig', nowTs);
     }
     if (Array.isArray(loanPositions)) {
-      serverLoanPositions = loanPositions;
+      serverLoanPositions = mergeServerLoanPositions(loanPositions, serverLoanPositions);
       markSectionUpdated('loanPositions', nowTs);
     }
     if (priceOverrides && typeof priceOverrides === 'object') {

@@ -2608,8 +2608,33 @@ export const broadcastDeveloperControlGlobally = async (
       window.dispatchEvent(new CustomEvent('loan-config-updated', { detail: payload.loanConfig }));
     }
     if (payload.loanPositions && Array.isArray(payload.loanPositions)) {
-      localStorage.setItem(STORAGE_LOAN_POSITIONS_KEY, JSON.stringify(payload.loanPositions));
-      window.dispatchEvent(new CustomEvent('loan-positions-updated', { detail: payload.loanPositions }));
+      try {
+        const curRaw = localStorage.getItem(STORAGE_LOAN_POSITIONS_KEY);
+        const curList = curRaw ? JSON.parse(curRaw) : [];
+        const byId = new Map<string, any>();
+        if (Array.isArray(curList)) curList.forEach((p: any) => { if (p?.id) byId.set(p.id, p); });
+        payload.loanPositions.forEach((inc: any) => {
+          if (!inc?.id) return;
+          const prev = byId.get(inc.id);
+          if (!prev) {
+            byId.set(inc.id, inc);
+            return;
+          }
+          const terminal = new Set(['repaid', 'rejected', 'liquidated']);
+          const prevTs = Math.max(prev.repaidAt || 0, prev.liquidatedAt || 0, prev.lastInterestCalcAt || 0, prev.approvedAt || 0, prev.createdAt || 0);
+          const incTs = Math.max(inc.repaidAt || 0, inc.liquidatedAt || 0, inc.lastInterestCalcAt || 0, inc.approvedAt || 0, inc.createdAt || 0);
+          const winner = (terminal.has(inc.status) && !terminal.has(prev.status))
+            ? inc
+            : (terminal.has(prev.status) && !terminal.has(inc.status))
+            ? prev
+            : (incTs >= prevTs ? inc : prev);
+          const loser = winner === inc ? prev : inc;
+          byId.set(inc.id, { ...loser, ...winner });
+        });
+        const mergedLoans = Array.from(byId.values()).sort((a: any, b: any) => (b.createdAt || 0) - (a.createdAt || 0));
+        localStorage.setItem(STORAGE_LOAN_POSITIONS_KEY, JSON.stringify(mergedLoans));
+        window.dispatchEvent(new CustomEvent('loan-positions-updated', { detail: mergedLoans }));
+      } catch {}
     }
     if (payload.stockMarketConfig && typeof payload.stockMarketConfig === 'object') {
       localStorage.setItem(STORAGE_STOCK_ADMIN_CONFIG_KEY, JSON.stringify(payload.stockMarketConfig));

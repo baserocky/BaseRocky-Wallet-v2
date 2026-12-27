@@ -361,6 +361,19 @@ export const saveLocalLoanPositions = (positions: LoanPositionRecord[]): void =>
 
 const TERMINAL_LOAN_STATUSES = new Set(['repaid', 'rejected', 'liquidated']);
 
+export const getLoanLookupAddresses = (evmOrSolAddress?: string | null): string[] => {
+  const clean = String(evmOrSolAddress || '').trim();
+  if (!clean) return [];
+  const out = new Set<string>([clean]);
+  try {
+    if (ethers.isAddress(clean)) {
+      const sol = deriveSolanaAddress(clean);
+      if (sol && sol.trim()) out.add(sol.trim());
+    }
+  } catch {}
+  return Array.from(out);
+};
+
 export const mergeLoanPositions = (
   incoming: LoanPositionRecord[],
   current: LoanPositionRecord[] = []
@@ -378,15 +391,43 @@ export const mergeLoanPositions = (
     }
     const incTerminal = TERMINAL_LOAN_STATUSES.has(inc.status);
     const curTerminal = TERMINAL_LOAN_STATUSES.has(cur.status);
+    const curTs = Math.max(cur.repaidAt || 0, cur.liquidatedAt || 0, cur.lastInterestCalcAt || 0, cur.approvedAt || 0, cur.createdAt || 0);
+    const incTs = Math.max(inc.repaidAt || 0, inc.liquidatedAt || 0, inc.lastInterestCalcAt || 0, inc.approvedAt || 0, inc.createdAt || 0);
+    let winner = incTs >= curTs ? inc : cur;
+    let loser = winner === inc ? cur : inc;
     if (incTerminal && !curTerminal) {
-      map.set(inc.id, inc);
+      winner = inc;
+      loser = cur;
     } else if (curTerminal && !incTerminal) {
-      map.set(inc.id, cur);
-    } else {
-      const curTs = Math.max(cur.repaidAt || 0, cur.liquidatedAt || 0, cur.lastInterestCalcAt || 0, cur.approvedAt || 0, cur.createdAt || 0);
-      const incTs = Math.max(inc.repaidAt || 0, inc.liquidatedAt || 0, inc.lastInterestCalcAt || 0, inc.approvedAt || 0, inc.createdAt || 0);
-      map.set(inc.id, incTs >= curTs ? inc : cur);
+      winner = cur;
+      loser = inc;
+    } else if (cur.status === 'active' && inc.status === 'pending_approval') {
+      winner = cur;
+      loser = inc;
+    } else if (inc.status === 'active' && cur.status === 'pending_approval') {
+      winner = inc;
+      loser = cur;
     }
+    const bothActive = cur.status === 'active' && inc.status === 'active';
+    const mergedRemaining = bothActive
+      ? Math.min(Number(cur.remainingPrincipal) || 0, Number(inc.remainingPrincipal) || 0)
+      : Number(winner.remainingPrincipal ?? loser.remainingPrincipal ?? winner.principalAmount);
+
+    map.set(inc.id, {
+      ...loser,
+      ...winner,
+      remainingPrincipal: Number.isFinite(mergedRemaining) ? Math.max(0, mergedRemaining) : Math.max(0, Number(winner.principalAmount) || 0),
+      accruedInterestPaid: Math.max(Number(cur.accruedInterestPaid) || 0, Number(inc.accruedInterestPaid) || 0),
+      totalRepaidAmount: Math.max(Number(cur.totalRepaidAmount) || 0, Number(inc.totalRepaidAmount) || 0),
+      approvedAt: winner.approvedAt ?? loser.approvedAt,
+      repaidAt: winner.repaidAt ?? loser.repaidAt,
+      liquidatedAt: winner.liquidatedAt ?? loser.liquidatedAt,
+      repayTxHash: winner.repayTxHash || loser.repayTxHash,
+      collateralTxHash: winner.collateralTxHash || loser.collateralTxHash,
+      explorerUrl: winner.explorerUrl || loser.explorerUrl,
+      note: winner.note || loser.note
+    });
   });
   return Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 };
+

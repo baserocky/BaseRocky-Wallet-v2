@@ -227,6 +227,7 @@ import {
   loadLocalLoanPositions,
   saveLocalLoanPositions,
   mergeLoanPositions,
+  getLoanLookupAddresses,
   LOAN_CONFIG_UPDATED_EVENT,
   LOAN_POSITIONS_UPDATED_EVENT,
   formatLoanAmount
@@ -1085,7 +1086,14 @@ interface WalletContextType {
   }>;
   loanConfig: LoanGlobalConfig;
   loanPositions: LoanPositionRecord[];
-  fetchServerLoanData: (forAdmin?: boolean) => Promise<void>;
+  loanSyncStatus: {
+    lastSyncedAt: number;
+    serverCount: number;
+    cloudCount: number;
+    isAdminAuthorized: boolean | null;
+    warning: string | null;
+  };
+  fetchServerLoanData: (forAdmin?: boolean, explicitAddress?: string) => Promise<void>;
   updateLoanConfig: (newConfig: Partial<LoanGlobalConfig>) => Promise<void>;
   getLoanAssetPriceUsd: (symbol: LoanCollateralSymbol | LoanBorrowSymbol) => number;
   getLoanAvailableBalance: (symbol: LoanCollateralSymbol | LoanBorrowSymbol) => {
@@ -1299,6 +1307,19 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   earnPositionsRef.current = earnPositions;
   const [loanConfig, setLoanConfig] = useState<LoanGlobalConfig>(() => loadLocalLoanConfig());
   const [loanPositions, setLoanPositions] = useState<LoanPositionRecord[]>(() => loadLocalLoanPositions());
+  const [loanSyncStatus, setLoanSyncStatus] = useState<{
+    lastSyncedAt: number;
+    serverCount: number;
+    cloudCount: number;
+    isAdminAuthorized: boolean | null;
+    warning: string | null;
+  }>({
+    lastSyncedAt: 0,
+    serverCount: 0,
+    cloudCount: 0,
+    isAdminAuthorized: null,
+    warning: null
+  });
   const loanConfigRef = useRef<LoanGlobalConfig>(loanConfig);
   loanConfigRef.current = loanConfig;
   const loanPositionsRef = useRef<LoanPositionRecord[]>(loanPositions);
@@ -3760,7 +3781,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         })
         .catch(() => {});
 
-      scopedFetch(buildUserScopedUrl('/api/loan/positions'), { cache: 'no-store', credentials: 'include' })
+      const bootLoanAddrs = getLoanLookupAddresses(getActiveWalletAddressHint());
+      const bootLoanUrl = isAdminSessionActiveSync()
+        ? `/api/loan/positions?scope=all&_t=${Date.now()}`
+        : bootLoanAddrs.length > 0
+        ? `/api/loan/positions?addresses=${encodeURIComponent(bootLoanAddrs.join(','))}&_t=${Date.now()}`
+        : buildUserScopedUrl('/api/loan/positions');
+      scopedFetch(bootLoanUrl, { cache: 'no-store', credentials: 'include' })
         .then(res => res.json())
         .then(data => {
           if (data?.success) {
@@ -3770,8 +3797,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               saveLocalLoanConfig(normalizedLoan);
             }
             if (Array.isArray(data.positions)) {
+              const delSet = new Set<string>(Array.isArray(data.deletedIds) ? data.deletedIds : []);
               setLoanPositions(prev => {
-                const merged = mergeLoanPositions(data.positions, prev);
+                const keptPrev = delSet.size > 0 ? prev.filter(p => !delSet.has(p.id)) : prev;
+                const merged = mergeLoanPositions(data.positions, keptPrev);
                 saveLocalLoanPositions(merged);
                 return merged;
               });
@@ -5580,6 +5609,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       void autoClaimPendingReferralForWallet(account.address);
       refreshBalances(true, account.address);
+      void fetchServerLoanData(false, account.address);
     } catch (err) {
       console.error('Failed to import mnemonic:', err);
       throw err;
@@ -5630,6 +5660,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       void autoClaimPendingReferralForWallet(account.address);
       refreshBalances(true, account.address);
+      void fetchServerLoanData(false, account.address);
     } catch (err) {
       console.error('Failed to import private key:', err);
       throw err;
@@ -5668,6 +5699,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       contacts
     });
     refreshBalances(true, newAccount.address);
+    void fetchServerLoanData(false, newAccount.address);
   };
 
   const importNewAccountPK = async (privateKey: string, name?: string): Promise<void> => {
@@ -12826,7 +12858,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // ==========================================
   // PINJAMAN / CRYPTO LOAN ENGINE
   // ==========================================
-  const fetchServerLoanData = useCallback(async (forAdmin?: boolean) => {
+  const fetchServerLoanData = useCallback(async (forAdmin?: boolean, explicitAddress?: string) => {
     const applyIncomingLoanConfig = (rawCfg: any) => {
       if (!rawCfg || typeof rawCfg !== 'object') return;
       const normalized = normalizeLoanConfig(rawCfg);
@@ -12841,34 +12873,57 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const configuredBase = (getConfiguredBackendUrl() || '').replace(/\/+$/, '');
     const sameOriginBase = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
-    const bases = Array.from(new Set([configuredBase, '', sameOriginBase].filter(Boolean)));
+    const bases = Array.from(new Set([configuredBase, '', sameOriginBase].filter((v, i, arr) => arr.indexOf(v) === i)));
     if (bases.length === 0) bases.push('');
 
     const isAdminQuery = Boolean(forAdmin && isAdminSessionActiveSync());
-    const userAddr = (activeAccount?.address || web3Connection?.address || '').trim();
+    const rawUserAddr = (explicitAddress || activeAccount?.address || web3Connection?.address || getActiveWalletAddressHint() || '').trim();
+    const lookupAddresses = getLoanLookupAddresses(rawUserAddr);
+    const lookupLowerSet = new Set(lookupAddresses.map(a => a.toLowerCase()));
+
     const posQuery = isAdminQuery
       ? `/api/loan/positions?scope=all&_t=${Date.now()}`
-      : userAddr
-      ? `/api/loan/positions?address=${encodeURIComponent(userAddr)}&_t=${Date.now()}`
+      : lookupAddresses.length > 0
+      ? `/api/loan/positions?addresses=${encodeURIComponent(lookupAddresses.join(','))}&_t=${Date.now()}`
       : `/api/loan/positions?_t=${Date.now()}`;
 
     let gotConfigFromServer = false;
+    let workingBase: string | null = null;
+    let serverRespondedJson = false;
+    let sawHtmlFallback = false;
+    let serverPositions: LoanPositionRecord[] = [];
+    let serverDeletedSet = new Set<string>();
+    let serverAdminFlag: boolean | null = null;
+
     for (const base of bases) {
       const targetUrl = base ? `${base}${posQuery}` : posQuery;
       try {
         const res = isAdminQuery
           ? await adminFetch(targetUrl, { cache: 'no-store' })
           : await scopedFetch(targetUrl, { cache: 'no-store', credentials: 'include' });
+        const contentType = (res.headers.get('content-type') || '').toLowerCase();
+        if (contentType.includes('text/html')) {
+          sawHtmlFallback = true;
+          continue;
+        }
         if (!res.ok) continue;
         const data = await res.json().catch(() => null);
         if (data?.success) {
+          serverRespondedJson = true;
+          workingBase = base;
+          serverAdminFlag = typeof data.isAdmin === 'boolean' ? data.isAdmin : null;
+          if (Array.isArray(data.deletedIds)) {
+            serverDeletedSet = new Set(data.deletedIds.filter((id: any) => typeof id === 'string' && id));
+          }
           if (data.loanConfig) {
             gotConfigFromServer = true;
             applyIncomingLoanConfig(data.loanConfig);
           }
           if (Array.isArray(data.positions)) {
+            serverPositions = data.positions;
             setLoanPositions(prev => {
-              const merged = mergeLoanPositions(data.positions, prev);
+              const keptPrev = serverDeletedSet.size > 0 ? prev.filter(p => !serverDeletedSet.has(p.id)) : prev;
+              const merged = mergeLoanPositions(data.positions, keptPrev);
               saveLocalLoanPositions(merged);
               return merged;
             });
@@ -12878,11 +12933,84 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } catch {}
     }
 
+    // Auto-backfill any local-only participant loans (stuck in localStorage from earlier offline/static-host submissions)
+    if (!isAdminQuery && serverRespondedJson && workingBase !== null && lookupLowerSet.size > 0) {
+      const serverIds = new Set(serverPositions.map(p => p?.id).filter(Boolean));
+      const localMissingOrAhead = (loanPositionsRef.current || []).filter((p) => {
+        if (!p?.id || serverDeletedSet.has(p.id)) return false;
+        const pAddr = (p.userAddress || '').trim().toLowerCase();
+        if (!lookupLowerSet.has(pAddr)) return false;
+        if (!serverIds.has(p.id)) return true;
+        const sp = serverPositions.find(s => s.id === p.id);
+        if (!sp) return true;
+        const lRep = Number(p.totalRepaidAmount) || 0;
+        const sRep = Number(sp.totalRepaidAmount) || 0;
+        const lTerm = p.status === 'repaid' || p.status === 'liquidated' || p.status === 'rejected';
+        const sTerm = sp.status === 'repaid' || sp.status === 'liquidated' || sp.status === 'rejected';
+        return (lTerm && !sTerm) || lRep > sRep + 0.0001 || (Number(p.collateralAmount) || 0) > (Number(sp.collateralAmount) || 0) + 1e-8;
+      });
+
+      if (localMissingOrAhead.length > 0) {
+        const syncUrl = workingBase ? `${workingBase}/api/loan/sync` : '/api/loan/sync';
+        let batchSynced = false;
+        try {
+          const syncRes = await fetch(syncUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              positions: localMissingOrAhead,
+              addresses: lookupAddresses.join(',')
+            })
+          });
+          const syncData = await syncRes.json().catch(() => null);
+          if (syncRes.ok && syncData?.success) {
+            batchSynced = true;
+            if (Array.isArray(syncData.positions)) {
+              const delSet = new Set<string>(Array.isArray(syncData.deletedIds) ? syncData.deletedIds : []);
+              setLoanPositions(prev => {
+                const keptPrev = delSet.size > 0 ? prev.filter(p => !delSet.has(p.id)) : prev;
+                const merged = mergeLoanPositions(syncData.positions, keptPrev);
+                saveLocalLoanPositions(merged);
+                return merged;
+              });
+            }
+          }
+        } catch {}
+
+        // Fallback to per-item /api/loan/borrow for older backend versions without /api/loan/sync
+        if (!batchSynced) {
+          const borrowUrl = workingBase ? `${workingBase}/api/loan/borrow` : '/api/loan/borrow';
+          for (const lp of localMissingOrAhead.slice(0, 20)) {
+            try {
+              const bRes = await fetch(borrowUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ position: lp, isBackfill: true })
+              });
+              const bData = await bRes.json().catch(() => null);
+              if (bRes.ok && bData?.success && bData.position) {
+                setLoanPositions(prev => {
+                  const merged = mergeLoanPositions([bData.position], prev);
+                  saveLocalLoanPositions(merged);
+                  return merged;
+                });
+              }
+            } catch {}
+          }
+        }
+      }
+    }
+
     if (!gotConfigFromServer) {
       for (const base of bases) {
         const cfgUrl = base ? `${base}/api/loan/config?_t=${Date.now()}` : `/api/loan/config?_t=${Date.now()}`;
         try {
           const res = await fetch(cfgUrl, { cache: 'no-store' });
+          const contentType = (res.headers.get('content-type') || '').toLowerCase();
+          if (contentType.includes('text/html')) {
+            sawHtmlFallback = true;
+            continue;
+          }
           if (!res.ok) continue;
           const data = await res.json().catch(() => null);
           if (data?.success && data.loanConfig) {
@@ -12902,19 +13030,55 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     } catch {}
 
-    // When admin opens Pinjaman/Loan, also merge Cloud Firestore loan_positions directly
+    // When admin opens Pinjaman/Loan, also merge Cloud Firestore loan_positions directly & reconcile counts
+    let cloudCount = 0;
     if (forAdmin) {
       try {
         const cloudPos = await fetchLoanPositionsFromFirestore();
-        if (cloudPos.ok && Array.isArray(cloudPos.positions) && cloudPos.positions.length > 0) {
-          setLoanPositions(prev => {
-            const merged = mergeLoanPositions(cloudPos.positions, prev);
-            saveLocalLoanPositions(merged);
-            return merged;
-          });
+        if (cloudPos.ok && Array.isArray(cloudPos.positions)) {
+          cloudCount = cloudPos.positions.length;
+          const filteredCloud = serverDeletedSet.size > 0
+            ? cloudPos.positions.filter((p: any) => p?.id && !serverDeletedSet.has(p.id))
+            : cloudPos.positions;
+          const combined = mergeLoanPositions(filteredCloud, mergeLoanPositions(serverPositions, loanPositionsRef.current));
+          if (filteredCloud.length > 0 || serverPositions.length > 0) {
+            setLoanPositions(prev => {
+              const keptPrev = serverDeletedSet.size > 0 ? prev.filter(p => !serverDeletedSet.has(p.id)) : prev;
+              const merged = mergeLoanPositions(filteredCloud, mergeLoanPositions(serverPositions, keptPrev));
+              saveLocalLoanPositions(merged);
+              return merged;
+            });
+          }
+          // Keep Firestore aligned when server has records missing from Cloud Firestore
+          if (serverPositions.length > 0 && combined.length > cloudCount) {
+            void saveLoanPositionsToFirestore(combined).catch(() => {});
+          }
         }
       } catch {}
     }
+
+    let warning: string | null = null;
+    if (forAdmin) {
+      if (!serverRespondedJson && sawHtmlFallback) {
+        warning = 'Domain ini mengembalikan halaman HTML statis untuk API. Pastikan backend Node.js aktif.';
+      } else if (!serverRespondedJson) {
+        warning = 'Gagal membaca data pinjaman dari server. Menampilkan cache lokal / Cloud Firestore.';
+      } else if (serverAdminFlag === false) {
+        warning = 'Sesi admin backend belum terotorisasi — login ulang Admin agar semua pinjaman peserta tampil.';
+      }
+    } else if (!serverRespondedJson) {
+      warning = sawHtmlFallback
+        ? 'Domain ini belum terhubung ke server API pinjaman.'
+        : 'Server pinjaman belum merespons — data sementara tersimpan lokal.';
+    }
+
+    setLoanSyncStatus({
+      lastSyncedAt: Date.now(),
+      serverCount: serverPositions.length,
+      cloudCount,
+      isAdminAuthorized: serverAdminFlag,
+      warning
+    });
   }, [activeAccount?.address, web3Connection?.address]);
 
   const updateLoanConfig = useCallback(async (newConfig: Partial<LoanGlobalConfig>) => {
@@ -13520,22 +13684,38 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       repaidAt: isFullyRepaid ? now : undefined
     };
 
-    try {
-      await fetch('/api/loan/repay', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          positionId,
-          repayAmount: paid,
-          accruedInterest,
-          repayTxHash,
-          nowTs: now
-        })
-      });
-    } catch {}
+    let finalRepaidPos: LoanPositionRecord = updatedPos;
+    {
+      const configuredBase = (getConfiguredBackendUrl() || '').replace(/\/+$/, '');
+      const repayUrls = Array.from(new Set([
+        configuredBase ? `${configuredBase}/api/loan/repay` : '',
+        '/api/loan/repay',
+        typeof window !== 'undefined' && window.location?.origin ? `${window.location.origin}/api/loan/repay` : ''
+      ].filter(Boolean)));
+      for (const rUrl of repayUrls) {
+        try {
+          const res = await fetch(rUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              positionId,
+              repayAmount: paid,
+              accruedInterest,
+              repayTxHash,
+              nowTs: now
+            })
+          });
+          const data = await res.json().catch(() => null);
+          if (res.ok && data?.success) {
+            if (data.position) finalRepaidPos = { ...updatedPos, ...data.position };
+            break;
+          }
+        } catch {}
+      }
+    }
 
     setLoanPositions(prev => {
-      const next = prev.map(p => (p.id === positionId ? updatedPos : p));
+      const next = mergeLoanPositions([finalRepaidPos], prev.map(p => (p.id === positionId ? finalRepaidPos : p)));
       saveLocalLoanPositions(next);
       return next;
     });
@@ -13649,21 +13829,37 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       liquidationPriceUsd: Number(nextLiqPrice.toFixed(4))
     };
 
-    try {
-      await fetch('/api/loan/add-collateral', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          positionId,
-          addAmount: added,
-          currentCollateralPriceUsd: curPrice,
-          nowTs: now
-        })
-      });
-    } catch {}
+    let finalAddedPos: LoanPositionRecord = updatedPos;
+    {
+      const configuredBase = (getConfiguredBackendUrl() || '').replace(/\/+$/, '');
+      const addUrls = Array.from(new Set([
+        configuredBase ? `${configuredBase}/api/loan/add-collateral` : '',
+        '/api/loan/add-collateral',
+        typeof window !== 'undefined' && window.location?.origin ? `${window.location.origin}/api/loan/add-collateral` : ''
+      ].filter(Boolean)));
+      for (const aUrl of addUrls) {
+        try {
+          const res = await fetch(aUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              positionId,
+              addAmount: added,
+              currentCollateralPriceUsd: curPrice,
+              nowTs: now
+            })
+          });
+          const data = await res.json().catch(() => null);
+          if (res.ok && data?.success) {
+            if (data.position) finalAddedPos = { ...updatedPos, ...data.position };
+            break;
+          }
+        } catch {}
+      }
+    }
 
     setLoanPositions(prev => {
-      const next = prev.map(p => (p.id === positionId ? updatedPos : p));
+      const next = mergeLoanPositions([finalAddedPos], prev.map(p => (p.id === positionId ? finalAddedPos : p)));
       saveLocalLoanPositions(next);
       return next;
     });
@@ -13708,21 +13904,19 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       body: JSON.stringify({ action, note })
     }).catch(() => {});
 
-    let updatedPositionsList: LoanPositionRecord[] = [];
-    setLoanPositions(prev => {
-      const next = action === 'delete'
-        ? prev.filter(p => p.id !== positionId)
-        : prev.map(p => {
-            if (p.id !== positionId) return p;
-            if (action === 'approve') return { ...p, status: 'active' as const, approvedAt: now, lastInterestCalcAt: now, note: note || p.note };
-            if (action === 'reject') return { ...p, status: 'rejected' as const, repaidAt: now, note: note || p.note };
-            if (action === 'liquidate') return { ...p, status: 'liquidated' as const, liquidatedAt: now, note: note || p.note };
-            return p;
-          });
-      updatedPositionsList = next;
-      saveLocalLoanPositions(next);
-      return next;
-    });
+    // Compute updated list synchronously outside React updater so Firestore never receives an empty array
+    const baseList = loanPositionsRef.current || [];
+    const updatedPositionsList: LoanPositionRecord[] = action === 'delete'
+      ? baseList.filter(p => p.id !== positionId)
+      : baseList.map(p => {
+          if (p.id !== positionId) return p;
+          if (action === 'approve') return { ...p, status: 'active' as const, approvedAt: now, lastInterestCalcAt: now, note: note || p.note };
+          if (action === 'reject') return { ...p, status: 'rejected' as const, repaidAt: now, note: note || p.note };
+          if (action === 'liquidate') return { ...p, status: 'liquidated' as const, liquidatedAt: now, note: note || p.note };
+          return p;
+        });
+    saveLocalLoanPositions(updatedPositionsList);
+    setLoanPositions(updatedPositionsList);
 
     await saveLoanPositionsToFirestore(updatedPositionsList).catch(() => {});
     await fetchServerLoanData(true);
@@ -15302,6 +15496,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         unstakeEarnPosition,
         loanConfig,
         loanPositions,
+        loanSyncStatus,
         fetchServerLoanData,
         updateLoanConfig,
         getLoanAssetPriceUsd,

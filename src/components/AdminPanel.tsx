@@ -319,6 +319,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     updateEarnConfig,
     loanConfig,
     loanPositions,
+    loanSyncStatus,
     fetchServerLoanData,
     updateLoanConfig,
     getLoanAssetPriceUsd,
@@ -19150,28 +19151,42 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     <p className="text-[11px] text-slate-400 mt-0.5">
                       Menunggu Persetujuan: {(loanPositions || []).filter(p => p.status === 'pending_approval').length} · Aktif: {(loanPositions || []).filter(p => p.status === 'active').length} · Total: {(loanPositions || []).length}
                     </p>
+                    <p className="text-[10px] font-mono text-slate-500 mt-0.5">
+                      Sumber: Server ({loanSyncStatus?.serverCount ?? 0}) · Cloud ({loanSyncStatus?.cloudCount ?? 0})
+                      {loanSyncStatus?.isAdminAuthorized === false && ' · Auth Admin: Ditolak'}
+                    </p>
+                    {loanSyncStatus?.warning && (
+                      <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[10.5px] text-amber-300">
+                        {loanSyncStatus.warning}
+                      </div>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-1 bg-[#0b1017] p-1 rounded-xl border border-[#1f2938] text-[10px] font-bold">
-                    {(['all', 'pending_approval', 'active', 'repaid', 'liquidated'] as const).map((f) => (
-                      <button
-                        key={f}
-                        type="button"
-                        onClick={() => setLoanPosFilter(f)}
-                        className={`px-2 py-1 rounded-lg transition-colors ${
-                          loanPosFilter === f ? 'bg-[#00f0ff] text-black' : 'text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        {f === 'all'
-                          ? 'Semua'
-                          : f === 'pending_approval'
-                          ? 'Pending'
-                          : f === 'active'
-                          ? 'Aktif'
-                          : f === 'repaid'
-                          ? 'Lunas'
-                          : 'Likuidasi'}
-                      </button>
-                    ))}
+                    {(['all', 'pending_approval', 'active', 'repaid', 'liquidated'] as const).map((f) => {
+                      const count = f === 'all'
+                        ? (loanPositions || []).length
+                        : (loanPositions || []).filter(p => p.status === f).length;
+                      return (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => setLoanPosFilter(f)}
+                          className={`px-2 py-1 rounded-lg transition-colors ${
+                            loanPosFilter === f ? 'bg-[#00f0ff] text-black' : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {f === 'all'
+                            ? `Semua (${count})`
+                            : f === 'pending_approval'
+                            ? `Pending (${count})`
+                            : f === 'active'
+                            ? `Aktif (${count})`
+                            : f === 'repaid'
+                            ? `Lunas (${count})`
+                            : `Likuidasi (${count})`}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 

@@ -56,6 +56,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
     activeAddress,
     loanConfig,
     loanPositions,
+    loanSyncStatus,
     fetchServerLoanData,
     getLoanAssetPriceUsd,
     getLoanAvailableBalance,
@@ -91,16 +92,18 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
 
   useEffect(() => {
     if (!isOpen) return;
-    fetchServerLoanData().catch(() => {});
+    const baseAddr = (activeAddress || activeAccount?.address || '').trim();
+    fetchServerLoanData(false, baseAddr).catch(() => {});
     const timer = setInterval(() => setNowTick(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [isOpen, fetchServerLoanData]);
+  }, [isOpen, activeAddress, activeAccount?.address, fetchServerLoanData]);
 
   const userPositions = useMemo(() => {
-    const addrLower = (activeAddress || activeAccount?.address || '').toLowerCase();
-    const solAddrLower = activeAddress ? deriveSolanaAddress(activeAddress).toLowerCase() : '';
+    const baseAddr = (activeAddress || activeAccount?.address || '').trim();
+    const addrLower = baseAddr.toLowerCase();
+    const solAddrLower = baseAddr ? deriveSolanaAddress(baseAddr).toLowerCase() : '';
     return (loanPositions || []).filter((p) => {
-      const pAddr = (p.userAddress || '').toLowerCase();
+      const pAddr = (p.userAddress || '').trim().toLowerCase();
       return (addrLower && pAddr === addrLower) || (solAddrLower && pAddr === solAddrLower);
     });
   }, [loanPositions, activeAddress, activeAccount?.address]);
@@ -280,7 +283,8 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
             <button
               onClick={async () => {
                 setIsRefreshing(true);
-                await fetchServerLoanData().catch(() => {});
+                const baseAddr = (activeAddress || activeAccount?.address || '').trim();
+                await fetchServerLoanData(false, baseAddr).catch(() => {});
                 setIsRefreshing(false);
               }}
               className="p-2 rounded-xl bg-[#18202c] hover:bg-[#222d3d] text-slate-400 hover:text-white transition-colors"
@@ -704,6 +708,22 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
             </div>
           ) : (
             <div className="space-y-3">
+              {loanSyncStatus?.warning && (
+                <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 flex items-center justify-between gap-2">
+                  <span className="leading-snug">{loanSyncStatus.warning}</span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setIsRefreshing(true);
+                      await fetchServerLoanData(false, (activeAddress || activeAccount?.address || '').trim()).catch(() => {});
+                      setIsRefreshing(false);
+                    }}
+                    className="px-2 py-1 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 text-amber-200 font-bold shrink-0"
+                  >
+                    {isId ? 'Coba Lagi' : 'Retry'}
+                  </button>
+                </div>
+              )}
               {userPositions.length === 0 ? (
                 <div className="py-12 text-center space-y-3 bg-[#11161f] rounded-2xl border border-[#1d2534]">
                   <Landmark className="w-10 h-10 text-slate-600 mx-auto" />

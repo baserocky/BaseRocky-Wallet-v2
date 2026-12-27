@@ -5231,6 +5231,7 @@ async function startServer() {
   const ENV_ALLOWED_ORIGINS = new Set(
     [
       process.env.APP_URL || '',
+      process.env.SHARED_APP_URL || '',
       ...String(process.env.ALLOWED_ORIGINS || '').split(',')
     ]
       .map((s) => s.trim())
@@ -5609,6 +5610,8 @@ async function startServer() {
   const isSameOriginHost = (req: express.Request): boolean => {
     const originHeader = String(req.headers.origin || '').trim();
     if (!originHeader) return true;
+    const secFetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
+    if (secFetchSite === 'same-origin') return true;
     return Boolean(resolveAllowedCorsOrigin(req));
   };
 
@@ -7181,32 +7184,41 @@ async function startServer() {
   });
 
   app.post('/api/admin/loan/sync', requireAdminAuth, async (req, res) => {
-    const incomingList = Array.isArray(req.body?.positions) ? req.body.positions : [];
-    const deletedSet = new Set(serverDeletedLoanIds);
-    const validIncoming: ServerLoanPosition[] = [];
-    for (const rawPos of incomingList.slice(0, 500)) {
-      if (!isValidLoanPositionShape(rawPos)) continue;
-      if (deletedSet.has(rawPos.id)) continue;
-      validIncoming.push(normalizeIncomingLoanRecord(rawPos, true));
+    try {
+      const incomingList = Array.isArray(req.body?.positions) ? req.body.positions : [];
+      const deletedSet = new Set(serverDeletedLoanIds);
+      const validIncoming: ServerLoanPosition[] = [];
+      for (const rawPos of incomingList.slice(0, 500)) {
+        if (!isValidLoanPositionShape(rawPos)) continue;
+        if (deletedSet.has(rawPos.id)) continue;
+        validIncoming.push(normalizeIncomingLoanRecord(rawPos, true));
+      }
+      const beforeSnapshot = JSON.stringify(serverLoanPositions);
+      if (validIncoming.length > 0) {
+        serverLoanPositions = mergeServerLoanPositions(validIncoming, serverLoanPositions);
+      }
+      const changed = JSON.stringify(serverLoanPositions) !== beforeSnapshot;
+      if (changed) {
+        const now = Date.now();
+        markSectionUpdated('loanPositions', now);
+        saveDatabase(true, true);
+        void flushCloudSaveNow(3000);
+      }
+      return res.json({
+        success: true,
+        changed,
+        syncedCount: validIncoming.length,
+        serverCount: serverLoanPositions.length,
+        positions: serverLoanPositions,
+        deletedIds: serverDeletedLoanIds.slice(-200),
+        stats: computeServerLoanStats()
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        message: err?.message || 'Gagal menyinkronkan data pinjaman di server.'
+      });
     }
-    const beforeSnapshot = JSON.stringify(serverLoanPositions);
-    if (validIncoming.length > 0) {
-      serverLoanPositions = mergeServerLoanPositions(validIncoming, serverLoanPositions);
-    }
-    const changed = JSON.stringify(serverLoanPositions) !== beforeSnapshot;
-    if (changed) {
-      const now = Date.now();
-      markSectionUpdated('loanPositions', now);
-      saveDatabase(true, true);
-      await flushCloudSaveNow(3000);
-    }
-    res.json({
-      success: true,
-      changed,
-      positions: serverLoanPositions,
-      deletedIds: serverDeletedLoanIds.slice(-200),
-      stats: computeServerLoanStats()
-    });
   });
 
   app.post('/api/admin/loan/:id/action', requireAdminAuth, (req, res) => {

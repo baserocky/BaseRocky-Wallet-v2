@@ -13053,17 +13053,18 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
           // Check whether Express server is missing records OR has an older status (e.g. pending_approval while Cloud is active)
           const serverById = new Map(serverPositions.map(p => [p.id, p]));
-          const serverNeedsSync = serverRespondedJson && combined.some((cp) => {
+          const mismatchedPositions = combined.filter((cp) => {
             const sp = serverById.get(cp.id);
             if (!sp) return true;
             if (sp.status !== cp.status) return true;
-            if ((Number(cp.totalRepaidAmount) || 0) > (Number(sp.totalRepaidAmount) || 0) + 0.0001) return true;
-            if ((Number(cp.collateralAmount) || 0) > (Number(sp.collateralAmount) || 0) + 1e-8) return true;
+            if ((Number(cp.totalRepaidAmount) || 0) > (Number(sp.totalRepaidAmount) || 0) + 0.01) return true;
+            if ((Number(cp.collateralAmount) || 0) > (Number(sp.collateralAmount) || 0) + 1e-6) return true;
             return false;
           });
 
-          if (serverNeedsSync && isAdminQuery) {
+          if (serverRespondedJson && mismatchedPositions.length > 0 && isAdminQuery) {
             let pushedToServer = false;
+            let lastSyncErr = '';
             const syncUrls = Array.from(new Set([
               workingBase ? `${workingBase}/api/admin/loan/sync` : '',
               '/api/admin/loan/sync',
@@ -13077,7 +13078,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   body: JSON.stringify({ positions: combined })
                 });
                 const sCt = (sRes.headers.get('content-type') || '').toLowerCase();
-                if (sCt.includes('text/html')) continue;
+                if (sCt.includes('text/html')) {
+                  lastSyncErr = `HTTP ${sRes.status} (HTML)`;
+                  continue;
+                }
                 const sData = await sRes.json().catch(() => null);
                 if (sRes.ok && sData?.success) {
                   pushedToServer = true;
@@ -13086,10 +13090,56 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   }
                   break;
                 }
-              } catch {}
+                lastSyncErr = `HTTP ${sRes.status}: ${sData?.message || sData?.error || 'ditolak'}`;
+              } catch (err: any) {
+                lastSyncErr = err?.message || 'network error';
+              }
             }
+
+            // Fallback: push each mismatched status directly via /api/admin/loan/:id/action
             if (!pushedToServer) {
-              statusDesyncWarning = 'Status di Cloud & Server belum sinkron — coba klik Segarkan atau periksa sesi Admin server.';
+              let allActionsOk = true;
+              const actionBase = workingBase || sameOriginBase || '';
+              for (const mp of mismatchedPositions) {
+                const mappedAction =
+                  mp.status === 'active'
+                    ? 'approve'
+                    : mp.status === 'rejected'
+                    ? 'reject'
+                    : mp.status === 'liquidated'
+                    ? 'liquidate'
+                    : null;
+                if (!mappedAction) {
+                  allActionsOk = false;
+                  continue;
+                }
+                const aUrl = actionBase
+                  ? `${actionBase}/api/admin/loan/${mp.id}/action`
+                  : `/api/admin/loan/${mp.id}/action`;
+                try {
+                  const aRes = await adminFetch(aUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: mappedAction, note: mp.note, position: mp })
+                  });
+                  const aData = await aRes.json().catch(() => null);
+                  if (!aRes.ok || !aData?.success) {
+                    allActionsOk = false;
+                    lastSyncErr = `HTTP ${aRes.status}: ${aData?.message || aData?.error || 'gagal'}`;
+                  }
+                } catch (err: any) {
+                  allActionsOk = false;
+                  lastSyncErr = err?.message || 'network error';
+                }
+              }
+              if (allActionsOk) {
+                pushedToServer = true;
+                serverPositions = combined;
+              }
+            }
+
+            if (!pushedToServer) {
+              statusDesyncWarning = `Status Cloud & Server belum sinkron (${lastSyncErr || 'gagal terhubung'}). Silakan login ulang Admin jika 401/403.`;
             }
           }
 
@@ -13099,7 +13149,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const cl = cloudById.get(cp.id);
             if (!cl) return true;
             if (cl.status !== cp.status) return true;
-            if ((Number(cp.totalRepaidAmount) || 0) > (Number(cl.totalRepaidAmount) || 0) + 0.0001) return true;
+            if ((Number(cp.totalRepaidAmount) || 0) > (Number(cl.totalRepaidAmount) || 0) + 0.01) return true;
             return false;
           });
           if (combined.length > 0 && cloudNeedsSync) {

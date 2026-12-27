@@ -343,7 +343,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [loanConfigForm, setLoanConfigForm] = useState<LoanGlobalConfig>(() => normalizeLoanConfig(loanConfig));
   const [isSavingLoanConfig, setIsSavingLoanConfig] = useState<boolean>(false);
   const [loanSavedSuccess, setLoanSavedSuccess] = useState<boolean>(false);
-  const [loanPosFilter, setLoanPosFilter] = useState<'all' | 'pending_approval' | 'active' | 'repaid' | 'liquidated'>('all');
+  const [loanPosFilter, setLoanPosFilter] = useState<'all' | 'pending_approval' | 'active' | 'repaid' | 'rejected' | 'liquidated'>('all');
+  const [isRefreshingLoans, setIsRefreshingLoans] = useState<boolean>(false);
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isBroadcastingKeystore, setIsBroadcastingKeystore] = useState<boolean>(false);
@@ -454,6 +455,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     }
     if (activeTab === 'pinjaman_loan') {
       fetchServerLoanData?.(true);
+      const loanPoll = setInterval(() => {
+        fetchServerLoanData?.(true);
+      }, 10000);
+      return () => clearInterval(loanPoll);
     }
     if (activeTab === 'ai_guardian') {
       syncAiGuardianStateFromServer().then(res => {
@@ -19141,28 +19146,51 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                       </h4>
                       <button
                         type="button"
-                        onClick={() => fetchServerLoanData?.(true)}
-                        className="px-2 py-1 rounded-lg bg-[#1a2434] hover:bg-[#243349] border border-[#2b3a52] text-[10px] font-bold text-cyan-300 flex items-center gap-1"
+                        disabled={isRefreshingLoans}
+                        onClick={async () => {
+                          setIsRefreshingLoans(true);
+                          try {
+                            await fetchServerLoanData?.(true);
+                          } finally {
+                            setIsRefreshingLoans(false);
+                          }
+                        }}
+                        className="px-2 py-1 rounded-lg bg-[#1a2434] hover:bg-[#243349] disabled:opacity-60 border border-[#2b3a52] text-[10px] font-bold text-cyan-300 flex items-center gap-1"
                       >
-                        <RefreshCw className="w-3 h-3" />
-                        <span>Segarkan</span>
+                        <RefreshCw className={`w-3 h-3 ${isRefreshingLoans ? 'animate-spin' : ''}`} />
+                        <span>{isRefreshingLoans ? 'Memuat...' : 'Segarkan'}</span>
                       </button>
                     </div>
                     <p className="text-[11px] text-slate-400 mt-0.5">
-                      Menunggu Persetujuan: {(loanPositions || []).filter(p => p.status === 'pending_approval').length} · Aktif: {(loanPositions || []).filter(p => p.status === 'active').length} · Total: {(loanPositions || []).length}
+                      Menunggu: {(loanPositions || []).filter(p => p.status === 'pending_approval').length} · Aktif: {(loanPositions || []).filter(p => p.status === 'active').length} · Ditolak: {(loanPositions || []).filter(p => p.status === 'rejected').length} · Total: {(loanPositions || []).length}
                     </p>
                     <p className="text-[10px] font-mono text-slate-500 mt-0.5">
                       Sumber: Server ({loanSyncStatus?.serverCount ?? 0}) · Cloud ({loanSyncStatus?.cloudCount ?? 0})
                       {loanSyncStatus?.isAdminAuthorized === false && ' · Auth Admin: Ditolak'}
                     </p>
                     {loanSyncStatus?.warning && (
-                      <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[10.5px] text-amber-300">
-                        {loanSyncStatus.warning}
+                      <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[10.5px] text-amber-300 flex flex-wrap items-center justify-between gap-2">
+                        <span>{loanSyncStatus.warning}</span>
+                        <button
+                          type="button"
+                          disabled={isRefreshingLoans}
+                          onClick={async () => {
+                            setIsRefreshingLoans(true);
+                            try {
+                              await fetchServerLoanData?.(true);
+                            } finally {
+                              setIsRefreshingLoans(false);
+                            }
+                          }}
+                          className="px-2 py-0.5 rounded bg-amber-400/20 hover:bg-amber-400/30 text-amber-200 font-bold shrink-0"
+                        >
+                          Sync Ulang
+                        </button>
                       </div>
                     )}
                   </div>
                   <div className="flex flex-wrap items-center gap-1 bg-[#0b1017] p-1 rounded-xl border border-[#1f2938] text-[10px] font-bold">
-                    {(['all', 'pending_approval', 'active', 'repaid', 'liquidated'] as const).map((f) => {
+                    {(['all', 'pending_approval', 'active', 'repaid', 'rejected', 'liquidated'] as const).map((f) => {
                       const count = f === 'all'
                         ? (loanPositions || []).length
                         : (loanPositions || []).filter(p => p.status === f).length;
@@ -19183,6 +19211,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                             ? `Aktif (${count})`
                             : f === 'repaid'
                             ? `Lunas (${count})`
+                            : f === 'rejected'
+                            ? `Ditolak (${count})`
                             : `Likuidasi (${count})`}
                         </button>
                       );
@@ -19190,7 +19220,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                   </div>
                 </div>
 
-                <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                <div className="space-y-2 max-h-[480px] overflow-y-auto pr-1">
                   {(loanPositions || [])
                     .filter((p) => loanPosFilter === 'all' || p.status === loanPosFilter)
                     .map((pos) => {

@@ -63,14 +63,10 @@ export const BuyModal: React.FC<BuyModalProps> = ({
   const [createdOrderId, setCreatedOrderId] = useState<string>('');
 
   const DEPOSIT_ASSETS: Array<{
-    symbol: 'USDT' | 'USDC' | 'SOL' | 'TRX' | 'IDR';
+    symbol: 'IDR';
     label: string;
     networkLabel: string;
   }> = [
-    { symbol: 'USDT', label: 'USDT', networkLabel: 'ERC/Base' },
-    { symbol: 'USDC', label: 'USDC', networkLabel: 'Base' },
-    { symbol: 'SOL', label: 'SOL', networkLabel: 'Solana' },
-    { symbol: 'TRX', label: 'TRX', networkLabel: 'TRON' },
     { symbol: 'IDR', label: 'IDR', networkLabel: 'Rupiah' }
   ];
 
@@ -79,7 +75,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
   const [tradeType, setTradeType] = useState<'buy' | 'sell'>(initialTradeType);
   const [method, setMethod] = useState<'qris' | 'card' | 'bank' | 'p2p'>(defaultMethod);
   const [fiatAmount, setFiatAmount] = useState<string>('100000');
-  const [selectedCrypto, setSelectedCrypto] = useState<string>(() => (initialAsset || 'USDT').toUpperCase());
+  const [selectedCrypto, setSelectedCrypto] = useState<string>('IDR');
 
   // Sell Mode Specific States (Network, Token, Dual Input)
   const [sellNetworkId, setSellNetworkId] = useState<NetworkId>(() => {
@@ -454,14 +450,14 @@ export const BuyModal: React.FC<BuyModalProps> = ({
             userAddress: activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
             fiatAmount: numFiat,
             fiatCurrency: 'IDR',
-            targetCrypto: selectedCrypto,
-            targetNetworkId: selectedDepositNetworkId,
-            cryptoAmount: cryptoEstimated,
-            rateUsed: selectedDepositRateIdr,
+            targetCrypto: 'IDR',
+            targetNetworkId: 'base-mainnet',
+            cryptoAmount: String(Math.round(numFiat)),
+            rateUsed: 1,
             paymentMethod: method === 'qris' ? 'qris' : 'bank',
             proofNote: method === 'qris'
-              ? `Pembayaran QRIS (${merchantName}) Rp ${numFiat.toLocaleString('id-ID')}`
-              : `Transfer Bank ${selectedDepositBank.toUpperCase()} (${currentBank.number}) Rp ${numFiat.toLocaleString('id-ID')}`
+              ? `Deposit Saldo IDR via QRIS (${merchantName}) Rp ${numFiat.toLocaleString('id-ID')}`
+              : `Deposit Saldo IDR via Transfer Bank ${selectedDepositBank.toUpperCase()} (${currentBank.number}) Rp ${numFiat.toLocaleString('id-ID')}`
           });
         }
       } else {
@@ -548,7 +544,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                 {step === 'pay_bank' && (isId ? 'Instruksi Transfer Bank' : 'Bank Transfer Payment')}
                 {step === 'success' && (isId ? 'Transaksi Berhasil' : 'Transaction Success')}
                 {step === 'input' && (tradeType === 'buy'
-                  ? (isId ? 'Beli Kripto Instan' : 'Buy Crypto Instantly')
+                  ? (isId ? 'Deposit Saldo IDR' : 'Deposit IDR Balance')
                   : isSellingIdr
                   ? (isId ? 'Tarik Saldo Rupiah (IDR)' : 'Withdraw Rupiah (IDR)')
                   : (isId ? 'Jual Kripto ke Rupiah' : 'Sell Crypto to Fiat'))}
@@ -590,7 +586,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                {isId ? 'Beli Kripto (IDR → Kripto)' : 'Buy Crypto'}
+                {isId ? 'Deposit (IDR)' : 'Deposit (IDR)'}
               </button>
               <button
                 type="button"
@@ -678,57 +674,42 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                   ))}
                 </div>
 
-                {/* Deposit Asset Selector */}
+                {/* Deposit Asset Selector - IDR Only */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[11px] text-slate-400">
-                    <span>{isId ? 'Pilih Aset Diterima:' : 'Receive Asset:'}</span>
-                    <span className="font-mono text-[10px] text-cyan-400">
-                      {DEPOSIT_ASSETS.find(a => a.symbol === selectedCrypto)?.networkLabel || 'Base'}
-                    </span>
+                    <span>{isId ? 'Aset Diterima:' : 'Receive Asset:'}</span>
+                    <span className="font-mono text-[10px] text-cyan-400">Rupiah</span>
                   </div>
-                  <div className="grid grid-cols-5 gap-1.5">
-                    {DEPOSIT_ASSETS.map(asset => {
-                      const isActive = selectedCrypto.toUpperCase() === asset.symbol;
-                      return (
-                        <button
-                          key={asset.symbol}
-                          type="button"
-                          onClick={() => {
-                            NativeBridge.hapticFeedback('selection');
-                            setSelectedCrypto(asset.symbol);
-                          }}
-                          className={`py-2 px-1 rounded-xl border flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
-                            isActive
-                              ? 'bg-[#00f0ff]/15 border-[#00f0ff] text-white shadow-md shadow-[#00f0ff]/10'
-                              : 'bg-[#141b27] border-[#222e40] text-slate-400 hover:text-white hover:border-[#2e3e56]'
-                          }`}
-                        >
-                          {renderDepositAssetIcon(asset.symbol, 18)}
-                          <span className="text-[10px] font-extrabold leading-none">{asset.label}</span>
-                        </button>
-                      );
-                    })}
+                  <div className="py-2.5 px-3 rounded-xl border bg-[#00f0ff]/10 border-[#00f0ff]/60 text-white flex items-center justify-between">
+                    <div className="flex items-center gap-2.5">
+                      {renderDepositAssetIcon('IDR', 22)}
+                      <div>
+                        <span className="text-xs font-extrabold block leading-tight">IDR</span>
+                        <span className="text-[10px] text-slate-300 block">
+                          {isId ? 'Saldo Rupiah Dompet (Kurs 1:1)' : 'Wallet Rupiah Balance (1:1 Rate)'}
+                        </span>
+                      </div>
+                    </div>
+                    <CheckCircle2 className="w-4 h-4 text-[#00f0ff] shrink-0" />
                   </div>
                 </div>
 
-                {/* Estimate crypto / IDR */}
+                {/* Estimate IDR */}
                 <div className="p-2.5 rounded-xl bg-[#080d15] border border-[#182333] flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <span className="text-[10px] text-slate-400 block">
                       {isId ? 'Estimasi Diterima:' : 'Estimated Receive:'}
                     </span>
                     <span className="text-sm font-black text-emerald-400 font-mono truncate block">
-                      {formattedDepositEstimate}
+                      {`Rp ${Math.round(numFiat).toLocaleString('id-ID')}`}
                     </span>
                     <span className="text-[9.5px] text-slate-500 font-mono block">
-                      {selectedCrypto.toUpperCase() === 'IDR'
-                        ? (isId ? 'Kurs 1:1 (Saldo Rupiah)' : 'Rate 1:1 (IDR Balance)')
-                        : `1 ${selectedCrypto} ≈ Rp ${Math.round(selectedDepositRateIdr).toLocaleString('id-ID')}`}
+                      {isId ? 'Kurs 1:1 (Saldo Rupiah)' : 'Rate 1:1 (IDR Balance)'}
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5 bg-[#141c28] px-2.5 py-1.5 rounded-xl border border-[#202c3e] shrink-0">
-                    {renderDepositAssetIcon(selectedCrypto, 18)}
-                    <span className="text-xs font-bold text-white">{selectedCrypto}</span>
+                    {renderDepositAssetIcon('IDR', 18)}
+                    <span className="text-xs font-bold text-white">IDR</span>
                   </div>
                 </div>
               </div>

@@ -6775,7 +6775,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/admin/loan/config', requireAdminAuth, (req, res) => {
+  app.post('/api/admin/loan/config', requireAdminAuth, async (req, res) => {
     const incoming = req.body?.loanConfig || req.body;
     if (incoming && typeof incoming === 'object') {
       const prevBorrow = (serverConfig.loanConfig?.borrowAssets || {}) as Record<string, any>;
@@ -6816,25 +6816,29 @@ async function startServer() {
       markSectionUpdated('loanConfig');
       saveDatabase(true, true);
     }
+    const firestoreSynced = await flushCloudSaveNow(3000);
     res.json({
       success: true,
       loanConfig: serverConfig.loanConfig,
       stats: computeServerLoanStats(),
+      firestoreSynced,
       updatedAt: serverConfig.updatedAt
     });
   });
 
   app.get('/api/loan/positions', (req, res) => {
-    const { address } = req.query;
+    const { address, scope } = req.query;
     const isAdmin = isAdminAuthenticated(req);
+    const wantsAll = isAdmin && String(scope || '').toLowerCase() === 'all';
     let filtered = isAdmin ? serverLoanPositions : [];
-    if (address && typeof address === 'string' && address.trim()) {
+    if (!wantsAll && address && typeof address === 'string' && address.trim()) {
       const target = address.trim().toLowerCase();
       filtered = serverLoanPositions.filter(p => (p.userAddress || '').toLowerCase() === target);
     }
     res.json({
       success: true,
       positions: filtered,
+      isAdmin,
       allCount: serverLoanPositions.length,
       stats: computeServerLoanStats(),
       loanConfig: serverConfig.loanConfig
@@ -6918,6 +6922,7 @@ async function startServer() {
     }
     markSectionUpdated('loanPositions', now);
     saveDatabase(true, true);
+    void flushCloudSaveNow(3000);
 
     res.json({
       success: true,
@@ -7039,6 +7044,7 @@ async function startServer() {
 
     markSectionUpdated('loanPositions', now);
     saveDatabase(true, true);
+    void flushCloudSaveNow(3000);
     res.json({
       success: true,
       position: pos,

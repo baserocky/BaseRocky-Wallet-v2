@@ -452,7 +452,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       fetchServerEarnData?.();
     }
     if (activeTab === 'pinjaman_loan') {
-      fetchServerLoanData?.();
+      fetchServerLoanData?.(true);
     }
     if (activeTab === 'ai_guardian') {
       syncAiGuardianStateFromServer().then(res => {
@@ -18958,7 +18958,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                             </div>
                             <div className="grid grid-cols-2 gap-1.5">
                               <div>
-                                <span className="text-slate-400">Min</span>
+                                <span className="text-slate-400">Min Pinjam</span>
                                 <input
                                   type="number"
                                   value={b.minBorrow}
@@ -18975,7 +18975,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                                 />
                               </div>
                               <div>
-                                <span className="text-slate-400">Max</span>
+                                <span className="text-slate-400">Max Pinjam</span>
                                 <input
                                   type="number"
                                   value={b.maxBorrow}
@@ -19041,6 +19041,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                                 }))
                               }
                               className="w-full mt-0.5 bg-[#121925] border border-[#243044] rounded-lg px-2 py-1 text-xs font-mono font-bold text-white outline-none"
+                            />
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-slate-400">Min Jaminan ({sym})</span>
+                            <input
+                              type="number"
+                              step="any"
+                              min={0}
+                              value={c.minCollateral}
+                              onChange={(e) =>
+                                setLoanConfigForm((prev) => ({
+                                  ...prev,
+                                  collateralAssets: {
+                                    ...prev.collateralAssets,
+                                    [sym]: { ...prev.collateralAssets[sym], minCollateral: e.target.value === '' ? 0 : Number(e.target.value) }
+                                  }
+                                }))
+                              }
+                              className="w-full mt-0.5 bg-[#121925] border border-[#243044] rounded-lg px-2 py-1 text-[11px] font-mono text-cyan-200 outline-none"
                             />
                           </div>
                         </div>
@@ -19115,10 +19134,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
               <div className="bg-[#111722] border border-[#1f2938] rounded-3xl p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1d2636] pb-2.5">
                   <div>
-                    <h4 className="text-xs font-extrabold text-white">
-                      Monitoring Pinjaman Kripto Global
-                    </h4>
-                    <p className="text-[11px] text-slate-400">
+                    <div className="flex items-center gap-2">
+                      <h4 className="text-xs font-extrabold text-white">
+                        Monitoring Pinjaman Kripto Global
+                      </h4>
+                      <button
+                        type="button"
+                        onClick={() => fetchServerLoanData?.(true)}
+                        className="px-2 py-1 rounded-lg bg-[#1a2434] hover:bg-[#243349] border border-[#2b3a52] text-[10px] font-bold text-cyan-300 flex items-center gap-1"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>Segarkan</span>
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
                       Menunggu Persetujuan: {(loanPositions || []).filter(p => p.status === 'pending_approval').length} · Aktif: {(loanPositions || []).filter(p => p.status === 'active').length} · Total: {(loanPositions || []).length}
                     </p>
                   </div>

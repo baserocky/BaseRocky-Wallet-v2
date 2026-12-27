@@ -443,8 +443,8 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                       }}
                       placeholder={
                         isId
-                          ? `Jumlah ${collateralSymbol} (Min ${colConfig?.minCollateral || 0.001})`
-                          : `Amount ${collateralSymbol} (Min ${colConfig?.minCollateral || 0.001})`
+                          ? `Jumlah ${collateralSymbol} (Min ${formatLoanAmount(colConfig?.minCollateral || 0.001, collateralSymbol)})`
+                          : `Amount ${collateralSymbol} (Min ${formatLoanAmount(colConfig?.minCollateral || 0.001, collateralSymbol)})`
                       }
                       className="w-full bg-[#090c11] border border-[#232d3f] focus:border-amber-400 rounded-xl pl-3.5 pr-16 py-3 text-sm font-mono font-bold text-white outline-none"
                     />
@@ -513,10 +513,29 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                           <div className="text-[10px] text-emerald-400 font-mono">
                             {cfg?.aprPercent || 0}% APR
                           </div>
+                          <div className="text-[9px] text-slate-400 font-mono truncate">
+                            Min {cfg?.minBorrow ? (sym === 'IDR' ? `Rp ${Math.round(cfg.minBorrow).toLocaleString('id-ID')}` : cfg.minBorrow) : 0}
+                          </div>
                         </div>
                       </button>
                     );
                   })}
+                </div>
+
+                {/* Live Borrow Limit Banner */}
+                <div className="px-3 py-2 rounded-xl bg-[#090d14] border border-[#1d2738] flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-mono">
+                  <span className="text-slate-400">
+                    {isId ? 'Minimal Pinjam:' : 'Min Borrow:'}{' '}
+                    <strong className="text-cyan-300">
+                      {formatLoanAmount(borConfig?.minBorrow || 0, borrowSymbol)}
+                    </strong>
+                  </span>
+                  <span className="text-slate-400">
+                    {isId ? 'Maksimal:' : 'Max:'}{' '}
+                    <strong className="text-slate-200">
+                      {formatLoanAmount(borConfig?.maxBorrow || 0, borrowSymbol)}
+                    </strong>
+                  </span>
                 </div>
 
                 {/* LTV Slider */}
@@ -587,6 +606,21 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                     {formatLoanAmount(previewCalculations.borrowAmount, borrowSymbol)}
                   </span>
                 </div>
+
+                {previewCalculations.colAmt > 0 && borConfig?.minBorrow > 0 && previewCalculations.borrowAmount < borConfig.minBorrow && (
+                  <div className="px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[10.5px] text-amber-300">
+                    {isId
+                      ? `Di bawah minimal pinjaman ${borrowSymbol} (${formatLoanAmount(borConfig.minBorrow, borrowSymbol)}). Naikkan jumlah jaminan atau rasio LTV.`
+                      : `Below minimum ${borrowSymbol} loan (${formatLoanAmount(borConfig.minBorrow, borrowSymbol)}). Increase collateral or LTV.`}
+                  </div>
+                )}
+                {previewCalculations.colAmt > 0 && borConfig?.maxBorrow > 0 && previewCalculations.borrowAmount > borConfig.maxBorrow && (
+                  <div className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-[10.5px] text-rose-300">
+                    {isId
+                      ? `Melebihi batas maksimal pinjaman ${borrowSymbol} (${formatLoanAmount(borConfig.maxBorrow, borrowSymbol)}).`
+                      : `Exceeds maximum ${borrowSymbol} loan (${formatLoanAmount(borConfig.maxBorrow, borrowSymbol)}).`}
+                  </div>
+                )}
 
                 <div className="grid grid-cols-2 gap-2 text-[11px] pt-1 border-t border-white/5">
                   <div className="flex items-center justify-between">

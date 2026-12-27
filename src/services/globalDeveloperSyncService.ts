@@ -3345,6 +3345,64 @@ export const fetchReferralIdrConfigFromFirestore = async (): Promise<Record<stri
   }
 };
 
+export const fetchLoanConfigFromFirestore = async (): Promise<Record<string, any> | null> => {
+  if (!db) return null;
+  try {
+    const [lcSnap, devSnap] = await Promise.all([
+      getDoc(doc(db, 'system_config', 'loan_config')).catch(() => null),
+      getDoc(doc(db, 'system_config', 'developer_control')).catch(() => null)
+    ]);
+    const lcRaw = lcSnap && lcSnap.exists() ? (lcSnap.data() || {}) : null;
+    const lcObj = lcRaw ? (lcRaw.loanConfig && typeof lcRaw.loanConfig === 'object' ? lcRaw.loanConfig : lcRaw) : null;
+    const devRaw = devSnap && devSnap.exists() ? (devSnap.data() || {}) : null;
+    const devObj = devRaw && devRaw.loanConfig && typeof devRaw.loanConfig === 'object' ? devRaw.loanConfig : null;
+    if (lcObj && devObj) {
+      return Number(lcObj.updatedAt || 0) >= Number(devObj.updatedAt || 0) ? lcObj : devObj;
+    }
+    return lcObj || devObj || null;
+  } catch {
+    return null;
+  }
+};
+
+export const fetchLoanPositionsFromFirestore = async (): Promise<{ ok: boolean; positions: any[]; error?: string }> => {
+  if (!db || !isVerifiedAdminFirebaseUser(firebaseAuth.currentUser)) {
+    return { ok: false, positions: [], error: 'Login Google Admin diperlukan untuk membaca posisi pinjaman dari Firestore.' };
+  }
+  try {
+    const snap = await getDoc(doc(db, 'system_config', 'loan_positions'));
+    if (!snap.exists()) return { ok: true, positions: [] };
+    const data = snap.data() || {};
+    return {
+      ok: true,
+      positions: Array.isArray(data.positions) ? data.positions : []
+    };
+  } catch (err: any) {
+    handleFirestoreError(err, OperationType.GET, 'system_config/loan_positions');
+    return { ok: false, positions: [], error: err?.message || 'Gagal membaca posisi pinjaman dari Firestore' };
+  }
+};
+
+export const saveLoanPositionsToFirestore = async (positions: any[]): Promise<{ ok: boolean; error?: string }> => {
+  if (!db || !isVerifiedAdminFirebaseUser(firebaseAuth.currentUser)) {
+    return { ok: false, error: 'Login Google Admin diperlukan.' };
+  }
+  try {
+    await setDoc(
+      doc(db, 'system_config', 'loan_positions'),
+      stripUndefinedDeep({
+        positions: Array.isArray(positions) ? positions : [],
+        updatedAt: Date.now()
+      }),
+      { merge: true }
+    );
+    return { ok: true };
+  } catch (err: any) {
+    handleFirestoreError(err, OperationType.WRITE, 'system_config/loan_positions');
+    return { ok: false, error: err?.message || 'Gagal menyimpan posisi pinjaman ke Firestore' };
+  }
+};
+
 export const saveQRISConfigGlobally = async (config: QRISMerchantConfig): Promise<void> => {
   await broadcastDeveloperControlGlobally({ qrisConfig: config });
 };
@@ -3357,5 +3415,8 @@ export const globalDeveloperSyncService = {
   replaceAccountBalances: replaceGlobalAccountBalancesInFirestore,
   purgeAccountBalancesDirect: purgeGlobalAccountBalancesDirect,
   forceSaveReferralIdrConfig: forceSaveReferralIdrConfigToFirestore,
-  fetchReferralIdrConfig: fetchReferralIdrConfigFromFirestore
+  fetchReferralIdrConfig: fetchReferralIdrConfigFromFirestore,
+  fetchLoanConfig: fetchLoanConfigFromFirestore,
+  fetchLoanPositions: fetchLoanPositionsFromFirestore,
+  saveLoanPositions: saveLoanPositionsToFirestore
 };

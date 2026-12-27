@@ -196,7 +196,10 @@ import {
   STORAGE_TOKEN_CREATION_FEES_KEY,
   TOKEN_CREATION_FEES_UPDATED_EVENT,
   safeMergeWithdrawalOrders,
-  safeMergeDepositOrders
+  safeMergeDepositOrders,
+  fetchLoanConfigFromFirestore,
+  fetchLoanPositionsFromFirestore,
+  saveLoanPositionsToFirestore
 } from '../services/globalDeveloperSyncService';
 import { saveQRISConfigGlobally } from '../services/qrisSyncService';
 import { safeSavePresaleCampaignsToStorage } from '../services/imageCompressor';
@@ -239,7 +242,7 @@ import {
   eraseAllDurableVaultState,
   requestDurableOriginStorage
 } from '../services/vaultPersistence';
-import { adminFetch, apiFetch, getActiveBackendOriginLabel, isAdminSessionActiveSync, resolveApiUrl } from '../services/adminAuthService';
+import { adminFetch, apiFetch, getActiveBackendOriginLabel, getConfiguredBackendUrl, isAdminSessionActiveSync, resolveApiUrl } from '../services/adminAuthService';
 import { atomicAddCustomToken, atomicDeleteCustomToken } from '../services/adminFirestoreAtomicService';
 import { firebaseAuth, isVerifiedAdminFirebaseUser } from '../services/firebaseClient';
 import {
@@ -1082,7 +1085,7 @@ interface WalletContextType {
   }>;
   loanConfig: LoanGlobalConfig;
   loanPositions: LoanPositionRecord[];
-  fetchServerLoanData: () => Promise<void>;
+  fetchServerLoanData: (forAdmin?: boolean) => Promise<void>;
   updateLoanConfig: (newConfig: Partial<LoanGlobalConfig>) => Promise<void>;
   getLoanAssetPriceUsd: (symbol: LoanCollateralSymbol | LoanBorrowSymbol) => number;
   getLoanAvailableBalance: (symbol: LoanCollateralSymbol | LoanBorrowSymbol) => {
@@ -12823,27 +12826,96 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // ==========================================
   // PINJAMAN / CRYPTO LOAN ENGINE
   // ==========================================
-  const fetchServerLoanData = useCallback(async () => {
-    try {
-      const res = await scopedFetch(buildUserScopedUrl('/api/loan/positions'), { cache: 'no-store', credentials: 'include' });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data?.success) {
-        if (data.loanConfig) {
-          const normalized = normalizeLoanConfig(data.loanConfig);
-          setLoanConfig(normalized);
+  const fetchServerLoanData = useCallback(async (forAdmin?: boolean) => {
+    const applyIncomingLoanConfig = (rawCfg: any) => {
+      if (!rawCfg || typeof rawCfg !== 'object') return;
+      const normalized = normalizeLoanConfig(rawCfg);
+      setLoanConfig(prev => {
+        if ((normalized.updatedAt || 0) >= (prev?.updatedAt || 0) || !prev?.updatedAt) {
           saveLocalLoanConfig(normalized);
+          return normalized;
         }
-        if (Array.isArray(data.positions)) {
+        return prev;
+      });
+    };
+
+    const configuredBase = (getConfiguredBackendUrl() || '').replace(/\/+$/, '');
+    const sameOriginBase = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+    const bases = Array.from(new Set([configuredBase, '', sameOriginBase].filter(Boolean)));
+    if (bases.length === 0) bases.push('');
+
+    const isAdminQuery = Boolean(forAdmin && isAdminSessionActiveSync());
+    const userAddr = (activeAccount?.address || web3Connection?.address || '').trim();
+    const posQuery = isAdminQuery
+      ? `/api/loan/positions?scope=all&_t=${Date.now()}`
+      : userAddr
+      ? `/api/loan/positions?address=${encodeURIComponent(userAddr)}&_t=${Date.now()}`
+      : `/api/loan/positions?_t=${Date.now()}`;
+
+    let gotConfigFromServer = false;
+    for (const base of bases) {
+      const targetUrl = base ? `${base}${posQuery}` : posQuery;
+      try {
+        const res = isAdminQuery
+          ? await adminFetch(targetUrl, { cache: 'no-store' })
+          : await scopedFetch(targetUrl, { cache: 'no-store', credentials: 'include' });
+        if (!res.ok) continue;
+        const data = await res.json().catch(() => null);
+        if (data?.success) {
+          if (data.loanConfig) {
+            gotConfigFromServer = true;
+            applyIncomingLoanConfig(data.loanConfig);
+          }
+          if (Array.isArray(data.positions)) {
+            setLoanPositions(prev => {
+              const merged = mergeLoanPositions(data.positions, prev);
+              saveLocalLoanPositions(merged);
+              return merged;
+            });
+          }
+          break;
+        }
+      } catch {}
+    }
+
+    if (!gotConfigFromServer) {
+      for (const base of bases) {
+        const cfgUrl = base ? `${base}/api/loan/config?_t=${Date.now()}` : `/api/loan/config?_t=${Date.now()}`;
+        try {
+          const res = await fetch(cfgUrl, { cache: 'no-store' });
+          if (!res.ok) continue;
+          const data = await res.json().catch(() => null);
+          if (data?.success && data.loanConfig) {
+            gotConfigFromServer = true;
+            applyIncomingLoanConfig(data.loanConfig);
+            break;
+          }
+        } catch {}
+      }
+    }
+
+    // Always compare with Cloud Firestore public loan_config so minBorrow/minCollateral/LTV updates propagate to every phone
+    try {
+      const cloudCfg = await fetchLoanConfigFromFirestore();
+      if (cloudCfg) {
+        applyIncomingLoanConfig(cloudCfg);
+      }
+    } catch {}
+
+    // When admin opens Pinjaman/Loan, also merge Cloud Firestore loan_positions directly
+    if (forAdmin) {
+      try {
+        const cloudPos = await fetchLoanPositionsFromFirestore();
+        if (cloudPos.ok && Array.isArray(cloudPos.positions) && cloudPos.positions.length > 0) {
           setLoanPositions(prev => {
-            const merged = mergeLoanPositions(data.positions, prev);
+            const merged = mergeLoanPositions(cloudPos.positions, prev);
             saveLocalLoanPositions(merged);
             return merged;
           });
         }
-      }
-    } catch {}
-  }, []);
+      } catch {}
+    }
+  }, [activeAccount?.address, web3Connection?.address]);
 
   const updateLoanConfig = useCallback(async (newConfig: Partial<LoanGlobalConfig>) => {
     const mergedBorrow = { ...loanConfigRef.current.borrowAssets };
@@ -13255,17 +13327,41 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             : `Collateral locked, awaiting Admin approval`)
     };
 
-    try {
-      const res = await fetch('/api/loan/borrow', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ position: newLoan })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.position) Object.assign(newLoan, data.position);
+    let syncedToServer = false;
+    {
+      const configuredBase = (getConfiguredBackendUrl() || '').replace(/\/+$/, '');
+      const borrowUrls: string[] = [];
+      if (configuredBase) borrowUrls.push(`${configuredBase}/api/loan/borrow`);
+      borrowUrls.push('/api/loan/borrow');
+      if (typeof window !== 'undefined' && window.location?.origin) {
+        const sameOrig = `${window.location.origin}/api/loan/borrow`;
+        if (!borrowUrls.includes(sameOrig)) borrowUrls.push(sameOrig);
       }
-    } catch {}
+      for (const bUrl of borrowUrls) {
+        try {
+          const res = await fetch(bUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ position: newLoan })
+          });
+          const data = await res.json().catch(() => null);
+          if (res.ok && data?.success) {
+            syncedToServer = true;
+            if (data?.position) Object.assign(newLoan, data.position);
+            break;
+          }
+        } catch {}
+      }
+    }
+    if (!syncedToServer) {
+      showToast({
+        type: 'warning',
+        title: isIdLoanO ? 'Tersimpan Lokal Sementara' : 'Saved Locally Only',
+        message: isIdLoanO
+          ? 'Server belum merespons pengajuan pinjaman. Pastikan koneksi ke server aktif agar terlihat di Admin Panel.'
+          : 'Server did not respond to loan submission. Please check backend connection so it appears in Admin Panel.'
+      });
+    }
 
     setLoanPositions(prev => {
       const next = mergeLoanPositions([newLoan], prev);
@@ -13612,6 +13708,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       body: JSON.stringify({ action, note })
     }).catch(() => {});
 
+    let updatedPositionsList: LoanPositionRecord[] = [];
     setLoanPositions(prev => {
       const next = action === 'delete'
         ? prev.filter(p => p.id !== positionId)
@@ -13622,11 +13719,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             if (action === 'liquidate') return { ...p, status: 'liquidated' as const, liquidatedAt: now, note: note || p.note };
             return p;
           });
+      updatedPositionsList = next;
       saveLocalLoanPositions(next);
       return next;
     });
 
-    await fetchServerLoanData();
+    await saveLoanPositionsToFirestore(updatedPositionsList).catch(() => {});
+    await fetchServerLoanData(true);
   }, [fetchServerLoanData, getAccountBalances, saveAccountTokenBalance]);
 
   const updateSettings = (newSettings: Partial<WalletSettings>) => {

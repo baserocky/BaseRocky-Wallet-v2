@@ -95,7 +95,13 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
     const baseAddr = (activeAddress || activeAccount?.address || '').trim();
     fetchServerLoanData(false, baseAddr).catch(() => {});
     const timer = setInterval(() => setNowTick(Date.now()), 1000);
-    return () => clearInterval(timer);
+    const pollTimer = setInterval(() => {
+      fetchServerLoanData(false, baseAddr).catch(() => {});
+    }, 6000);
+    return () => {
+      clearInterval(timer);
+      clearInterval(pollTimer);
+    };
   }, [isOpen, activeAddress, activeAccount?.address, fetchServerLoanData]);
 
   const userPositions = useMemo(() => {

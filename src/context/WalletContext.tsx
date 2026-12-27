@@ -13030,8 +13030,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     } catch {}
 
-    // When admin opens Pinjaman/Loan, also merge Cloud Firestore loan_positions directly & reconcile counts
+    // When admin opens Pinjaman/Loan, also merge Cloud Firestore loan_positions directly & reconcile BOTH counts and statuses
     let cloudCount = 0;
+    let statusDesyncWarning: string | null = null;
     if (forAdmin) {
       try {
         const cloudPos = await fetchLoanPositionsFromFirestore();
@@ -13049,15 +13050,66 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               return merged;
             });
           }
-          // Keep Firestore aligned when server has records missing from Cloud Firestore
-          if (serverPositions.length > 0 && combined.length > cloudCount) {
+
+          // Check whether Express server is missing records OR has an older status (e.g. pending_approval while Cloud is active)
+          const serverById = new Map(serverPositions.map(p => [p.id, p]));
+          const serverNeedsSync = serverRespondedJson && combined.some((cp) => {
+            const sp = serverById.get(cp.id);
+            if (!sp) return true;
+            if (sp.status !== cp.status) return true;
+            if ((Number(cp.totalRepaidAmount) || 0) > (Number(sp.totalRepaidAmount) || 0) + 0.0001) return true;
+            if ((Number(cp.collateralAmount) || 0) > (Number(sp.collateralAmount) || 0) + 1e-8) return true;
+            return false;
+          });
+
+          if (serverNeedsSync && isAdminQuery) {
+            let pushedToServer = false;
+            const syncUrls = Array.from(new Set([
+              workingBase ? `${workingBase}/api/admin/loan/sync` : '',
+              '/api/admin/loan/sync',
+              sameOriginBase ? `${sameOriginBase}/api/admin/loan/sync` : ''
+            ].filter(Boolean)));
+            for (const sUrl of syncUrls) {
+              try {
+                const sRes = await adminFetch(sUrl, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ positions: combined })
+                });
+                const sCt = (sRes.headers.get('content-type') || '').toLowerCase();
+                if (sCt.includes('text/html')) continue;
+                const sData = await sRes.json().catch(() => null);
+                if (sRes.ok && sData?.success) {
+                  pushedToServer = true;
+                  if (Array.isArray(sData.positions)) {
+                    serverPositions = sData.positions;
+                  }
+                  break;
+                }
+              } catch {}
+            }
+            if (!pushedToServer) {
+              statusDesyncWarning = 'Status di Cloud & Server belum sinkron — coba klik Segarkan atau periksa sesi Admin server.';
+            }
+          }
+
+          // Keep Firestore aligned when server has records OR newer statuses missing from Cloud Firestore
+          const cloudById = new Map(filteredCloud.map((p: any) => [p.id, p]));
+          const cloudNeedsSync = combined.some((cp) => {
+            const cl = cloudById.get(cp.id);
+            if (!cl) return true;
+            if (cl.status !== cp.status) return true;
+            if ((Number(cp.totalRepaidAmount) || 0) > (Number(cl.totalRepaidAmount) || 0) + 0.0001) return true;
+            return false;
+          });
+          if (combined.length > 0 && cloudNeedsSync) {
             void saveLoanPositionsToFirestore(combined).catch(() => {});
           }
         }
       } catch {}
     }
 
-    let warning: string | null = null;
+    let warning: string | null = statusDesyncWarning;
     if (forAdmin) {
       if (!serverRespondedJson && sawHtmlFallback) {
         warning = 'Domain ini mengembalikan halaman HTML statis untuk API. Pastikan backend Node.js aktif.';
@@ -13898,13 +13950,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       saveAccountTokenBalance(pos.userAddress, pos.collateralNetworkId, pos.collateralSymbol, nextCol.toFixed(6).replace(/\.?0+$/, '') || '0', true);
     }
 
-    await adminFetch(`/api/admin/loan/${positionId}/action`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action, note })
-    }).catch(() => {});
-
-    // Compute updated list synchronously outside React updater so Firestore never receives an empty array
+    // Compute updated list synchronously outside React updater so Firestore & server never receive an empty/stale array
     const baseList = loanPositionsRef.current || [];
     const updatedPositionsList: LoanPositionRecord[] = action === 'delete'
       ? baseList.filter(p => p.id !== positionId)
@@ -13915,12 +13961,67 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (action === 'liquidate') return { ...p, status: 'liquidated' as const, liquidatedAt: now, note: note || p.note };
           return p;
         });
+    const updatedTarget = updatedPositionsList.find(p => p.id === positionId) || pos;
+
+    let serverActionOk = false;
+    const configuredBase = (getConfiguredBackendUrl() || '').replace(/\/+$/, '');
+    const sameOriginBase = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+    const actionBases = Array.from(new Set([configuredBase, '', sameOriginBase].filter((v, i, arr) => arr.indexOf(v) === i)));
+    if (actionBases.length === 0) actionBases.push('');
+
+    for (const base of actionBases) {
+      const actionUrl = base ? `${base}/api/admin/loan/${positionId}/action` : `/api/admin/loan/${positionId}/action`;
+      try {
+        const res = await adminFetch(actionUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action, note, position: updatedTarget })
+        });
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (ct.includes('text/html')) continue;
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.success) {
+          serverActionOk = true;
+          break;
+        }
+      } catch {}
+    }
+
+    // Fallback: sync full updated list to /api/admin/loan/sync if action endpoint was unreachable or missed the record
+    if (!serverActionOk && action !== 'delete') {
+      for (const base of actionBases) {
+        const syncUrl = base ? `${base}/api/admin/loan/sync` : '/api/admin/loan/sync';
+        try {
+          const sRes = await adminFetch(syncUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ positions: updatedPositionsList })
+          });
+          const sCt = (sRes.headers.get('content-type') || '').toLowerCase();
+          if (sCt.includes('text/html')) continue;
+          const sData = await sRes.json().catch(() => null);
+          if (sRes.ok && sData?.success) {
+            serverActionOk = true;
+            break;
+          }
+        } catch {}
+      }
+    }
+
     saveLocalLoanPositions(updatedPositionsList);
     setLoanPositions(updatedPositionsList);
-
     await saveLoanPositionsToFirestore(updatedPositionsList).catch(() => {});
+
+    if (!serverActionOk) {
+      showToast({
+        type: 'warning',
+        title: 'Status Belum Tersinkron ke Server',
+        message: 'Perubahan tersimpan di Cloud Admin, tetapi server belum merespons sehingga HP user mungkin masih menampilkan status lama. Coba klik Segarkan.'
+      });
+    }
+
     await fetchServerLoanData(true);
-  }, [fetchServerLoanData, getAccountBalances, saveAccountTokenBalance]);
+  }, [fetchServerLoanData, getAccountBalances, saveAccountTokenBalance, showToast]);
 
   const updateSettings = (newSettings: Partial<WalletSettings>) => {
     let resolvedUpdated: WalletSettings | null = null;

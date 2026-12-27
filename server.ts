@@ -7180,18 +7180,45 @@ async function startServer() {
     });
   });
 
+  app.post('/api/admin/loan/sync', requireAdminAuth, async (req, res) => {
+    const incomingList = Array.isArray(req.body?.positions) ? req.body.positions : [];
+    const deletedSet = new Set(serverDeletedLoanIds);
+    const validIncoming: ServerLoanPosition[] = [];
+    for (const rawPos of incomingList.slice(0, 500)) {
+      if (!isValidLoanPositionShape(rawPos)) continue;
+      if (deletedSet.has(rawPos.id)) continue;
+      validIncoming.push(normalizeIncomingLoanRecord(rawPos, true));
+    }
+    const beforeSnapshot = JSON.stringify(serverLoanPositions);
+    if (validIncoming.length > 0) {
+      serverLoanPositions = mergeServerLoanPositions(validIncoming, serverLoanPositions);
+    }
+    const changed = JSON.stringify(serverLoanPositions) !== beforeSnapshot;
+    if (changed) {
+      const now = Date.now();
+      markSectionUpdated('loanPositions', now);
+      saveDatabase(true, true);
+      await flushCloudSaveNow(3000);
+    }
+    res.json({
+      success: true,
+      changed,
+      positions: serverLoanPositions,
+      deletedIds: serverDeletedLoanIds.slice(-200),
+      stats: computeServerLoanStats()
+    });
+  });
+
   app.post('/api/admin/loan/:id/action', requireAdminAuth, (req, res) => {
     const { id } = req.params;
-    const { action, note } = req.body || {};
-    const idx = serverLoanPositions.findIndex(p => p.id === id);
-    if (idx < 0) {
-      return res.status(404).json({ success: false, message: 'Posisi pinjaman tidak ditemukan.' });
-    }
-    const pos = serverLoanPositions[idx];
+    const { action, note, position: fallbackPos } = req.body || {};
     const now = Date.now();
+    let idx = serverLoanPositions.findIndex(p => p.id === id);
 
     if (action === 'delete') {
-      serverLoanPositions.splice(idx, 1);
+      if (idx >= 0) {
+        serverLoanPositions.splice(idx, 1);
+      }
       if (id && !serverDeletedLoanIds.includes(id)) {
         serverDeletedLoanIds.push(id);
         if (serverDeletedLoanIds.length > 500) serverDeletedLoanIds = serverDeletedLoanIds.slice(-500);
@@ -7200,6 +7227,17 @@ async function startServer() {
       saveDatabase(true, true);
       return res.json({ success: true, deleted: true, deletedIds: serverDeletedLoanIds.slice(-200), stats: computeServerLoanStats() });
     }
+
+    if (idx < 0 && fallbackPos && isValidLoanPositionShape({ ...fallbackPos, id })) {
+      const restored = normalizeIncomingLoanRecord({ ...fallbackPos, id }, true);
+      serverLoanPositions = mergeServerLoanPositions([restored], serverLoanPositions);
+      idx = serverLoanPositions.findIndex(p => p.id === id);
+    }
+
+    if (idx < 0) {
+      return res.status(404).json({ success: false, message: 'Posisi pinjaman tidak ditemukan.' });
+    }
+    const pos = serverLoanPositions[idx];
 
     if (action === 'approve') {
       pos.status = 'active';

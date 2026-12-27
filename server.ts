@@ -300,6 +300,9 @@ interface ServerDepositOrder {
   completedAt?: number;
   txHash?: string;
   adminNote?: string;
+  balanceCredited?: boolean;
+  creditedAt?: number;
+  creditedAmount?: number;
 }
 
 interface ServerWithdrawalOrder {
@@ -6202,52 +6205,142 @@ async function startServer() {
     res.json({ success: true, order });
   });
 
-  app.post('/api/admin/deposits/review', requireAdminAuth, (req, res) => {
-    const { orderId, action, adminNote, txHash, order: clientOrder } = req.body; // action: 'approve' | 'reject'
+  app.post('/api/admin/deposits/review', requireAdminAuth, async (req, res) => {
+    const { orderId, action, adminNote, txHash, order: clientOrder, creditAmount, addressVariants: rawVariants } = req.body || {}; // action: 'approve' | 'reject'
+    const nowTs = Date.now();
     let target = serverDepositOrders.find(o => o.orderId === orderId || o.id === orderId);
     if (!target && clientOrder) {
-      target = { ...clientOrder, id: clientOrder.id || orderId, orderId: clientOrder.orderId || orderId };
+      target = {
+        ...clientOrder,
+        id: clientOrder.id || orderId,
+        orderId: clientOrder.orderId || orderId,
+        // Never trust a client-pre-set completed status to skip crediting if balanceCredited wasn't recorded by the server
+        status: clientOrder.balanceCredited ? clientOrder.status : 'pending'
+      };
       serverDepositOrders.unshift(target);
     }
     if (!target) {
       target = {
-        id: orderId || `ord_${Date.now()}`,
-        orderId: orderId || `ORD-${Date.now()}`,
-        userAddress: req.body.userAddress || '0x...',
-        fiatAmount: req.body.fiatAmount || 0,
-        fiatCurrency: req.body.fiatCurrency || 'IDR',
-        targetCrypto: req.body.targetCrypto || 'USDT',
-        targetNetworkId: req.body.targetNetworkId || 'base-mainnet',
-        cryptoAmount: req.body.cryptoAmount || '0',
-        rateUsed: req.body.rateUsed || 16350,
-        paymentMethod: req.body.paymentMethod || 'qris',
-        status: action === 'approve' ? 'completed' : 'rejected',
-        createdAt: Date.now()
+        id: orderId || `ord_${nowTs}`,
+        orderId: orderId || `ORD-${nowTs}`,
+        userAddress: req.body?.userAddress || '0x...',
+        fiatAmount: req.body?.fiatAmount || 0,
+        fiatCurrency: req.body?.fiatCurrency || 'IDR',
+        targetCrypto: req.body?.targetCrypto || 'IDR',
+        targetNetworkId: req.body?.targetNetworkId || 'base-mainnet',
+        cryptoAmount: req.body?.cryptoAmount || '0',
+        rateUsed: req.body?.rateUsed || 1,
+        paymentMethod: req.body?.paymentMethod || 'qris',
+        status: 'pending',
+        createdAt: nowTs
       };
       serverDepositOrders.unshift(target);
     }
+
     const previousDepositStatus = target.status;
+    const alreadyCredited = target.balanceCredited === true;
+    const addrVariants = Array.isArray(rawVariants) ? rawVariants : [];
+
     target.status = action === 'approve' ? 'completed' : 'rejected';
-    target.completedAt = Date.now();
+    target.completedAt = nowTs;
     target.adminNote = adminNote || (action === 'approve' ? 'Verified & Credited by Developer' : 'Rejected');
     if (txHash) target.txHash = txHash;
 
-    // If approved (and not previously approved), credit serverAccountBalances idempotently
-    if (action === 'approve' && previousDepositStatus !== 'completed' && target.userAddress && target.cryptoAmount) {
-      const net = target.targetNetworkId || 'base-mainnet';
-      const sym = (target.targetCrypto || 'USDT').toUpperCase();
-      const addAmt = parseFloat(target.cryptoAmount) || 0;
+    const approvedSym = String(target.targetCrypto || 'USDT').toUpperCase().trim();
+    const isOffChainIdr = approvedSym === 'IDR';
+    const effectiveNet = isOffChainIdr ? 'base-mainnet' : (target.targetNetworkId || 'base-mainnet');
+    const allowedAddrs = collectLowerAddressSet(target.userAddress || '', addrVariants);
+
+    let didCredit = false;
+    let creditedNewBalance: string | undefined;
+    let creditedPrevBalance: number | undefined;
+    let writeTs = nowTs;
+    let offChainIdrPatch: Record<string, { balance: number; updatedAt: number; lastSource: string }> | undefined;
+    let createdTx: any | undefined;
+
+    // Credit server ledger idempotently on approval
+    if (
+      action === 'approve' &&
+      !alreadyCredited &&
+      previousDepositStatus !== 'completed' &&
+      target.userAddress &&
+      !isGenericAccountBalanceKey(String(target.userAddress || ''))
+    ) {
+      const requestedAmt =
+        creditAmount !== undefined && creditAmount !== null && String(creditAmount).trim() !== ''
+          ? parseFloat(String(creditAmount).replace(/,/g, ''))
+          : parseFloat(String(target.cryptoAmount || '0').replace(/,/g, ''));
+      const addAmt = Number.isFinite(requestedAmt) && requestedAmt > 0 ? requestedAmt : 0;
+
       if (addAmt > 0) {
-        const adj = adjustServerWalletBalance(target.userAddress, net, sym, addAmt);
-        setServerBalanceMeta(target.userAddress, net, sym, Date.now(), adj.formatted, 'deposit_approve');
+        if (isOffChainIdr) {
+          const idrInfo = resolveServerIdrBalanceInfo(target.userAddress, addrVariants);
+          const nextIdr = Math.max(0, Math.round(idrInfo.balance + addAmt));
+          writeTs = Math.max(nowTs, idrInfo.updatedAt + 1);
+          const writeRes = setServerOffChainIdr(
+            target.userAddress,
+            nextIdr,
+            writeTs,
+            'gateway_qris',
+            addrVariants
+          );
+          creditedPrevBalance = idrInfo.balance;
+          creditedNewBalance = writeRes.formatted;
+          offChainIdrPatch = writeRes.ledgerPatch;
+          didCredit = true;
+        } else {
+          const adj = adjustServerWalletBalance(target.userAddress, effectiveNet, approvedSym, addAmt);
+          writeTs = nowTs;
+          setServerBalanceMeta(target.userAddress, effectiveNet, approvedSym, writeTs, adj.formatted, 'gateway_qris');
+          creditedPrevBalance = adj.prevBalance;
+          creditedNewBalance = adj.formatted;
+          didCredit = true;
+        }
+
+        target.balanceCredited = true;
+        target.creditedAt = writeTs;
+        target.creditedAmount = addAmt;
+        markSectionUpdated('accountBalances', writeTs);
+
+        const refCode = String(target.orderId || target.id || orderId);
+        const displayAmt = isOffChainIdr ? Math.round(addAmt) : addAmt;
+        createdTx = {
+          id: `tx_dep_${refCode}`,
+          hash: refCode,
+          from: target.paymentMethod === 'bank' || target.paymentMethod === 'bank_transfer' ? 'Bank Transfer' : 'QRIS Payment Gateway',
+          to: target.userAddress,
+          accountAddress: target.userAddress,
+          amount: `+${displayAmt} ${approvedSym}`,
+          symbol: approvedSym,
+          type: 'receive',
+          status: 'confirmed',
+          timestamp: writeTs,
+          networkId: effectiveNet,
+          isOnChain: false,
+          settlementType: 'gateway_qris',
+          orderId: refCode,
+          settlementNote: `QRIS Deposit Approved (#${refCode})`
+        };
+        const existingTxIdx = serverSettlementTransactions.findIndex(
+          (t: any) => t && (t.hash === refCode || t.orderId === refCode || t.id === createdTx.id)
+        );
+        if (existingTxIdx >= 0) {
+          serverSettlementTransactions[existingTxIdx] = createdTx;
+        } else {
+          serverSettlementTransactions.unshift(createdTx);
+          if (serverSettlementTransactions.length > 2000) {
+            serverSettlementTransactions = serverSettlementTransactions.slice(0, 2000);
+          }
+        }
       }
     }
 
-    markSectionUpdated('depositOrders');
+    markSectionUpdated('depositOrders', writeTs);
+    serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), writeTs);
     saveDatabase(true, true);
+    void flushCloudSaveNow(3000);
 
     // Broadcast Push ke perangkat pengguna di latar belakang / status bar HP
-    const approvedSym = (target.targetCrypto || 'USDT').toUpperCase();
     const depTitle = action === 'approve' ? 'Deposit QRIS Selesai!' : 'Deposit QRIS Ditolak';
     const depBody = action === 'approve'
       ? `Deposit sebesar IDR ${Number(target.fiatAmount || 0).toLocaleString('id-ID')} telah berhasil diverifikasi. Saldo ${approvedSym === 'IDR' ? 'Rupiah (IDR)' : approvedSym} telah masuk ke dompet.`
@@ -6260,7 +6353,25 @@ async function startServer() {
       tag: `dep-review-${target.orderId || orderId}`
     }).catch(err => console.warn('[WebPush] Deposit review broadcast error:', err));
 
-    res.json({ success: true, order: target, allOrders: serverDepositOrders, balances: serverAccountBalances });
+    const matchedBalances: Record<string, any> = {};
+    Object.entries(serverAccountBalances || {}).forEach(([k, v]) => {
+      if (allowedAddrs.has(k.toLowerCase())) matchedBalances[k] = v;
+    });
+
+    res.json({
+      success: true,
+      order: target,
+      allOrders: serverDepositOrders,
+      balances: matchedBalances,
+      ...(offChainIdrPatch ? { offChainIdr: offChainIdrPatch } : {}),
+      balanceMeta: getScopedServerBalanceMeta(allowedAddrs),
+      credited: didCredit,
+      alreadyCredited,
+      ...(creditedPrevBalance !== undefined ? { previousBalance: creditedPrevBalance } : {}),
+      ...(creditedNewBalance !== undefined ? { newBalance: creditedNewBalance } : {}),
+      ...(createdTx ? { txRecord: createdTx } : {}),
+      updatedAt: writeTs
+    });
   });
 
   app.delete('/api/admin/deposits/:id', requireAdminAuth, (req, res) => {
@@ -7907,7 +8018,33 @@ async function startServer() {
       markSectionUpdated('customFuturesPairs', nowTs);
     }
     if (Array.isArray(depositOrders) && depositOrders.length > 0) {
-      serverDepositOrders = depositOrders;
+      const mergedDepMap = new Map<string, ServerDepositOrder>();
+      for (const existing of serverDepositOrders) {
+        const key = String(existing?.orderId || existing?.id || '').trim();
+        if (key) mergedDepMap.set(key, existing);
+      }
+      for (const inc of depositOrders) {
+        const key = String(inc?.orderId || inc?.id || '').trim();
+        if (!key) continue;
+        const prev = mergedDepMap.get(key);
+        if (!prev) {
+          mergedDepMap.set(key, inc);
+          continue;
+        }
+        const prevTerminal = prev.status === 'completed' || prev.status === 'rejected';
+        const incPending = inc.status === 'pending';
+        mergedDepMap.set(key, {
+          ...prev,
+          ...inc,
+          status: prevTerminal && incPending ? prev.status : inc.status,
+          ...(prev.balanceCredited ? {
+            balanceCredited: true,
+            creditedAt: prev.creditedAt,
+            creditedAmount: prev.creditedAmount
+          } : {})
+        });
+      }
+      serverDepositOrders = Array.from(mergedDepMap.values()).sort((a, b) => Number(b?.createdAt || 0) - Number(a?.createdAt || 0));
       markSectionUpdated('depositOrders', nowTs);
     }
     if (Array.isArray(withdrawalOrders) && withdrawalOrders.length > 0) {
@@ -10131,6 +10268,35 @@ async function startServer() {
       const accAddr = String(tx.accountAddress || '').toLowerCase();
       return allowedAddrs.has(to) || allowedAddrs.has(from) || (accAddr && allowedAddrs.has(accAddr));
     }).slice(0, 200);
+    // Self-heal legacy deposit approvals written by older server versions into serverAccountBalances
+    // without updating serverOffChainIdrLedger (strictly guarded by deposit_approve/gateway_qris meta timestamp
+    // so purged balances with newer admin_purge tombstones are NEVER resurrected).
+    let healedAnyIdr = false;
+    allowedAddrs.forEach((lowerAddr) => {
+      const metaEntry = serverBalanceMeta?.[lowerAddr]?.['base-mainnet']?.['IDR'];
+      if (!metaEntry || typeof metaEntry !== 'object') return;
+      const metaSrc = String(metaEntry.lastSource || '');
+      if (metaSrc !== 'deposit_approve' && metaSrc !== 'gateway_qris') return;
+      const metaTs = Number(metaEntry.updatedAt || 0);
+      if (!Number.isFinite(metaTs) || metaTs <= 0) return;
+      if (serverBalanceResetEpoch > 0 && metaTs < serverBalanceResetEpoch) return;
+      const existingLedger = serverOffChainIdrLedger?.[lowerAddr];
+      const existingLedgerTs = Number(existingLedger?.updatedAt || 0);
+      if (existingLedger && existingLedgerTs >= metaTs) return;
+      const rawBalVal =
+        matchedEntries[lowerAddr]?.['base-mainnet']?.['IDR'] ??
+        Object.entries(matchedEntries).find(([k]) => k.toLowerCase() === lowerAddr)?.[1]?.['base-mainnet']?.['IDR'] ??
+        metaEntry.value;
+      const parsedBal = sanitizeServerIdrAmount(rawBalVal);
+      if (parsedBal > 0) {
+        setServerOffChainIdr(lowerAddr, parsedBal, metaTs, metaSrc);
+        healedAnyIdr = true;
+      }
+    });
+    if (healedAnyIdr) {
+      saveDatabase(false, false);
+    }
+
     return res.json({
       success: true,
       balances: matchedEntries,

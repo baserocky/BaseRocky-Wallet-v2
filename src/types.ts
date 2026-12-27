@@ -702,6 +702,9 @@ export interface BuyOrderRecord {
   createdAt: number;
   completedAt?: number;
   txHash?: string;
+  balanceCredited?: boolean;
+  creditedAt?: number;
+  creditedAmount?: number;
 }
 
 export interface NotificationSettings {

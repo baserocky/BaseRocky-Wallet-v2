@@ -345,6 +345,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [loanSavedSuccess, setLoanSavedSuccess] = useState<boolean>(false);
   const [loanPosFilter, setLoanPosFilter] = useState<'all' | 'pending_approval' | 'active' | 'repaid' | 'rejected' | 'liquidated'>('all');
   const [isRefreshingLoans, setIsRefreshingLoans] = useState<boolean>(false);
+  const [approvingDepositId, setApprovingDepositId] = useState<string | null>(null);
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isBroadcastingKeystore, setIsBroadcastingKeystore] = useState<boolean>(false);
@@ -4737,9 +4738,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   });
 
   const handleApproveDeposit = async (order: BuyOrderRecord) => {
+    const key = order.id || order.orderId;
+    if (approvingDepositId === key) return;
+    setApprovingDepositId(key);
     try {
       NativeBridge.hapticFeedback('success');
-      await approveBuyOrder(order.id || order.orderId);
+      await approveBuyOrder(key);
       showToast({
         type: 'success',
         title: 'Deposit Diterima & Saldo Masuk!',
@@ -4752,6 +4756,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         title: 'Gagal Menyetujui Deposit',
         message: err?.message || 'Terjadi kesalahan saat menyetujui deposit.'
       });
+    } finally {
+      setApprovingDepositId(null);
     }
   };
 
@@ -12416,11 +12422,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                       {order.status === 'pending' && (
                         <div className="flex gap-2 pt-1">
                           <button
+                            disabled={approvingDepositId === (order.id || order.orderId)}
                             onClick={() => handleApproveDeposit(order)}
-                            className="flex-1 py-2 bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold text-xs rounded-xl shadow-md shadow-emerald-500/20 flex items-center justify-center gap-1.5 transition-all"
+                            className="flex-1 py-2 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 disabled:cursor-not-allowed text-black font-extrabold text-xs rounded-xl shadow-md shadow-emerald-500/20 flex items-center justify-center gap-1.5 transition-all"
                           >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>Setujui & Transfer Saldo</span>
+                            {approvingDepositId === (order.id || order.orderId) ? (
+                              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                            )}
+                            <span>{approvingDepositId === (order.id || order.orderId) ? 'Memproses...' : 'Setujui & Transfer Saldo'}</span>
                           </button>
 
                           <button

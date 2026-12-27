@@ -7607,13 +7607,171 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!targetOrder) throw new Error(isId ? `Order deposit #${orderId} tidak ditemukan.` : `Deposit order #${orderId} not found.`);
 
     const order = targetOrder;
-    const amountToCredit = customAmount ? parseFloat(customAmount) : parseFloat(order.cryptoAmount);
+    const rawCreditAmt = customAmount ? parseFloat(customAmount) : parseFloat(String(order.cryptoAmount || '0').replace(/,/g, ''));
+    const amountToCredit = Number.isFinite(rawCreditAmt) && rawCreditAmt > 0 ? rawCreditAmt : 0;
+    if (amountToCredit <= 0) {
+      throw new Error(isId ? 'Nominal deposit tidak valid.' : 'Invalid deposit amount.');
+    }
 
+    const upperSym = String(order.targetCrypto || 'IDR').toUpperCase().trim();
+    const isOffChainIdr = upperSym === 'IDR';
+    const normTarget = ethers.isAddress(order.userAddress) ? ethers.getAddress(order.userAddress) : String(order.userAddress || '').trim();
+    const normNet = isOffChainIdr ? 'base-mainnet' : normalizeNetworkId(order.targetNetworkId || 'base-mainnet');
+    const idrAddrVariants = isOffChainIdr ? resolveOffChainIdrRawAddressVariants(normTarget) : [];
+    const effectiveOrderId = order.orderId || order.id;
+
+    // 1. Review & credit atomically on server FIRST (BEFORE marking completed in UI or broadcasting depositOrders,
+    // which previously caused a race condition where /api/admin/config marked the order completed first and skipped crediting!).
+    const pendingBackupOrder: BuyOrderRecord = {
+      ...order,
+      userAddress: normTarget,
+      targetNetworkId: normNet,
+      status: 'pending',
+      txHash: order.txHash || effectiveOrderId
+    };
+
+    let reviewRes: Response;
+    try {
+      reviewRes = await adminFetch('/api/admin/deposits/review', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId: effectiveOrderId,
+          action: 'approve',
+          txHash: pendingBackupOrder.txHash,
+          creditAmount: amountToCredit,
+          addressVariants: idrAddrVariants,
+          order: pendingBackupOrder
+        })
+      });
+    } catch (err: any) {
+      throw new Error(
+        isId
+          ? `Gagal terhubung ke server untuk menyetujui deposit: ${err?.message || 'network error'}`
+          : `Failed to reach server to approve deposit: ${err?.message || 'network error'}`
+      );
+    }
+
+    const reviewCt = String(reviewRes.headers.get('content-type') || '').toLowerCase();
+    const reviewData = reviewCt.includes('text/html') ? null : await reviewRes.json().catch(() => null);
+    if (!reviewRes.ok || !reviewData?.success) {
+      if (reviewRes.status === 401) {
+        throw new Error(
+          isId
+            ? 'Sesi Admin berakhir (401). Silakan login ulang di Admin Panel lalu setujui kembali.'
+            : 'Admin session expired (401). Please sign in again and retry.'
+        );
+      }
+      throw new Error(
+        isId
+          ? `Server menolak persetujuan deposit (HTTP ${reviewRes.status}): ${reviewData?.message || reviewData?.error || 'periksa koneksi & sesi Admin'}`
+          : `Server rejected deposit approval (HTTP ${reviewRes.status}): ${reviewData?.message || reviewData?.error || 'check admin session'}`
+      );
+    }
+
+    const serverOrder: BuyOrderRecord | null = reviewData.order && typeof reviewData.order === 'object' ? reviewData.order : null;
+    const serverUpdatedAt = Number(reviewData.updatedAt || Date.now());
+    let appliedServerIdr = false;
+
+    if (reviewData.balanceMeta && typeof reviewData.balanceMeta === 'object') {
+      mergeServerBalanceMeta(reviewData.balanceMeta);
+    }
+
+    if (isOffChainIdr) {
+      if (reviewData.offChainIdr && typeof reviewData.offChainIdr === 'object' && Object.keys(reviewData.offChainIdr).length > 0) {
+        appliedServerIdr = true;
+        mergeIncomingOffChainIdrLedger(reviewData.offChainIdr);
+        if (reviewData.newBalance !== undefined && reviewData.newBalance !== null) {
+          const finalIdrNum = Math.max(0, Math.round(parseFloat(String(reviewData.newBalance).replace(/,/g, '')) || 0));
+          setOffChainIdrBalance({
+            address: normTarget,
+            extraVariants: idrAddrVariants,
+            balance: finalIdrNum,
+            updatedAt: serverUpdatedAt,
+            lastSource: 'gateway_qris',
+            mirrorLegacy: true,
+            emitEvent: true
+          });
+        }
+        saveOffChainIdrEntryToFirestore(
+          reviewData.offChainIdr,
+          serverUpdatedAt,
+          reviewData.balances && typeof reviewData.balances === 'object' ? reviewData.balances : undefined
+        ).catch(() => {});
+      } else if (reviewData.credited === true && reviewData.newBalance !== undefined) {
+        // Handle server response returning newBalance without offChainIdr map
+        appliedServerIdr = true;
+        const finalIdrNum = Math.max(0, Math.round(parseFloat(String(reviewData.newBalance).replace(/,/g, '')) || 0));
+        setOffChainIdrBalance({
+          address: normTarget,
+          extraVariants: idrAddrVariants,
+          balance: finalIdrNum,
+          updatedAt: serverUpdatedAt,
+          lastSource: 'gateway_qris',
+          mirrorLegacy: true,
+          emitEvent: true
+        });
+        const patch: OffChainIdrLedgerMap = {};
+        idrAddrVariants.forEach(v => {
+          patch[v.toLowerCase()] = { balance: finalIdrNum, updatedAt: serverUpdatedAt, lastSource: 'gateway_qris' };
+        });
+        saveOffChainIdrEntryToFirestore(patch, serverUpdatedAt, reviewData.balances).catch(() => {});
+      }
+    } else if (reviewData.credited === true && reviewData.newBalance !== undefined) {
+      saveAccountTokenBalance(normTarget, normNet, upperSym, String(reviewData.newBalance), false);
+      broadcastDeveloperControlGlobally({
+        accountBalances: reviewData.balances || { [normTarget]: { [normNet]: { [upperSym]: String(reviewData.newBalance) } } },
+        ...(reviewData.balanceMeta ? { balanceMeta: reviewData.balanceMeta } : {})
+      }).catch(() => {});
+    }
+
+    // Fallback for older servers that didn't return offChainIdr ledger on /api/admin/deposits/review
+    if ((isOffChainIdr && !appliedServerIdr) || (!isOffChainIdr && reviewData.credited !== true && !reviewData.alreadyCredited)) {
+      const adjRes = await manualAdjustUserBalance(
+        normTarget,
+        normNet,
+        upperSym,
+        amountToCredit,
+        `QRIS Deposit Approved (#${effectiveOrderId})`,
+        'gateway_qris',
+        effectiveOrderId
+      );
+      if (!adjRes.success || adjRes.serverSynced === false) {
+        throw new Error(
+          adjRes.error ||
+            (isId
+              ? 'Order disetujui, namun gagal menyinkronkan saldo ke server.'
+              : 'Order approved, but failed to sync credited balance to server.')
+        );
+      }
+    }
+
+    // Update transaction history immediately
+    if (reviewData.txRecord && typeof reviewData.txRecord === 'object') {
+      const incomingTx = reviewData.txRecord as TransactionRecord;
+      setTransactions(prev => {
+        const idx = prev.findIndex(t => t && (t.hash === incomingTx.hash || t.orderId === incomingTx.orderId || t.id === incomingTx.id));
+        const next = idx >= 0
+          ? prev.map((t, i) => (i === idx ? { ...t, ...incomingTx } : t))
+          : [incomingTx, ...prev];
+        try {
+          localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(next));
+          window.dispatchEvent(new CustomEvent('baserocky_transactions_updated'));
+        } catch {}
+        return next;
+      });
+    }
+
+    // Now persist completed status locally & broadcast globally
     const updatedOrder: BuyOrderRecord = {
       ...order,
+      ...(serverOrder || {}),
       status: 'completed',
-      completedAt: Date.now(),
-      txHash: order.txHash || order.orderId
+      completedAt: serverOrder?.completedAt || serverUpdatedAt,
+      txHash: serverOrder?.txHash || order.txHash || effectiveOrderId,
+      balanceCredited: true,
+      creditedAt: serverOrder?.creditedAt || serverUpdatedAt,
+      creditedAmount: serverOrder?.creditedAmount || amountToCredit
     };
 
     const nowTs = Date.now();
@@ -7623,48 +7781,36 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       localStorage.setItem('baserocky_dev_control_local_timestamp_v1', nowTs.toString());
     } catch {}
 
-    const currentList = buyOrders.length > 0 ? [...buyOrders] : [updatedOrder];
-    const targetIdx = currentList.findIndex(o => o.id === order.id || o.orderId === order.orderId);
+    const baseList = Array.isArray(reviewData.allOrders) && reviewData.allOrders.length > 0
+      ? [...reviewData.allOrders]
+      : (buyOrders.length > 0 ? [...buyOrders] : [updatedOrder]);
+    const targetIdx = baseList.findIndex((o: any) => o.id === order.id || o.orderId === effectiveOrderId);
     if (targetIdx >= 0) {
-      currentList[targetIdx] = updatedOrder;
+      baseList[targetIdx] = updatedOrder;
     } else {
-      currentList.unshift(updatedOrder);
+      baseList.unshift(updatedOrder);
     }
 
-    setBuyOrders(currentList);
+    setBuyOrders(baseList);
     try {
-      localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(currentList));
-      localStorage.setItem('baserocky_buy_orders_v2', JSON.stringify(currentList));
-      window.dispatchEvent(new CustomEvent('deposit-orders-updated', { detail: currentList }));
+      localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(baseList));
+      localStorage.setItem('baserocky_buy_orders_v2', JSON.stringify(baseList));
+      window.dispatchEvent(new CustomEvent('deposit-orders-updated', { detail: baseList }));
     } catch {}
-    broadcastDeveloperControlGlobally({ depositOrders: currentList }).catch(() => {});
+    broadcastDeveloperControlGlobally({ depositOrders: baseList }).catch(() => {});
 
-    // Persist approval to server with full order backup
-    try {
-      await adminFetch('/api/admin/deposits/review', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          orderId: order.orderId || order.id,
-          action: 'approve',
-          txHash: updatedOrder.txHash,
-          order: updatedOrder
+    // Refresh active wallet balances if Admin approved their own active account
+    const activeAddr = activeAccount?.address || '';
+    if (activeAddr && activeAddr.toLowerCase() === normTarget.toLowerCase()) {
+      setTokens(prev =>
+        prev.map(tok => {
+          if (isOffChainIdr && tok.symbol.toUpperCase() === 'IDR') {
+            return { ...tok, balance: String(readOffChainIdrBalanceRaw(normTarget)) };
+          }
+          return tok;
         })
-      });
-    } catch (err) {
-      console.warn('[Deposit] Failed to sync approval to server:', err);
+      );
     }
-
-    // Credit balance truthfully as approved gateway deposit
-    await manualAdjustUserBalance(
-      order.userAddress,
-      order.targetNetworkId || 'base-mainnet',
-      order.targetCrypto,
-      amountToCredit,
-      `QRIS Deposit Approved (#${order.orderId})`,
-      'gateway_qris',
-      order.orderId
-    );
   };
 
   const rejectBuyOrder = async (orderId: string, reason?: string) => {
@@ -7929,7 +8075,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               clientPrevBalance: currentVal,
               clientUpdatedAt: localIdrUpdatedAt
             } : {}),
-            ...(hasExactOverride || settlementType === 'gateway_qris'
+            ...(hasExactOverride
               ? { setExactBalance: newVal, amountChange }
               : { amountChange }),
             reason: reason || defaultNote,
@@ -8009,7 +8155,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           } catch {}
 
           const fallbackNextNum =
-            hasExactOverride || settlementType === 'gateway_qris'
+            hasExactOverride
               ? Math.max(0, parseFloat(String(newVal).replace(/,/g, '')) || 0)
               : Math.max(0, (isOffChainIdr && localIdrUpdatedAt > 0 ? currentVal : serverPrev) + amountChange);
           const fallbackNewVal =

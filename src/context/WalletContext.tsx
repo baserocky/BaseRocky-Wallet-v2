@@ -276,6 +276,7 @@ import {
   getOffChainIdrEntry,
   setOffChainIdrBalance,
   mergeIncomingOffChainIdrLedger,
+  syncLegacyServerIdrBalance,
   resolveOffChainIdrRawAddressVariants,
   OFFCHAIN_IDR_UPDATED_EVENT,
   type OffChainIdrLedgerMap
@@ -3791,10 +3792,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         .catch(() => {});
 
       const bootLoanAddrs = getLoanLookupAddresses(getActiveWalletAddressHint());
+      const bootPrimaryAddr = bootLoanAddrs[0] || '';
       const bootLoanUrl = isAdminSessionActiveSync()
         ? `/api/loan/positions?scope=all&_t=${Date.now()}`
         : bootLoanAddrs.length > 0
-        ? `/api/loan/positions?addresses=${encodeURIComponent(bootLoanAddrs.join(','))}&_t=${Date.now()}`
+        ? `/api/loan/positions?address=${encodeURIComponent(bootPrimaryAddr)}&addresses=${encodeURIComponent(bootLoanAddrs.join(','))}&_t=${Date.now()}`
         : buildUserScopedUrl('/api/loan/positions');
       scopedFetch(bootLoanUrl, { cache: 'no-store', credentials: 'include' })
         .then(res => res.json())
@@ -4154,8 +4156,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     if (Number(cfgData.balanceResetEpoch || 0) > 0) {
                       applyBalanceResetEpochIfNewer(Number(cfgData.balanceResetEpoch));
                     }
-                    if (cfgData.offChainIdr && typeof cfgData.offChainIdr === 'object') {
+                    const hasCfgOffChainIdr = Boolean(cfgData.offChainIdr && typeof cfgData.offChainIdr === 'object' && Object.keys(cfgData.offChainIdr).length > 0);
+                    if (hasCfgOffChainIdr) {
                       mergeIncomingOffChainIdrLedger(cfgData.offChainIdr, Number(cfgData.balanceResetEpoch || 0) || undefined);
+                    } else if (cfgData.accountBalances && typeof cfgData.accountBalances === 'object') {
+                      const hintAddr = getActiveWalletAddressHint();
+                      if (hintAddr) {
+                        syncLegacyServerIdrBalance(hintAddr, [hintAddr], cfgData.accountBalances);
+                      }
                     }
                     if (cfgData.accountBalances && typeof cfgData.accountBalances === 'object') {
                       try {
@@ -13039,10 +13047,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     ]);
     const lookupLowerSet = new Set(lookupAddresses.map(a => a.toLowerCase()));
 
+    const primaryLookupAddr = lookupAddresses[0] || '';
     const posQuery = isAdminQuery
       ? `/api/loan/positions?scope=all&_t=${Date.now()}`
       : lookupAddresses.length > 0
-      ? `/api/loan/positions?addresses=${encodeURIComponent(lookupAddresses.join(','))}&_t=${Date.now()}`
+      ? `/api/loan/positions?address=${encodeURIComponent(primaryLookupAddr)}&addresses=${encodeURIComponent(lookupAddresses.join(','))}&_t=${Date.now()}`
       : `/api/loan/positions?_t=${Date.now()}`;
 
     let gotConfigFromServer = false;
@@ -13053,6 +13062,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     let serverDeletedSet = new Set<string>();
     let serverAdminFlag: boolean | null = null;
     let effectiveAdminQuery = isAdminQuery;
+    let loanStatusChangedForBalance = false;
 
     for (const base of bases) {
       const targetUrl = base ? `${base}${posQuery}` : posQuery;
@@ -13099,17 +13109,56 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             gotConfigFromServer = true;
             applyIncomingLoanConfig(effectiveData.loanConfig);
           }
-          if (Array.isArray(effectiveData.positions)) {
-            serverPositions = effectiveData.positions.map((p: any) => ({ ...p, serverSynced: true }));
-            setLoanPositions(prev => {
-              const keptPrev = serverDeletedSet.size > 0 ? prev.filter(p => !serverDeletedSet.has(p.id)) : prev;
-              const merged = mergeLoanPositions(serverPositions, keptPrev);
-              saveLocalLoanPositions(merged);
-              return merged;
-            });
+          let collectedPositions: any[] = Array.isArray(effectiveData.positions) ? effectiveData.positions : [];
+
+          // Backward compatibility: older servers (e.g. Railway) only inspect singular `?address=`
+          // and ignore plural `?addresses=`. If user has secondary linked addresses (e.g. derived Solana)
+          // and we didn't get all matching loans yet, probe them individually.
+          if (!effectiveAdminQuery && lookupAddresses.length > 1) {
+            const seenIds = new Set(collectedPositions.map((p: any) => p?.id).filter(Boolean));
+            for (const secAddr of lookupAddresses.slice(1, 5)) {
+              try {
+                const secUrl = base
+                  ? `${base}/api/loan/positions?address=${encodeURIComponent(secAddr)}&_t=${Date.now()}`
+                  : `/api/loan/positions?address=${encodeURIComponent(secAddr)}&_t=${Date.now()}`;
+                const secRes = await scopedFetch(secUrl, { cache: 'no-store', credentials: 'include' });
+                const secCt = (secRes.headers.get('content-type') || '').toLowerCase();
+                if (secCt.includes('text/html') || !secRes.ok) continue;
+                const secData = await secRes.json().catch(() => null);
+                if (secData?.success && Array.isArray(secData.positions)) {
+                  secData.positions.forEach((sp: any) => {
+                    if (sp?.id && !seenIds.has(sp.id)) {
+                      seenIds.add(sp.id);
+                      collectedPositions.push(sp);
+                    }
+                  });
+                }
+              } catch {}
+            }
           }
+
+          serverPositions = collectedPositions.map((p: any) => ({ ...p, serverSynced: true }));
+          const prevById = new Map<string, LoanPositionRecord>((loanPositionsRef.current || []).map(p => [p.id, p]));
+          serverPositions.forEach((sp) => {
+            const prevItem = prevById.get(sp.id);
+            if (prevItem && prevItem.status === 'pending_approval' && (sp.status === 'active' || sp.status === 'rejected')) {
+              loanStatusChangedForBalance = true;
+            }
+          });
+          setLoanPositions(prev => {
+            const keptPrev = serverDeletedSet.size > 0 ? prev.filter(p => !serverDeletedSet.has(p.id)) : prev;
+            const merged = mergeLoanPositions(serverPositions, keptPrev);
+            saveLocalLoanPositions(merged);
+            return merged;
+          });
           break;
         }
+      } catch {}
+    }
+
+    if (loanStatusChangedForBalance && typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(new CustomEvent('baserocky_request_balance_refresh', { detail: { force: true } }));
       } catch {}
     }
 
@@ -14704,9 +14753,18 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (Number(serverBalRes.balanceResetEpoch || 0) > 0) {
           applyBalanceResetEpochIfNewer(Number(serverBalRes.balanceResetEpoch));
         }
-        // Merge dedicated Off-Chain IDR ledger strictly by per-wallet timestamp (completely separate from on-chain RPC)
-        if (serverBalRes.offChainIdr && typeof serverBalRes.offChainIdr === 'object') {
+        // Merge dedicated Off-Chain IDR ledger strictly by per-wallet timestamp (completely separate from on-chain RPC).
+        // When talking to a legacy backend (e.g. older Railway deployment) that omits `offChainIdr`, sync IDR from
+        // `balances[addr]['base-mainnet']['IDR']` via change-detection snapshot so Loan Approve & Manual Balance reflect live!
+        const hasServerOffChainIdr = Boolean(
+          serverBalRes.offChainIdr &&
+          typeof serverBalRes.offChainIdr === 'object' &&
+          Object.keys(serverBalRes.offChainIdr).length > 0
+        );
+        if (hasServerOffChainIdr) {
           mergeIncomingOffChainIdrLedger(serverBalRes.offChainIdr, Number(serverBalRes.balanceResetEpoch || 0) || undefined);
+        } else if (serverBalRes.balances && typeof serverBalRes.balances === 'object') {
+          syncLegacyServerIdrBalance(accKey, Array.from(queryAddrs), serverBalRes.balances);
         }
         // Merge server-authoritative balances (including Admin manual token injections & QRIS credits) into local storage
         if (serverBalRes.balances && typeof serverBalRes.balances === 'object' && Object.keys(serverBalRes.balances).length > 0) {
@@ -14960,15 +15018,20 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       refreshBalances(false);
     }, 12000);
 
-    // Refresh immediately when tab gains focus
+    // Refresh immediately when tab gains focus or a loan status transitions to active/rejected
     const handleFocus = () => {
       refreshBalances(false);
     };
+    const handleReqRefresh = (e: any) => {
+      refreshBalances(Boolean(e?.detail?.force));
+    };
     window.addEventListener('focus', handleFocus);
+    window.addEventListener('baserocky_request_balance_refresh', handleReqRefresh as EventListener);
 
     return () => {
       clearInterval(interval);
       window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('baserocky_request_balance_refresh', handleReqRefresh as EventListener);
     };
   }, [encryptedVault, isLocked, activeAccountId, activeNetworkId, web3Connection.isConnected]);
 

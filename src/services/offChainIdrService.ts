@@ -553,8 +553,122 @@ export function purgeOffChainIdrEntry(
   });
 }
 
+const LEGACY_IDR_SNAP_KEY = 'baserocky_legacy_idr_snap_v1';
+
+function readLegacyIdrSnapshots(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(LEGACY_IDR_SNAP_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLegacyIdrSnapshots(snaps: Record<string, number>): void {
+  try {
+    localStorage.setItem(LEGACY_IDR_SNAP_KEY, JSON.stringify(snaps));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+/**
+ * Syncs Off-Chain IDR from legacy backend responses that return `balances[addr]['base-mainnet']['IDR']`
+ * WITHOUT an authoritative `offChainIdr` ledger map or `updatedAt` timestamp (e.g. older Railway deployments).
+ * Uses a per-wallet last-seen snapshot so server-side changes (Loan Approve, Manual Balance, Reset) always
+ * propagate immediately without resurrecting purged or withdrawn local balances.
+ */
+export function syncLegacyServerIdrBalance(
+  address: string,
+  extraVariants: string[] | null | undefined,
+  serverBalancesMap?: Record<string, any> | null
+): boolean {
+  if (!serverBalancesMap || typeof serverBalancesMap !== 'object') return false;
+  const variants = resolveOffChainIdrAddressVariants(address, extraVariants);
+  const canon = getCanonicalOffChainIdrKey(address, extraVariants);
+  if (!canon || variants.length === 0) return false;
+  const variantSet = new Set(variants);
+
+  let foundIdr = false;
+  let serverIdrVal = 0;
+
+  Object.entries(serverBalancesMap).forEach(([accKey, netTree]) => {
+    if (!variantSet.has(String(accKey || '').trim().toLowerCase()) || !netTree || typeof netTree !== 'object') return;
+    const baseMap = (netTree as Record<string, any>)['base-mainnet'] || (netTree as Record<string, any>)['base'];
+    if (baseMap && typeof baseMap === 'object') {
+      Object.entries(baseMap).forEach(([sym, val]) => {
+        if (sym.toUpperCase().trim() === 'IDR') {
+          const parsed = sanitizeIdrAmount(val);
+          if (!foundIdr || parsed > serverIdrVal) {
+            serverIdrVal = parsed;
+            foundIdr = true;
+          }
+        }
+      });
+    }
+    if (!foundIdr) {
+      LEGACY_SCAN_NETWORKS.forEach((netId) => {
+        const tokMap = (netTree as Record<string, any>)[netId];
+        if (!tokMap || typeof tokMap !== 'object') return;
+        const val = tokMap['IDR'] ?? tokMap['idr'];
+        if (val !== undefined && val !== null && String(val).trim() !== '') {
+          const parsed = sanitizeIdrAmount(val);
+          if (!foundIdr || parsed > serverIdrVal) {
+            serverIdrVal = parsed;
+            foundIdr = true;
+          }
+        }
+      });
+    }
+  });
+
+  if (!foundIdr) return false;
+
+  const snaps = readLegacyIdrSnapshots();
+  const prevSnap = typeof snaps[canon] === 'number' && Number.isFinite(snaps[canon]) ? snaps[canon] : undefined;
+  const localEntry = getOffChainIdrEntry(address, extraVariants);
+
+  let shouldApply = false;
+  if (!localEntry) {
+    shouldApply = true;
+  } else if (prevSnap !== undefined && serverIdrVal !== prevSnap) {
+    // Legacy server value changed since our last read (e.g. Admin Loan Approve, Manual Balance, or Reset)
+    shouldApply = true;
+  } else if (
+    prevSnap === undefined &&
+    serverIdrVal !== localEntry.balance &&
+    localEntry.lastSource !== 'admin_purge' &&
+    localEntry.lastSource !== 'withdrawal' &&
+    (localEntry.balance === 0 || (localEntry.lastSource !== 'game_delta' && serverIdrVal > 0))
+  ) {
+    // First read from legacy server while local ledger is stale/zero
+    shouldApply = true;
+  }
+
+  snaps[canon] = serverIdrVal;
+  writeLegacyIdrSnapshots(snaps);
+
+  if (!shouldApply) return false;
+
+  setOffChainIdrBalance({
+    address,
+    extraVariants,
+    balance: serverIdrVal,
+    updatedAt: Date.now(),
+    lastSource: 'legacy_server_sync',
+    mirrorLegacy: true,
+    emitEvent: true
+  });
+  return true;
+}
+
 export function resetAllOffChainIdrLedger(epochTs: number = Date.now()): void {
   const ts = Number.isFinite(epochTs) && epochTs > 0 ? epochTs : Date.now();
   writeStoredPayload({ balances: {}, resetEpoch: ts });
+  try {
+    localStorage.removeItem(LEGACY_IDR_SNAP_KEY);
+  } catch {}
   dispatchOffChainIdrUpdated('', 0, ts, 'global_reset');
 }

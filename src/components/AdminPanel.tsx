@@ -19173,7 +19173,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                       </button>
                     </div>
                     <p className="text-[11px] text-slate-400 mt-0.5">
-                      Menunggu: {(loanPositions || []).filter(p => p.status === 'pending_approval').length} · Aktif: {(loanPositions || []).filter(p => p.status === 'active').length} · Ditolak: {(loanPositions || []).filter(p => p.status === 'rejected').length} · Total: {(loanPositions || []).length}
+                      Menunggu: {(loanPositions || []).filter(p => p.status === 'pending_approval').length} · Aktif: {(loanPositions || []).filter(p => p.status === 'active').length} · Lunas: {(loanPositions || []).filter(p => p.status === 'repaid').length} · Ditolak: {(loanPositions || []).filter(p => p.status === 'rejected').length} · Likuidasi: {(loanPositions || []).filter(p => p.status === 'liquidated').length} · Total: {(loanPositions || []).length}
                     </p>
                     <p className="text-[10px] font-mono text-slate-500 mt-0.5">
                       Sumber: Server ({loanSyncStatus?.serverCount ?? 0}) · Cloud ({loanSyncStatus?.cloudCount ?? 0})
@@ -19324,8 +19324,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                       );
                     })}
                   {(loanPositions || []).filter((p) => loanPosFilter === 'all' || p.status === loanPosFilter).length === 0 && (
-                    <div className="text-center py-6 text-xs text-slate-500">
-                      Belum ada riwayat pinjaman pada filter ini.
+                    <div className="text-center py-6 text-xs text-slate-500 space-y-2">
+                      <p>
+                        {loanPosFilter !== 'all' && (loanPositions || []).length > 0
+                          ? `Tidak ada pinjaman pada filter ini. Terdapat ${(loanPositions || []).length} riwayat pinjaman pada status lain.`
+                          : 'Belum ada riwayat pinjaman pada filter ini.'}
+                      </p>
+                      {loanPosFilter !== 'all' && (loanPositions || []).length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setLoanPosFilter('all')}
+                          className="px-3 py-1.5 rounded-lg bg-[#00f0ff]/15 hover:bg-[#00f0ff]/25 border border-[#00f0ff]/30 text-[#00f0ff] font-bold text-[11px]"
+                        >
+                          Lihat Semua ({(loanPositions || []).length})
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>

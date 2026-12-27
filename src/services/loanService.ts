@@ -361,16 +361,26 @@ export const saveLocalLoanPositions = (positions: LoanPositionRecord[]): void =>
 
 const TERMINAL_LOAN_STATUSES = new Set(['repaid', 'rejected', 'liquidated']);
 
-export const getLoanLookupAddresses = (evmOrSolAddress?: string | null): string[] => {
-  const clean = String(evmOrSolAddress || '').trim();
-  if (!clean) return [];
-  const out = new Set<string>([clean]);
-  try {
-    if (ethers.isAddress(clean)) {
-      const sol = deriveSolanaAddress(clean);
-      if (sol && sol.trim()) out.add(sol.trim());
-    }
-  } catch {}
+export const getLoanLookupAddresses = (
+  evmOrSolAddress?: string | null,
+  extraAddresses?: Array<string | null | undefined>
+): string[] => {
+  const out = new Set<string>();
+  const addCandidate = (raw?: string | null) => {
+    const clean = String(raw || '').trim();
+    if (!clean) return;
+    out.add(clean);
+    try {
+      if (ethers.isAddress(clean)) {
+        const sol = deriveSolanaAddress(clean);
+        if (sol && sol.trim()) out.add(sol.trim());
+      }
+    } catch {}
+  };
+  addCandidate(evmOrSolAddress);
+  if (Array.isArray(extraAddresses)) {
+    extraAddresses.forEach(addCandidate);
+  }
   return Array.from(out);
 };
 

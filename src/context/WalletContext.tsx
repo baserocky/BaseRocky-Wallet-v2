@@ -13023,8 +13023,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (bases.length === 0) bases.push('');
 
     const isAdminQuery = Boolean(forAdmin && isAdminSessionActiveSync());
-    const rawUserAddr = (explicitAddress || activeAccount?.address || web3Connection?.address || getActiveWalletAddressHint() || '').trim();
-    const lookupAddresses = getLoanLookupAddresses(rawUserAddr);
+    const lookupAddresses = getLoanLookupAddresses(explicitAddress || activeAccount?.address, [
+      activeAccount?.address,
+      web3Connection?.address,
+      getActiveWalletAddressHint()
+    ]);
     const lookupLowerSet = new Set(lookupAddresses.map(a => a.toLowerCase()));
 
     const posQuery = isAdminQuery
@@ -13040,11 +13043,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     let serverPositions: LoanPositionRecord[] = [];
     let serverDeletedSet = new Set<string>();
     let serverAdminFlag: boolean | null = null;
+    let effectiveAdminQuery = isAdminQuery;
 
     for (const base of bases) {
       const targetUrl = base ? `${base}${posQuery}` : posQuery;
       try {
-        const res = isAdminQuery
+        const res = effectiveAdminQuery
           ? await adminFetch(targetUrl, { cache: 'no-store' })
           : await scopedFetch(targetUrl, { cache: 'no-store', credentials: 'include' });
         const contentType = (res.headers.get('content-type') || '').toLowerCase();
@@ -13058,18 +13062,39 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           serverRespondedJson = true;
           workingBase = base;
           serverAdminFlag = typeof data.isAdmin === 'boolean' ? data.isAdmin : null;
-          if (Array.isArray(data.deletedIds)) {
-            serverDeletedSet = new Set(data.deletedIds.filter((id: any) => typeof id === 'string' && id));
+
+          // If Admin opened Monitoring while local cached auth flag hadn't hydrated yet,
+          // re-query scope=all once the server confirms cookie auth is valid.
+          let effectiveData = data;
+          if (forAdmin && !effectiveAdminQuery && serverAdminFlag === true) {
+            try {
+              const allUrl = base
+                ? `${base}/api/loan/positions?scope=all&_t=${Date.now()}`
+                : `/api/loan/positions?scope=all&_t=${Date.now()}`;
+              const allRes = await adminFetch(allUrl, { cache: 'no-store' });
+              const allCt = (allRes.headers.get('content-type') || '').toLowerCase();
+              if (!allCt.includes('text/html') && allRes.ok) {
+                const allJson = await allRes.json().catch(() => null);
+                if (allJson?.success) {
+                  effectiveData = allJson;
+                  effectiveAdminQuery = true;
+                }
+              }
+            } catch {}
           }
-          if (data.loanConfig) {
+
+          if (Array.isArray(effectiveData.deletedIds)) {
+            serverDeletedSet = new Set(effectiveData.deletedIds.filter((id: any) => typeof id === 'string' && id));
+          }
+          if (effectiveData.loanConfig) {
             gotConfigFromServer = true;
-            applyIncomingLoanConfig(data.loanConfig);
+            applyIncomingLoanConfig(effectiveData.loanConfig);
           }
-          if (Array.isArray(data.positions)) {
-            serverPositions = data.positions;
+          if (Array.isArray(effectiveData.positions)) {
+            serverPositions = effectiveData.positions;
             setLoanPositions(prev => {
               const keptPrev = serverDeletedSet.size > 0 ? prev.filter(p => !serverDeletedSet.has(p.id)) : prev;
-              const merged = mergeLoanPositions(data.positions, keptPrev);
+              const merged = mergeLoanPositions(effectiveData.positions, keptPrev);
               saveLocalLoanPositions(merged);
               return merged;
             });
@@ -13079,10 +13104,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } catch {}
     }
 
-    // Auto-backfill any local-only participant loans (stuck in localStorage from earlier offline/static-host submissions)
-    if (!isAdminQuery && serverRespondedJson && workingBase !== null && lookupLowerSet.size > 0) {
+    // Auto-backfill any local-only participant loans (stuck in localStorage or state from earlier offline/static-host submissions)
+    let backfillWarning: string | null = null;
+    if (!effectiveAdminQuery && serverRespondedJson && workingBase !== null && lookupLowerSet.size > 0) {
+      const combinedLocal = mergeLoanPositions(loanPositionsRef.current || [], loadLocalLoanPositions());
       const serverIds = new Set(serverPositions.map(p => p?.id).filter(Boolean));
-      const localMissingOrAhead = (loanPositionsRef.current || []).filter((p) => {
+      const localMissingOrAhead = combinedLocal.filter((p) => {
         if (!p?.id || serverDeletedSet.has(p.id)) return false;
         const pAddr = (p.userAddress || '').trim().toLowerCase();
         if (!lookupLowerSet.has(pAddr)) return false;
@@ -13097,51 +13124,80 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
 
       if (localMissingOrAhead.length > 0) {
-        const syncUrl = workingBase ? `${workingBase}/api/loan/sync` : '/api/loan/sync';
+        const syncBases = Array.from(new Set([workingBase, '', sameOriginBase].filter((v, i, arr) => arr.indexOf(v) === i)));
         let batchSynced = false;
-        try {
-          const syncRes = await fetch(syncUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              positions: localMissingOrAhead,
-              addresses: lookupAddresses.join(',')
-            })
-          });
-          const syncData = await syncRes.json().catch(() => null);
-          if (syncRes.ok && syncData?.success) {
-            batchSynced = true;
-            if (Array.isArray(syncData.positions)) {
-              const delSet = new Set<string>(Array.isArray(syncData.deletedIds) ? syncData.deletedIds : []);
-              setLoanPositions(prev => {
-                const keptPrev = delSet.size > 0 ? prev.filter(p => !delSet.has(p.id)) : prev;
-                const merged = mergeLoanPositions(syncData.positions, keptPrev);
-                saveLocalLoanPositions(merged);
-                return merged;
-              });
-            }
-          }
-        } catch {}
+        let lastBackfillErr = '';
 
-        // Fallback to per-item /api/loan/borrow for older backend versions without /api/loan/sync
-        if (!batchSynced) {
-          const borrowUrl = workingBase ? `${workingBase}/api/loan/borrow` : '/api/loan/borrow';
-          for (const lp of localMissingOrAhead.slice(0, 20)) {
-            try {
-              const bRes = await fetch(borrowUrl, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ position: lp, isBackfill: true })
-              });
-              const bData = await bRes.json().catch(() => null);
-              if (bRes.ok && bData?.success && bData.position) {
+        for (const sBase of syncBases) {
+          const syncUrl = sBase ? `${sBase}/api/loan/sync` : '/api/loan/sync';
+          try {
+            const syncRes = await apiFetch(syncUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                positions: localMissingOrAhead,
+                addresses: lookupAddresses.join(',')
+              })
+            });
+            const sCt = (syncRes.headers.get('content-type') || '').toLowerCase();
+            if (sCt.includes('text/html')) {
+              lastBackfillErr = `HTTP ${syncRes.status} (HTML)`;
+              continue;
+            }
+            const syncData = await syncRes.json().catch(() => null);
+            if (syncRes.ok && syncData?.success) {
+              batchSynced = true;
+              if (Array.isArray(syncData.positions)) {
+                const delSet = new Set<string>(Array.isArray(syncData.deletedIds) ? syncData.deletedIds : []);
+                serverPositions = syncData.positions;
                 setLoanPositions(prev => {
-                  const merged = mergeLoanPositions([bData.position], prev);
+                  const keptPrev = delSet.size > 0 ? prev.filter(p => !delSet.has(p.id)) : prev;
+                  const merged = mergeLoanPositions(syncData.positions, keptPrev);
                   saveLocalLoanPositions(merged);
                   return merged;
                 });
               }
-            } catch {}
+              break;
+            }
+            lastBackfillErr = `HTTP ${syncRes.status}: ${syncData?.message || syncData?.error || 'gagal'}`;
+          } catch (err: any) {
+            lastBackfillErr = err?.message || 'network error';
+          }
+        }
+
+        // Fallback to per-item /api/loan/borrow for older backend versions without /api/loan/sync
+        if (!batchSynced) {
+          let allFallbackOk = true;
+          for (const lp of localMissingOrAhead.slice(0, 20)) {
+            let itemOk = false;
+            for (const bBase of syncBases) {
+              const borrowUrl = bBase ? `${bBase}/api/loan/borrow` : '/api/loan/borrow';
+              try {
+                const bRes = await apiFetch(borrowUrl, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ position: lp, isBackfill: true })
+                });
+                const bCt = (bRes.headers.get('content-type') || '').toLowerCase();
+                if (bCt.includes('text/html')) continue;
+                const bData = await bRes.json().catch(() => null);
+                if (bRes.ok && bData?.success) {
+                  itemOk = true;
+                  if (bData.position) {
+                    setLoanPositions(prev => {
+                      const merged = mergeLoanPositions([bData.position], prev);
+                      saveLocalLoanPositions(merged);
+                      return merged;
+                    });
+                  }
+                  break;
+                }
+              } catch {}
+            }
+            if (!itemOk) allFallbackOk = false;
+          }
+          if (!allFallbackOk) {
+            backfillWarning = `Pinjaman lokal belum terkirim ke server (${lastBackfillErr || 'gagal sync'}). Tekan Coba Lagi agar tampil di Admin Panel.`;
           }
         }
       }
@@ -13208,7 +13264,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             return false;
           });
 
-          if (serverRespondedJson && mismatchedPositions.length > 0 && isAdminQuery) {
+          if (serverRespondedJson && mismatchedPositions.length > 0 && effectiveAdminQuery) {
             let pushedToServer = false;
             let lastSyncErr = '';
             const syncUrls = Array.from(new Set([
@@ -13305,7 +13361,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } catch {}
     }
 
-    let warning: string | null = statusDesyncWarning;
+    let warning: string | null = statusDesyncWarning || backfillWarning;
     if (forAdmin) {
       if (!serverRespondedJson && sawHtmlFallback) {
         warning = 'Domain ini mengembalikan halaman HTML statis untuk API. Pastikan backend Node.js aktif.';
@@ -13751,11 +13807,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       for (const bUrl of borrowUrls) {
         try {
-          const res = await fetch(bUrl, {
+          const res = await apiFetch(bUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ position: newLoan })
           });
+          const bCt = (res.headers.get('content-type') || '').toLowerCase();
+          if (bCt.includes('text/html')) continue;
           const data = await res.json().catch(() => null);
           if (res.ok && data?.success) {
             syncedToServer = true;

@@ -11,7 +11,8 @@ import {
   LOAN_COLLATERAL_ASSETS,
   LOAN_TERM_OPTIONS,
   calculateLiveLoanMetrics,
-  formatLoanAmount
+  formatLoanAmount,
+  getLoanLookupAddresses
 } from '../services/loanService';
 import { deriveSolanaAddress } from '../services/crypto';
 import { NativeBridge } from '../services/nativeBridge';
@@ -92,7 +93,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
 
   useEffect(() => {
     if (!isOpen) return;
-    const baseAddr = (activeAddress || activeAccount?.address || '').trim();
+    const baseAddr = (activeAccount?.address || activeAddress || '').trim();
     fetchServerLoanData(false, baseAddr).catch(() => {});
     const timer = setInterval(() => setNowTick(Date.now()), 1000);
     const pollTimer = setInterval(() => {
@@ -105,12 +106,13 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
   }, [isOpen, activeAddress, activeAccount?.address, fetchServerLoanData]);
 
   const userPositions = useMemo(() => {
-    const baseAddr = (activeAddress || activeAccount?.address || '').trim();
-    const addrLower = baseAddr.toLowerCase();
-    const solAddrLower = baseAddr ? deriveSolanaAddress(baseAddr).toLowerCase() : '';
+    const lookupLower = new Set(
+      getLoanLookupAddresses(activeAccount?.address, [activeAddress]).map(a => a.toLowerCase())
+    );
+    if (lookupLower.size === 0) return [];
     return (loanPositions || []).filter((p) => {
       const pAddr = (p.userAddress || '').trim().toLowerCase();
-      return (addrLower && pAddr === addrLower) || (solAddrLower && pAddr === solAddrLower);
+      return Boolean(pAddr && lookupLower.has(pAddr));
     });
   }, [loanPositions, activeAddress, activeAccount?.address]);
 
@@ -289,7 +291,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
             <button
               onClick={async () => {
                 setIsRefreshing(true);
-                const baseAddr = (activeAddress || activeAccount?.address || '').trim();
+                const baseAddr = (activeAccount?.address || activeAddress || '').trim();
                 await fetchServerLoanData(false, baseAddr).catch(() => {});
                 setIsRefreshing(false);
               }}
@@ -721,7 +723,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                     type="button"
                     onClick={async () => {
                       setIsRefreshing(true);
-                      await fetchServerLoanData(false, (activeAddress || activeAccount?.address || '').trim()).catch(() => {});
+                      await fetchServerLoanData(false, (activeAccount?.address || activeAddress || '').trim()).catch(() => {});
                       setIsRefreshing(false);
                     }}
                     className="px-2 py-1 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 text-amber-200 font-bold shrink-0"

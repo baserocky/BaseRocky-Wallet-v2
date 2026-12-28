@@ -192,8 +192,8 @@ const DEFAULT_CAMPAIGNS: ServerPresaleCampaign[] = [
     tokenName: 'BaseRocky Token',
     tokenSymbol: 'BROCK',
     tokenContractAddress: '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900',
-    presaleContractAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
-    treasuryRecipientAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    presaleContractAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+    treasuryRecipientAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
     networkId: 'base-mainnet',
     tokenDecimals: 18,
     totalSupply: '1,000,000,000 BROCK',
@@ -217,8 +217,8 @@ const DEFAULT_CAMPAIGNS: ServerPresaleCampaign[] = [
     tokenName: 'King Kong',
     tokenSymbol: 'KONG',
     tokenContractAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
-    presaleContractAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
-    treasuryRecipientAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    presaleContractAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+    treasuryRecipientAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
     networkId: 'base-mainnet',
     tokenDecimals: 18,
     totalSupply: '75,000,000,000 KONG',
@@ -242,8 +242,8 @@ const DEFAULT_CAMPAIGNS: ServerPresaleCampaign[] = [
     tokenName: 'Hash Token',
     tokenSymbol: 'HASH',
     tokenContractAddress: '0x53951F8704251AcE6f1577c4E0c58e8DfaC4E398',
-    presaleContractAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
-    treasuryRecipientAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    presaleContractAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+    treasuryRecipientAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
     networkId: 'bsc',
     tokenDecimals: 18,
     totalSupply: '1,000,000,000 HASH',
@@ -266,17 +266,31 @@ const DEFAULT_CAMPAIGNS: ServerPresaleCampaign[] = [
 
 function sanitizeCampaigns(campaigns: ServerPresaleCampaign[]): ServerPresaleCampaign[] {
   const now = Date.now();
+  const LEGACY_WALLET = '0x395b00f298f2fa982c944c688c2227d8961726aa';
   return campaigns.map(c => {
-    if (c.endTime && c.endTime <= now) {
+    const treasury = (c.treasuryRecipientAddress || '').trim();
+    const contract = (c.presaleContractAddress || '').trim();
+    const syncedRecipient = treasury
+      ? treasury
+      : (contract || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435');
+    const nextContract = (!contract || (treasury && contract.toLowerCase() === LEGACY_WALLET && treasury.toLowerCase() !== LEGACY_WALLET))
+      ? syncedRecipient
+      : (treasury && contract.toLowerCase() !== treasury.toLowerCase() ? treasury : contract);
+    const normalized: ServerPresaleCampaign = {
+      ...c,
+      treasuryRecipientAddress: syncedRecipient,
+      presaleContractAddress: nextContract
+    };
+    if (normalized.endTime && normalized.endTime <= now) {
       return {
-        ...c,
-        startTime: c.startTime && c.startTime < now ? c.startTime : (now - 2 * 86400000),
+        ...normalized,
+        startTime: normalized.startTime && normalized.startTime < now ? normalized.startTime : (now - 2 * 86400000),
         endTime: now + 14 * 86400000,
         status: 'active',
         approvalStatus: 'approved'
       };
     }
-    return c;
+    return normalized;
   });
 }
 
@@ -6053,15 +6067,16 @@ async function startServer() {
   });
 
   app.post('/api/admin/presale/campaigns', requireAdminAuth, (req, res) => {
-    const campaign: ServerPresaleCampaign = req.body;
-    if (!campaign.id) {
-      campaign.id = `campaign_${Date.now()}`;
+    const rawCampaign: ServerPresaleCampaign = req.body;
+    if (!rawCampaign.id) {
+      rawCampaign.id = `campaign_${Date.now()}`;
     }
+    const campaign = sanitizeCampaigns([{ ...rawCampaign, updatedAt: Date.now() }])[0];
     const idx = serverCampaigns.findIndex(c => c.id === campaign.id);
     if (idx >= 0) {
-      serverCampaigns[idx] = { ...serverCampaigns[idx], ...campaign, updatedAt: Date.now() };
+      serverCampaigns[idx] = sanitizeCampaigns([{ ...serverCampaigns[idx], ...campaign, updatedAt: Date.now() }])[0];
     } else {
-      serverCampaigns.unshift({ ...campaign, updatedAt: Date.now() });
+      serverCampaigns.unshift(campaign);
     }
     if (req.body.setAsActive || req.body.activeCampaignId === campaign.id) {
       serverActiveCampaignId = campaign.id;
@@ -6080,7 +6095,7 @@ async function startServer() {
   app.post('/api/admin/presale/bulk', requireAdminAuth, (req, res) => {
     const { campaigns, activeCampaignId } = req.body;
     if (Array.isArray(campaigns) && campaigns.length > 0) {
-      serverCampaigns = campaigns;
+      serverCampaigns = sanitizeCampaigns(campaigns);
     }
     if (activeCampaignId && typeof activeCampaignId === 'string') {
       serverActiveCampaignId = activeCampaignId;

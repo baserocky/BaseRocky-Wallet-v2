@@ -252,7 +252,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
   const totalReceivedTokens = estimatedTokens + bonusBuyerTokens;
   const listingPriceUsd = campaign.listingPriceUsd || (campaign.presalePriceUsd * 2.8);
   const potentialListingValueUsd = totalReceivedTokens * listingPriceUsd;
-  const targetTreasury = campaign.presaleContractAddress || campaign.treasuryRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
+  const targetTreasury = campaign.treasuryRecipientAddress || campaign.presaleContractAddress || BASEROCKY_PRESALE_CONTRACT;
 
   // Find user's balance of selected payCurrency
   const matchedToken = tokens.find(t => (t.symbol || '').toUpperCase() === (payCurrency || '').toUpperCase());
@@ -1358,7 +1358,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
               {/* On-Chain Wallet Balance & Fee Validation Card (STRICT REAL BALANCE) */}
               <div className="bg-[#0e141c] border border-[#212e3e] rounded-2xl p-4 space-y-3">
                 <div className="flex items-center justify-between text-xs font-mono pb-2 border-b border-[#1b2533]">
-                  <span className="text-slate-400">{isId ? 'Alamat Penerima:' : 'Recipient Address:'}</span>
+                  <span className="text-slate-400">{isId ? 'Dompet Anda (Penerima Token):' : 'Your Wallet (Token Recipient):'}</span>
                   <span className="text-white font-bold">{formatAddress(activeAccount?.address || '0x0000000000000000000000000000000000000000', 8, 6)}</span>
                 </div>
 
@@ -1508,9 +1508,9 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
                 <div className="flex items-center justify-between text-slate-400">
                   <span>Distributor Contract:</span>
                   <div className="flex items-center gap-1.5">
-                    <span className="text-slate-300 font-mono text-[11px]">{formatAddress(campaign.presaleContractAddress || BASEROCKY_PRESALE_CONTRACT, 6, 4)}</span>
+                    <span className="text-slate-300 font-mono text-[11px]">{formatAddress(targetTreasury, 6, 4)}</span>
                     <button
-                      onClick={() => handleCopy(campaign.presaleContractAddress || BASEROCKY_PRESALE_CONTRACT, 'presale')}
+                      onClick={() => handleCopy(targetTreasury, 'presale')}
                       className="p-1 hover:text-white"
                     >
                       <Copy className="w-3 h-3" />

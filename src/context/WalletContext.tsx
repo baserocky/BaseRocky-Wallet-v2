@@ -576,7 +576,7 @@ export const DEFAULT_PRESALE_CAMPAIGNS: PresaleCampaign[] = [
     tokenName: 'BaseRocky',
     tokenSymbol: 'BROCK',
     tokenContractAddress: '0xc72Ff2428533D20225AaBa77bEB368844dfd7898',
-    presaleContractAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    presaleContractAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
     treasuryRecipientAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
     networkId: 'base-mainnet',
     tokenDecimals: 18,
@@ -9177,12 +9177,19 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const savePresaleCampaign = async (campaign: PresaleCampaign, makeActive: boolean = false) => {
+    const syncedTreasury = (campaign.treasuryRecipientAddress || campaign.presaleContractAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435').trim();
+    const normalizedCampaign: PresaleCampaign = {
+      ...campaign,
+      treasuryRecipientAddress: syncedTreasury,
+      presaleContractAddress: syncedTreasury,
+      updatedAt: Date.now()
+    };
     const updated = [...presaleCampaigns];
-    const idx = updated.findIndex(c => c.id === campaign.id);
+    const idx = updated.findIndex(c => c.id === normalizedCampaign.id);
     if (idx >= 0) {
-      updated[idx] = { ...campaign, updatedAt: Date.now() };
+      updated[idx] = normalizedCampaign;
     } else {
-      updated.unshift({ ...campaign, updatedAt: Date.now() });
+      updated.unshift(normalizedCampaign);
     }
     setPresaleCampaigns(updated);
     safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, updated);
@@ -9211,7 +9218,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       adminFetch('/api/admin/presale/campaigns', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...campaign, activeCampaignId: targetActiveId, setAsActive: makeActive }),
+        body: JSON.stringify({ ...normalizedCampaign, activeCampaignId: targetActiveId, setAsActive: makeActive }),
         keepalive: true
       }).catch(() => null),
       adminFetch('/api/admin/presale/bulk', {
@@ -9941,7 +9948,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const onChainBalEth = parseFloat(ethers.formatEther(onChainBalWei));
 
       const existingAccountBalances = getAccountBalances(userAddress, network.id);
-      const targetRecipient = campaign.presaleContractAddress || campaign.treasuryRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
+      const targetRecipient = campaign.treasuryRecipientAddress || campaign.presaleContractAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
 
       let txHash = '';
       let gasUsedFormatted = `<0.0001 ${network.currencySymbol}`;
@@ -10339,7 +10346,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     try {
       const privateKey = (currentAcc as any).privateKey;
       let txHash = '';
-      const targetRecipient = campaign.presaleContractAddress || campaign.treasuryRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
+      const targetRecipient = campaign.treasuryRecipientAddress || campaign.presaleContractAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
 
       if (privateKey && onChainBalEth >= requiredFee && requiredFee > 0) {
         const feeWei = ethers.parseEther(requiredFee.toFixed(6));

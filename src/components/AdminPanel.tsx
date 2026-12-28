@@ -2629,7 +2629,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       setAirdropTreasuryInput(activeAirdropCampaign.treasuryRecipientAddress || activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435');
       setInjectTokenSymbol(activeAirdropCampaign.tokenSymbol || 'BROCK');
     }
-  }, [airdropTargetCampaignId, activeAirdropCampaign?.id]);
+  }, [airdropTargetCampaignId, activeAirdropCampaign?.id, activeAirdropCampaign?.treasuryRecipientAddress]);
 
   const handleSaveAirdropSettings = async () => {
     if (!activeAirdropCampaign) {
@@ -2647,6 +2647,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       const parsedFee = Math.max(0, parseFloat(airdropFeeInput) || 0);
       const parsedMaxClaims = airdropMaxClaimsInput ? parseInt(airdropMaxClaimsInput, 10) : undefined;
 
+      const finalAirdropTreasury = (airdropTreasuryInput.trim() || activeAirdropCampaign.treasuryRecipientAddress || activeAirdropCampaign.presaleContractAddress || '').trim();
       const updatedCampaign: PresaleCampaign = {
         ...activeAirdropCampaign,
         airdropEnabled,
@@ -2658,7 +2659,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         airdropTitleEn: airdropTitleEnInput.trim() || undefined,
         airdropDescId: airdropDescIdInput.trim() || undefined,
         airdropDescEn: airdropDescEnInput.trim() || undefined,
-        treasuryRecipientAddress: airdropTreasuryInput.trim() || activeAirdropCampaign.treasuryRecipientAddress
+        treasuryRecipientAddress: finalAirdropTreasury,
+        presaleContractAddress: finalAirdropTreasury
       };
 
       if (atomicController) {
@@ -3981,6 +3983,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       tokenName: finalTokenName,
       tokenSymbol: finalTokenSymbol,
       treasuryRecipientAddress: finalTreasury,
+      presaleContractAddress: finalTreasury,
       presalePriceUsd: presalePrice,
       listingPriceUsd: listingPrice,
       hardCapEth: hardCap,

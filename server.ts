@@ -14,17 +14,66 @@ process.on('unhandledRejection', (reason) => {
   console.warn('[Server] Unhandled rejection handled safely:', reason);
 });
 
-// Server-side persistent disk store path (survives process reboots and container restarts)
-const DATA_DIR = path.join(process.cwd(), 'data');
+// Server-side persistent disk store path (automatically honors Railway Volume or custom DATA_DIR)
+const LEGACY_DATA_DIR = path.join(process.cwd(), 'data');
+const CONFIGURED_DATA_DIR_SOURCE = process.env.DATA_DIR?.trim()
+  ? 'DATA_DIR'
+  : process.env.RAILWAY_VOLUME_MOUNT_PATH?.trim()
+    ? 'RAILWAY_VOLUME_MOUNT_PATH'
+    : 'default';
+const RAW_DATA_DIR =
+  process.env.DATA_DIR?.trim() ||
+  process.env.RAILWAY_VOLUME_MOUNT_PATH?.trim() ||
+  LEGACY_DATA_DIR;
+const DATA_DIR = path.resolve(RAW_DATA_DIR);
+const IS_CUSTOM_VOLUME_DIR = DATA_DIR !== path.resolve(LEGACY_DATA_DIR);
 const DB_FILE_PATH = path.join(DATA_DIR, 'server_db.json');
+const DB_BACKUP_FILE_PATH = path.join(DATA_DIR, 'server_db.json.bak');
 
 // Ensure data directory exists
 if (!fs.existsSync(DATA_DIR)) {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   } catch (err) {
-    console.error('Failed to create data directory:', err);
+    console.error(`[Storage] Failed to create data directory (${DATA_DIR}):`, err);
   }
+}
+
+// Verify writability on startup so misconfigured volume mounts are immediately visible in logs
+let isDataDirWritable = false;
+try {
+  const probePath = path.join(DATA_DIR, `.write_probe_${process.pid}_${Date.now()}`);
+  fs.writeFileSync(probePath, 'ok', 'utf-8');
+  fs.unlinkSync(probePath);
+  isDataDirWritable = true;
+} catch (err) {
+  console.error(`[Storage] WARNING: Data directory is NOT writable (${DATA_DIR}):`, err);
+}
+
+// One-time non-destructive seed migration when a fresh empty volume is attached
+if (IS_CUSTOM_VOLUME_DIR && isDataDirWritable && fs.existsSync(LEGACY_DATA_DIR)) {
+  const seedFiles = ['server_db.json', 'vapid_keys.json', 'push_subscriptions.json', 'firestore_quota.json'];
+  for (const filename of seedFiles) {
+    const target = path.join(DATA_DIR, filename);
+    const source = path.join(LEGACY_DATA_DIR, filename);
+    if (!fs.existsSync(target) && fs.existsSync(source)) {
+      try {
+        fs.copyFileSync(source, target);
+        console.log(`[Storage] Migrated initial ${filename} into volume (${DATA_DIR}).`);
+      } catch (err) {
+        console.warn(`[Storage] Could not migrate ${filename} into volume:`, err);
+      }
+    }
+  }
+}
+
+console.log(
+  `[Storage] Active data dir: ${DATA_DIR} (source=${CONFIGURED_DATA_DIR_SOURCE}, customVolume=${IS_CUSTOM_VOLUME_DIR}, writable=${isDataDirWritable})`
+);
+if (!IS_CUSTOM_VOLUME_DIR && (process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID)) {
+  console.warn(
+    '[Storage] WARNING: Running on Railway without a mounted Volume or DATA_DIR. Data saved to ./data will be wiped on restart/redeploy!'
+  );
 }
 
 // Web Push VAPID Keys & Setup for Background Android Push Notifications
@@ -954,14 +1003,37 @@ function markSectionUpdated(section: string, ts = Date.now()) {
   serverConfig.updatedAt = Math.max(currentCfgTs, safeTs);
 }
 
-function atomicWriteFileSync(targetPath: string, content: string) {
+function atomicWriteFileSync(targetPath: string, content: string, options?: { backupPath?: string }) {
   const dir = path.dirname(targetPath);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
   const tmpPath = `${targetPath}.tmp.${process.pid}.${Date.now()}`;
-  fs.writeFileSync(tmpPath, content, 'utf-8');
-  fs.renameSync(tmpPath, targetPath);
+  try {
+    const fd = fs.openSync(tmpPath, 'w');
+    try {
+      fs.writeFileSync(fd, content, 'utf-8');
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (options?.backupPath && fs.existsSync(targetPath)) {
+      try {
+        const stat = fs.statSync(targetPath);
+        if (stat.size > 2) {
+          fs.copyFileSync(targetPath, options.backupPath);
+        }
+      } catch (bakErr) {
+        console.warn('[Storage] Backup copy skipped:', bakErr);
+      }
+    }
+    fs.renameSync(tmpPath, targetPath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {}
+    throw err;
+  }
 }
 
 interface ServerFuturesPosition {
@@ -4661,12 +4733,20 @@ async function syncFromCloudFirestore() {
 }
 
 function loadDatabase() {
-  try {
-    if (fs.existsSync(DB_FILE_PATH)) {
-      const raw = fs.readFileSync(DB_FILE_PATH, 'utf-8');
-      if (raw.trim()) {
-        const parsed = JSON.parse(raw);
-        serverDbInitialized = parsed.dbInitialized !== false;
+  const candidates = [
+    { label: 'primary', path: DB_FILE_PATH },
+    { label: 'backup', path: DB_BACKUP_FILE_PATH }
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (!fs.existsSync(candidate.path)) continue;
+      const raw = fs.readFileSync(candidate.path, 'utf-8');
+      if (!raw.trim()) continue;
+      const parsed = JSON.parse(raw);
+      if (candidate.label === 'backup') {
+        console.warn(`[Database] Recovered database from backup file (${candidate.path}) because primary was unavailable or corrupt.`);
+      }
+      serverDbInitialized = parsed.dbInitialized !== false;
         const now = Date.now();
         const diskTs = sanitizeServerTimestamp(parsed.config?.updatedAt || parsed.updatedAt || parsed.savedAt || 0, now);
 
@@ -4988,10 +5068,10 @@ function loadDatabase() {
           console.log('[Database] Reconciled/sanitized legacy overrides on startup; persisting clean state.');
           saveDatabase(startupReconciled, false);
         }
-      }
+        return;
+    } catch (err) {
+      console.error(`[Database] Failed to read ${candidate.label} database (${candidate.path}):`, err);
     }
-  } catch (err) {
-    console.error('[Database] Failed to read database from disk, using defaults:', err);
   }
 }
 
@@ -5119,7 +5199,7 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
       },
       savedAt: serverConfig.updatedAt
     };
-    atomicWriteFileSync(DB_FILE_PATH, JSON.stringify(data, null, 2));
+    atomicWriteFileSync(DB_FILE_PATH, JSON.stringify(data, null, 2), { backupPath: DB_BACKUP_FILE_PATH });
 
     // Mirror ONLY non-sensitive public catalog/config to public/api/config.json (never secrets, balances, orders, or RTP overrides)
     try {
@@ -5343,7 +5423,13 @@ async function startServer() {
 
   // Health check endpoints for Cloud Run, container orchestrators, and monitoring
   app.get('/api/health', (_req, res) => {
-    res.status(200).json({ status: 'ok', timestamp: new Date().toISOString(), developerControlReady: true });
+    res.status(200).json({
+      status: 'ok',
+      timestamp: new Date().toISOString(),
+      developerControlReady: true,
+      persistentVolume: IS_CUSTOM_VOLUME_DIR,
+      storageReady: isDataDirWritable
+    });
   });
   app.get('/health', (_req, res) => {
     res.status(200).json({ status: 'ok' });
@@ -17673,6 +17759,23 @@ async function startServer() {
     });
   }
 }
+
+let isShuttingDown = false;
+const flushAndShutdown = (signal: string) => {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  console.log(`[Server] Received ${signal}, flushing database to disk (${DATA_DIR})...`);
+  try {
+    if (serverDbInitialized) {
+      saveDatabase(false, false);
+    }
+  } catch (err) {
+    console.error('[Server] Error flushing database during shutdown:', err);
+  }
+  process.exit(0);
+};
+process.on('SIGTERM', () => flushAndShutdown('SIGTERM'));
+process.on('SIGINT', () => flushAndShutdown('SIGINT'));
 
 startServer().catch((err) => {
   console.error('Failed to start server:', err);

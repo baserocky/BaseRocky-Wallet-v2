@@ -527,7 +527,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     const syncSlotState = () => {
       setSlotConfig(prev => {
         const latest = slotEngineService.getConfig();
-        return latest.updatedAt && latest.updatedAt >= (prev.updatedAt || 0)
+        return latest.updatedAt && latest.updatedAt > (prev.updatedAt || 0)
           ? latest
           : normalizeSlotEngineConfig({
               ...prev,
@@ -554,7 +554,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       setPulseConfig(prev => {
         const latest = pulseIndexService.getConfig();
         // If admin has not made newer unsaved edits, take synced config & live stats
-        return latest.updatedAt && latest.updatedAt >= (prev.updatedAt || 0)
+        return latest.updatedAt && latest.updatedAt > (prev.updatedAt || 0)
           ? latest
           : {
               ...prev,
@@ -579,7 +579,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     const syncLimboState = () => {
       setLimboConfig(prev => {
         const latest = limboService.getConfig();
-        return latest.updatedAt && latest.updatedAt >= (prev.updatedAt || 0)
+        return latest.updatedAt && latest.updatedAt > (prev.updatedAt || 0)
           ? latest
           : {
               ...prev,
@@ -604,7 +604,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     const syncPlinkoState = () => {
       setPlinkoConfig(prev => {
         const latest = plinkoService.getConfig();
-        return latest.updatedAt && latest.updatedAt >= (prev.updatedAt || 0)
+        return latest.updatedAt && latest.updatedAt > (prev.updatedAt || 0)
           ? latest
           : {
               ...prev,
@@ -629,7 +629,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     const syncChickenState = () => {
       setChickenConfig(prev => {
         const latest = chickenService.getConfig();
-        return latest.updatedAt && latest.updatedAt >= (prev.updatedAt || 0)
+        return latest.updatedAt && latest.updatedAt > (prev.updatedAt || 0)
           ? latest
           : {
               ...prev,
@@ -654,7 +654,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     const syncKenoState = () => {
       setKenoConfig(prev => {
         const latest = kenoService.getConfig();
-        return latest.updatedAt && latest.updatedAt >= (prev.updatedAt || 0)
+        return latest.updatedAt && latest.updatedAt > (prev.updatedAt || 0)
           ? latest
           : {
               ...prev,
@@ -15651,7 +15651,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                               max="110"
                               step="1"
                               value={gRtp}
-                              onChange={e => updateGameOverride({ rtpPercent: parseFloat(e.target.value) || 96.5 })}
+                              onChange={e => {
+                                const val = parseFloat(e.target.value);
+                                if (Number.isFinite(val)) updateGameOverride({ rtpPercent: val });
+                              }}
                               className="flex-1 accent-cyan-400 cursor-pointer"
                             />
                             <span className="text-xs font-mono font-bold text-cyan-300 w-12 text-right">
@@ -15693,7 +15696,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                             const val = parseFloat(e.target.value);
                             setSlotConfig(prev => ({
                               ...prev,
-                              rtpPercent: Number.isFinite(val) ? Math.min(110, Math.max(5, val)) : 96.5
+                              rtpPercent: Number.isFinite(val) ? Math.min(110, Math.max(5, val)) : prev.rtpPercent
                             }));
                           }}
                           className="w-16 bg-[#0e141d] border border-emerald-500/40 rounded-lg px-2 py-0.5 text-xs font-mono font-bold text-emerald-400 text-right focus:outline-none"
@@ -15707,7 +15710,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                       max="110"
                       step="1"
                       value={slotConfig.rtpPercent}
-                      onChange={e => setSlotConfig(prev => ({ ...prev, rtpPercent: parseFloat(e.target.value) || 96.5 }))}
+                      onChange={e => {
+                        const val = parseFloat(e.target.value);
+                        if (Number.isFinite(val)) {
+                          setSlotConfig(prev => ({ ...prev, rtpPercent: Math.min(110, Math.max(5, val)) }));
+                        }
+                      }}
                       className="w-full accent-emerald-400 cursor-pointer"
                     />
                     <div className="flex flex-wrap gap-1">
@@ -16559,11 +16567,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                         max={110}
                         step={0.5}
                         value={limboConfig.rtpPercent}
-                        onChange={e =>
-                          setLimboConfig(prev =>
-                            normalizeLimboConfig({ ...prev, rtpPercent: parseFloat(e.target.value) || 99 })
-                          )
-                        }
+                        onChange={e => {
+                          const val = parseFloat(e.target.value);
+                          if (Number.isFinite(val)) {
+                            setLimboConfig(prev =>
+                              normalizeLimboConfig({ ...prev, rtpPercent: val })
+                            );
+                          }
+                        }}
                         className="w-16 bg-[#0e141d] border border-[#2a3b52] rounded-xl px-2 py-1 text-right text-sm font-mono font-extrabold text-[#38bdf8] focus:outline-none focus:border-[#38bdf8]"
                       />
                       <span className="text-xs font-bold text-slate-300">%</span>
@@ -16576,11 +16587,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     max={110}
                     step={0.5}
                     value={limboConfig.rtpPercent}
-                    onChange={e =>
-                      setLimboConfig(prev =>
-                        normalizeLimboConfig({ ...prev, rtpPercent: parseFloat(e.target.value) || 99 })
-                      )
-                    }
+                    onChange={e => {
+                      const val = parseFloat(e.target.value);
+                      if (Number.isFinite(val)) {
+                        setLimboConfig(prev =>
+                          normalizeLimboConfig({ ...prev, rtpPercent: val })
+                        );
+                      }
+                    }}
                     className="w-full accent-[#38bdf8] cursor-pointer"
                   />
 
@@ -16881,11 +16895,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                         max={110}
                         step={0.5}
                         value={plinkoConfig.rtpPercent}
-                        onChange={e =>
-                          setPlinkoConfig(prev =>
-                            normalizePlinkoConfig({ ...prev, rtpPercent: parseFloat(e.target.value) || 98 })
-                          )
-                        }
+                        onChange={e => {
+                          const val = parseFloat(e.target.value);
+                          if (Number.isFinite(val)) {
+                            setPlinkoConfig(prev =>
+                              normalizePlinkoConfig({ ...prev, rtpPercent: val })
+                            );
+                          }
+                        }}
                         className="w-16 bg-[#0e141d] border border-[#2a3b52] rounded-xl px-2 py-1 text-right text-sm font-mono font-extrabold text-amber-300 focus:outline-none focus:border-amber-400"
                       />
                       <span className="text-xs font-bold text-slate-300">%</span>
@@ -16898,11 +16915,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     max={110}
                     step={0.5}
                     value={plinkoConfig.rtpPercent}
-                    onChange={e =>
-                      setPlinkoConfig(prev =>
-                        normalizePlinkoConfig({ ...prev, rtpPercent: parseFloat(e.target.value) || 98 })
-                      )
-                    }
+                    onChange={e => {
+                      const val = parseFloat(e.target.value);
+                      if (Number.isFinite(val)) {
+                        setPlinkoConfig(prev =>
+                          normalizePlinkoConfig({ ...prev, rtpPercent: val })
+                        );
+                      }
+                    }}
                     className="w-full accent-amber-400 cursor-pointer"
                   />
 
@@ -17202,11 +17222,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                         max={110}
                         step={0.5}
                         value={chickenConfig.rtpPercent}
-                        onChange={e =>
-                          setChickenConfig(prev =>
-                            normalizeChickenConfig({ ...prev, rtpPercent: parseFloat(e.target.value) || 98 })
-                          )
-                        }
+                        onChange={e => {
+                          const val = parseFloat(e.target.value);
+                          if (Number.isFinite(val)) {
+                            setChickenConfig(prev =>
+                              normalizeChickenConfig({ ...prev, rtpPercent: val })
+                            );
+                          }
+                        }}
                         className="w-16 bg-[#0e141d] border border-[#2a3b52] rounded-xl px-2 py-1 text-right text-sm font-mono font-extrabold text-lime-300 focus:outline-none focus:border-lime-400"
                       />
                       <span className="text-xs font-bold text-slate-300">%</span>
@@ -17219,11 +17242,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     max={110}
                     step={0.5}
                     value={chickenConfig.rtpPercent}
-                    onChange={e =>
-                      setChickenConfig(prev =>
-                        normalizeChickenConfig({ ...prev, rtpPercent: parseFloat(e.target.value) || 98 })
-                      )
-                    }
+                    onChange={e => {
+                      const val = parseFloat(e.target.value);
+                      if (Number.isFinite(val)) {
+                        setChickenConfig(prev =>
+                          normalizeChickenConfig({ ...prev, rtpPercent: val })
+                        );
+                      }
+                    }}
                     className="w-full accent-lime-400 cursor-pointer"
                   />
 
@@ -17523,11 +17549,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                         max={110}
                         step={0.5}
                         value={kenoConfig.rtpPercent}
-                        onChange={e =>
-                          setKenoConfig(prev =>
-                            normalizeKenoConfig({ ...prev, rtpPercent: parseFloat(e.target.value) || 98 })
-                          )
-                        }
+                        onChange={e => {
+                          const val = parseFloat(e.target.value);
+                          if (Number.isFinite(val)) {
+                            setKenoConfig(prev =>
+                              normalizeKenoConfig({ ...prev, rtpPercent: val })
+                            );
+                          }
+                        }}
                         className="w-16 bg-[#0e141d] border border-[#2a3b52] rounded-xl px-2 py-1 text-right text-sm font-mono font-extrabold text-emerald-300 focus:outline-none focus:border-emerald-400"
                       />
                       <span className="text-xs font-bold text-slate-300">%</span>
@@ -17540,11 +17569,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     max={110}
                     step={0.5}
                     value={kenoConfig.rtpPercent}
-                    onChange={e =>
-                      setKenoConfig(prev =>
-                        normalizeKenoConfig({ ...prev, rtpPercent: parseFloat(e.target.value) || 98 })
-                      )
-                    }
+                    onChange={e => {
+                      const val = parseFloat(e.target.value);
+                      if (Number.isFinite(val)) {
+                        setKenoConfig(prev =>
+                          normalizeKenoConfig({ ...prev, rtpPercent: val })
+                        );
+                      }
+                    }}
                     className="w-full accent-emerald-400 cursor-pointer"
                   />
 

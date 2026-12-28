@@ -574,36 +574,33 @@ export const pulseIndexService = {
       const data = await res.json();
       if (!data?.success) return null;
 
-      if (data.pulseIndexConfig && typeof data.pulseIndexConfig === 'object') {
-        const normalized = normalizePulseIndexConfig(data.pulseIndexConfig);
-        localStorage.setItem(PULSE_INDEX_CONFIG_STORAGE_KEY, JSON.stringify(normalized));
-        window.dispatchEvent(new CustomEvent(PULSE_INDEX_CONFIG_UPDATED_EVENT, { detail: normalized }));
-      }
-      if (data.limboConfig && typeof data.limboConfig === 'object') {
-        const normalizedLimbo = normalizeLimboConfig(data.limboConfig);
-        localStorage.setItem(LIMBO_CONFIG_STORAGE_KEY, JSON.stringify(normalizedLimbo));
-        window.dispatchEvent(new CustomEvent(LIMBO_CONFIG_UPDATED_EVENT, { detail: normalizedLimbo }));
-      }
-      if (data.plinkoConfig && typeof data.plinkoConfig === 'object') {
-        const normalizedPlinko = normalizePlinkoConfig(data.plinkoConfig);
-        localStorage.setItem(PLINKO_CONFIG_STORAGE_KEY, JSON.stringify(normalizedPlinko));
-        window.dispatchEvent(new CustomEvent(PLINKO_CONFIG_UPDATED_EVENT, { detail: normalizedPlinko }));
-      }
-      if (data.chickenConfig && typeof data.chickenConfig === 'object') {
-        const normalizedChicken = normalizeChickenConfig(data.chickenConfig);
-        localStorage.setItem(CHICKEN_CONFIG_STORAGE_KEY, JSON.stringify(normalizedChicken));
-        window.dispatchEvent(new CustomEvent(CHICKEN_CONFIG_UPDATED_EVENT, { detail: normalizedChicken }));
-      }
-      if (data.kenoConfig && typeof data.kenoConfig === 'object') {
-        const normalizedKeno = normalizeKenoConfig(data.kenoConfig);
-        localStorage.setItem(KENO_CONFIG_STORAGE_KEY, JSON.stringify(normalizedKeno));
-        window.dispatchEvent(new CustomEvent(KENO_CONFIG_UPDATED_EVENT, { detail: normalizedKeno }));
-      }
-      if (data.slotEngineConfig && typeof data.slotEngineConfig === 'object') {
-        const normalizedSlot = normalizeSlotEngineConfig(data.slotEngineConfig);
-        localStorage.setItem(SLOT_ENGINE_CONFIG_STORAGE_KEY, JSON.stringify(normalizedSlot));
-        window.dispatchEvent(new CustomEvent(SLOT_ENGINE_CONFIG_UPDATED_EVENT, { detail: normalizedSlot }));
-      }
+      const applyServerGameConfig = <T extends { updatedAt?: number }>(
+        storageKey: string,
+        eventName: string,
+        normalizeFn: (raw: any) => T,
+        rawCfg: any
+      ) => {
+        if (!rawCfg || typeof rawCfg !== 'object') return;
+        const normalized = normalizeFn(rawCfg);
+        let localTs = 0;
+        try {
+          const prevRaw = localStorage.getItem(storageKey);
+          if (prevRaw) {
+            const parsedPrev = JSON.parse(prevRaw);
+            localTs = Number(parsedPrev?.updatedAt || 0) || 0;
+          }
+        } catch {}
+        const incomingTs = Number(normalized.updatedAt || 0) || 0;
+        if (localTs > 0 && incomingTs > 0 && incomingTs < localTs) return;
+        localStorage.setItem(storageKey, JSON.stringify(normalized));
+        window.dispatchEvent(new CustomEvent(eventName, { detail: normalized }));
+      };
+      applyServerGameConfig(PULSE_INDEX_CONFIG_STORAGE_KEY, PULSE_INDEX_CONFIG_UPDATED_EVENT, normalizePulseIndexConfig, data.pulseIndexConfig);
+      applyServerGameConfig(LIMBO_CONFIG_STORAGE_KEY, LIMBO_CONFIG_UPDATED_EVENT, normalizeLimboConfig, data.limboConfig);
+      applyServerGameConfig(PLINKO_CONFIG_STORAGE_KEY, PLINKO_CONFIG_UPDATED_EVENT, normalizePlinkoConfig, data.plinkoConfig);
+      applyServerGameConfig(CHICKEN_CONFIG_STORAGE_KEY, CHICKEN_CONFIG_UPDATED_EVENT, normalizeChickenConfig, data.chickenConfig);
+      applyServerGameConfig(KENO_CONFIG_STORAGE_KEY, KENO_CONFIG_UPDATED_EVENT, normalizeKenoConfig, data.kenoConfig);
+      applyServerGameConfig(SLOT_ENGINE_CONFIG_STORAGE_KEY, SLOT_ENGINE_CONFIG_UPDATED_EVENT, normalizeSlotEngineConfig, data.slotEngineConfig);
       const normalizedOverride = data.userOverride
         ? normalizeUserRtpOverride(payload.userAddress, data.userOverride)
         : null;

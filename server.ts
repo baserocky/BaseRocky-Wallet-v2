@@ -5216,6 +5216,11 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
         stockMarketConfig: serverConfig.stockMarketConfig,
         futuresMarketConfig: serverConfig.futuresMarketConfig,
         pulseIndexConfig: serverConfig.pulseIndexConfig,
+        limboConfig: serverConfig.limboConfig,
+        plinkoConfig: serverConfig.plinkoConfig,
+        chickenConfig: serverConfig.chickenConfig,
+        kenoConfig: serverConfig.kenoConfig,
+        slotEngineConfig: serverConfig.slotEngineConfig,
         supportConfig: serverConfig.supportConfig,
         qrisConfig: serverConfig.qrisConfig,
         campaigns: serverCampaigns,
@@ -7982,14 +7987,6 @@ async function startServer() {
       };
       markSectionUpdated('pulseIndexConfig', nowTs);
     }
-    if (limboConfig && typeof limboConfig === 'object') {
-      serverConfig.limboConfig = {
-        ...serverConfig.limboConfig,
-        ...limboConfig,
-        updatedAt: nowTs
-      };
-      markSectionUpdated('limboConfig', nowTs);
-    }
     const clampServerArcadeConfig = (
       existing: any,
       incoming: any,
@@ -8021,6 +8018,10 @@ async function startServer() {
         updatedAt: nowTs
       };
     };
+    if (limboConfig && typeof limboConfig === 'object') {
+      serverConfig.limboConfig = clampServerArcadeConfig(serverConfig.limboConfig, limboConfig, 99.0, 100, 1_000_000);
+      markSectionUpdated('limboConfig', nowTs);
+    }
     if (plinkoConfig && typeof plinkoConfig === 'object') {
       serverConfig.plinkoConfig = clampServerArcadeConfig(serverConfig.plinkoConfig, plinkoConfig, 99.0, 5, 1000);
       markSectionUpdated('plinkoConfig', nowTs);

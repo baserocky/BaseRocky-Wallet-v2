@@ -292,7 +292,7 @@ export const LimboGameModal: React.FC<LimboGameModalProps> = ({
     if (userOverride && userOverride.controlMode === 'auto_rtp' && Number(userOverride.rtpPercent) > 0) {
       return Number(userOverride.rtpPercent);
     }
-    return limboConfig.rtpPercent || 99.0;
+    return Number.isFinite(limboConfig.rtpPercent) ? limboConfig.rtpPercent : 99.0;
   }, [limboConfig.rtpPercent, userOverride]);
 
   const effectiveRtpRef = useRef(effectiveRtpForDisplay);

@@ -450,7 +450,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   // Sync positions when futures, earn_staking, or pinjaman_loan tab is opened
   useEffect(() => {
     if (activeTab === 'futures') {
-      fetchServerFuturesPositions?.();
+      fetchServerFuturesPositions?.(true);
+      const futuresPoll = setInterval(() => {
+        fetchServerFuturesPositions?.(true);
+      }, 4000);
+      return () => clearInterval(futuresPoll);
     }
     if (activeTab === 'earn_staking') {
       fetchServerEarnData?.();
@@ -10178,7 +10182,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     onClick={async () => {
                       setIsRefreshingFutures(true);
                       try {
-                        await fetchServerFuturesPositions?.();
+                        await fetchServerFuturesPositions?.(true);
                         showToast({ type: 'success', title: 'Data Posisi Terupdate', message: 'Data posisi futures telah disinkronkan dari server.' });
                       } catch {
                         showToast({ type: 'error', title: 'Gagal Sinkron', message: 'Tidak dapat memperbarui data posisi.' });

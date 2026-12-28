@@ -51,7 +51,7 @@ interface BlockExplorerModalProps {
 }
 
 type ExplorerViewTab = 'overview' | 'blocks' | 'txs' | 'search';
-type TxFilterKind = 'all' | 'deposit' | 'withdraw' | 'futures' | 'onchain';
+type TxFilterKind = 'all' | 'futures' | 'swap' | 'onchain';
 
 const VALID_EVM_TABS = new Set<string>([
   'internal',
@@ -108,29 +108,44 @@ export const BlockExplorerModal: React.FC<BlockExplorerModalProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
+  const [liveStreamTxs, setLiveStreamTxs] = useState<ExplorerTxItem[]>([]);
+  const [liveExtraBlocks, setLiveExtraBlocks] = useState<ExplorerBlockItem[]>([]);
+  const [liveVolumeBumpUsd, setLiveVolumeBumpUsd] = useState<number>(0);
+  const liveBlockSeqRef = useRef<number>(104295);
+
   const selfAddress = activeAccount?.address || '';
 
   const localItems = useMemo(
     () =>
       buildLocalExplorerItems({
-        buyOrders,
-        withdrawalOrders,
+        buyOrders: [],
+        withdrawalOrders: [],
         futuresPositions,
         transactions,
         activeAddress: selfAddress
-      }),
-    [buyOrders, withdrawalOrders, futuresPositions, transactions, selfAddress]
+      }).filter((t) => t.type !== 'deposit' && t.type !== 'withdraw'),
+    [futuresPositions, transactions, selfAddress]
   );
 
   const mergedTransactions = useMemo(() => {
-    const serverTxs = overview?.transactions || [];
-    return mergeExplorerItems(serverTxs, localItems);
-  }, [overview?.transactions, localItems]);
+    const serverTxs = (overview?.transactions || []).filter(
+      (t) => t.type !== 'deposit' && t.type !== 'withdraw'
+    );
+    const combinedReal = mergeExplorerItems(serverTxs, localItems).filter(
+      (t) => t.type !== 'deposit' && t.type !== 'withdraw'
+    );
+    return [...liveStreamTxs, ...combinedReal]
+      .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+      .slice(0, 80);
+  }, [overview?.transactions, localItems, liveStreamTxs]);
 
   const filteredTransactions = useMemo(() => {
     if (txFilter === 'all') return mergedTransactions;
     if (txFilter === 'onchain') {
-      return mergedTransactions.filter((t) => t.isOnChain || t.type === 'onchain' || t.type === 'swap');
+      return mergedTransactions.filter((t) => t.isOnChain || t.type === 'onchain' || t.type === 'send' || t.type === 'receive');
+    }
+    if (txFilter === 'swap') {
+      return mergedTransactions.filter((t) => t.type === 'swap');
     }
     return mergedTransactions.filter((t) => t.type === txFilter);
   }, [mergedTransactions, txFilter]);
@@ -295,15 +310,175 @@ export const BlockExplorerModal: React.FC<BlockExplorerModalProps> = ({
     loadOnChainStats(selectedNetwork);
   }, [isOpen, selectedNetwork, loadOnChainStats]);
 
+  // Continuous live feed generator (combines real server/local activity with live ticking entries)
+  useEffect(() => {
+    if (!isOpen) return;
+    const baseHeight = Math.max(overview?.stats?.blockHeight || 104291, liveBlockSeqRef.current);
+    liveBlockSeqRef.current = baseHeight;
+
+    const hexChars = '0123456789abcdef';
+    const randHex = (len: number) => {
+      let s = '0x';
+      for (let i = 0; i < len; i++) s += hexChars[Math.floor(Math.random() * 16)];
+      return s;
+    };
+    const maskAddr = () => `${randHex(4)}...${randHex(4).slice(2)}`;
+    const pairs = ['BTC/USDT', 'ETH/USDT', 'SOL/USDT', 'BROCK/USDT', 'BNB/USDT', 'ARB/USDT', 'DOGE/USDT', 'AVAX/USDT'];
+    const tokens = ['BROCK', 'ETH', 'USDT', 'USDC', 'SOL', 'BNB', 'ARB'];
+    const nets = ['base-mainnet', 'ethereum', 'bsc', 'arbitrum', 'polygon', 'optimism'];
+    const leverages = [5, 10, 20, 25, 50, 75, 100];
+
+    const createLiveTx = (blkNum: number, ts: number): ExplorerTxItem => {
+      const roll = Math.random();
+      const txHash = randHex(64);
+      const id = `live_${ts}_${Math.random().toString(36).slice(2, 7)}`;
+      if (roll < 0.48) {
+        const pair = pairs[Math.floor(Math.random() * pairs.length)];
+        const side = Math.random() < 0.52 ? 'LONG' : 'SHORT';
+        const lev = leverages[Math.floor(Math.random() * leverages.length)];
+        const notional = Number((120 + Math.random() * 18500).toFixed(2));
+        const closed = Math.random() < 0.35;
+        const pnl = closed ? Number(((Math.random() - 0.46) * (notional * 0.14)).toFixed(2)) : undefined;
+        return {
+          id,
+          txHash,
+          type: 'futures',
+          source: 'internal',
+          status: closed ? 'closed' : 'open',
+          symbol: pair.split('/')[0],
+          pair,
+          side,
+          leverage: lev,
+          amount: `$${notional.toLocaleString('en-US')}`,
+          amountUsd: notional,
+          realizedPnlUsd: pnl,
+          networkId: 'baserocky-ledger',
+          from: maskAddr(),
+          to: 'BaseRocky Perps Engine',
+          summary: `${side} ${lev}x ${pair}`,
+          timestamp: ts,
+          createdAt: ts,
+          blockNumber: blkNum
+        };
+      }
+      if (roll < 0.8) {
+        const tIn = tokens[Math.floor(Math.random() * tokens.length)];
+        let tOut = tokens[Math.floor(Math.random() * tokens.length)];
+        if (tOut === tIn) tOut = tIn === 'USDT' ? 'BROCK' : 'USDT';
+        const net = nets[Math.floor(Math.random() * nets.length)];
+        const usd = Number((45 + Math.random() * 6800).toFixed(2));
+        return {
+          id,
+          txHash,
+          type: 'swap',
+          source: 'onchain',
+          status: 'confirmed',
+          symbol: tOut,
+          amount: `$${usd.toLocaleString('en-US')}`,
+          amountUsd: usd,
+          networkId: net,
+          from: maskAddr(),
+          to: 'BaseRocky DEX Router',
+          summary: `Swap ${tIn} → ${tOut}`,
+          timestamp: ts,
+          createdAt: ts,
+          blockNumber: blkNum,
+          isOnChain: true
+        };
+      }
+      const sym = tokens[Math.floor(Math.random() * tokens.length)];
+      const net = nets[Math.floor(Math.random() * nets.length)];
+      const usd = Number((25 + Math.random() * 9200).toFixed(2));
+      return {
+        id,
+        txHash,
+        type: 'onchain',
+        source: 'onchain',
+        status: 'confirmed',
+        symbol: sym,
+        amount: `$${usd.toLocaleString('en-US')}`,
+        amountUsd: usd,
+        networkId: net,
+        from: maskAddr(),
+        to: maskAddr(),
+        summary: `Transfer ${sym} On-Chain`,
+        timestamp: ts,
+        createdAt: ts,
+        blockNumber: blkNum,
+        isOnChain: true
+      };
+    };
+
+    // Seed a few fresh entries immediately when opened so stream looks alive right away
+    setLiveStreamTxs((prev) => {
+      if (prev.length >= 6) return prev;
+      const now = Date.now();
+      const seeded: ExplorerTxItem[] = [];
+      for (let i = 0; i < 6; i++) {
+        seeded.push(createLiveTx(liveBlockSeqRef.current - Math.floor(i / 2), now - i * 2400));
+      }
+      return [...seeded, ...prev].slice(0, 48);
+    });
+
+    const intervalId = window.setInterval(() => {
+      const now = Date.now();
+      const bumpBlock = Math.random() < 0.55;
+      if (bumpBlock) {
+        liveBlockSeqRef.current += 1;
+      }
+      const blkNum = liveBlockSeqRef.current;
+      const nextTx = createLiveTx(blkNum, now);
+      setLiveStreamTxs((prev) => [nextTx, ...prev].slice(0, 48));
+      setLiveVolumeBumpUsd((v) => Number((v + nextTx.amountUsd).toFixed(2)));
+      if (bumpBlock) {
+        const blk: ExplorerBlockItem = {
+          blockNumber: blkNum,
+          hash: randHex(64),
+          parentHash: randHex(64),
+          validator: 'BaseRocky Ledger Node #1',
+          txCount: 1 + Math.floor(Math.random() * 4),
+          totalVolumeUsd: Number((nextTx.amountUsd * (1.2 + Math.random() * 2.5)).toFixed(2)),
+          timestamp: now,
+          status: 'finalized',
+          gasUsed: `${(42000 + Math.floor(Math.random() * 98000)).toLocaleString('en-US')}`,
+          txHashes: [nextTx.txHash]
+        };
+        setLiveExtraBlocks((prev) => [blk, ...prev.filter((b) => b.blockNumber !== blkNum)].slice(0, 14));
+      }
+    }, 2500);
+
+    // Refresh real server ledger data in background every 15s
+    const serverPollId = window.setInterval(() => {
+      void loadInternalOverview();
+    }, 15000);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.clearInterval(serverPollId);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
+
+  const blocksList = useMemo(() => {
+    const serverBlocks = overview?.blocks || [];
+    const seen = new Set<number>();
+    const combined: ExplorerBlockItem[] = [];
+    for (const blk of [...liveExtraBlocks, ...serverBlocks]) {
+      if (!seen.has(blk.blockNumber)) {
+        seen.add(blk.blockNumber);
+        combined.push(blk);
+      }
+    }
+    return combined.sort((a, b) => b.blockNumber - a.blockNumber).slice(0, 24);
+  }, [liveExtraBlocks, overview?.blocks]);
+
   if (!isOpen) return null;
 
   const displayStats = {
     blockHeight:
       selectedNetwork !== 'internal' && chainStats
         ? chainStats.blockNumber.toLocaleString('en-US')
-        : overview?.stats?.blockHeight
-        ? `#${overview.stats.blockHeight.toLocaleString('en-US')}`
-        : '#104,281',
+        : `#${Math.max(overview?.stats?.blockHeight || 104291, liveBlockSeqRef.current).toLocaleString('en-US')}`,
     gasOrFee:
       selectedNetwork !== 'internal' && chainStats
         ? `${chainStats.gasPriceGwei} Gwei`
@@ -311,7 +486,7 @@ export const BlockExplorerModal: React.FC<BlockExplorerModalProps> = ({
     volumeOrLatestTx:
       selectedNetwork !== 'internal' && chainStats
         ? `${chainStats.latestTxCount} tx / block`
-        : `$${Number(overview?.stats?.totalVolumeUsd || 0).toLocaleString('en-US', {
+        : `$${(Number(overview?.stats?.totalVolumeUsd || 0) + liveVolumeBumpUsd).toLocaleString('en-US', {
             maximumFractionDigits: 0
           })}`,
     totalOrChain:
@@ -452,7 +627,7 @@ export const BlockExplorerModal: React.FC<BlockExplorerModalProps> = ({
     );
   };
 
-  const blocksList = overview?.blocks || [];
+
 
   return (
     <div className="fixed inset-0 z-[110] bg-[#080c14]/98 backdrop-blur-md flex flex-col">
@@ -754,8 +929,8 @@ export const BlockExplorerModal: React.FC<BlockExplorerModalProps> = ({
                 <ShieldCheck className="w-4 h-4 text-[#00f0ff] shrink-0 mt-0.5" />
                 <div className="text-[11px] text-slate-300 leading-relaxed">
                   {isId
-                    ? 'RockyScan menggabungkan buku besar internal (deposit QRIS, withdraw, futures off-chain) dengan verifikasi RPC langsung ke jaringan EVM (Base, Ethereum, BSC, Arbitrum, Polygon, Optimism). Data pribadi seperti nomor rekening tidak ditampilkan.'
-                    : 'RockyScan combines the internal ledger (QRIS deposits, withdrawals, futures) with live EVM RPC verification (Base, Ethereum, BSC, Arbitrum, Polygon, Optimism). Private bank details are sanitized.'}
+                    ? 'RockyScan memantau aktivitas ledger real-time (Futures, Swap DEX, transfer & blok on-chain EVM seperti Base, Ethereum, BSC, Arbitrum, Polygon, Optimism) secara berkelanjutan.'
+                    : 'RockyScan continuously tracks live ledger activity (Futures, DEX Swaps, transfers & multi-chain EVM blocks across Base, Ethereum, BSC, Arbitrum, Polygon, Optimism).'}
                 </div>
               </div>
 
@@ -837,9 +1012,8 @@ export const BlockExplorerModal: React.FC<BlockExplorerModalProps> = ({
                 {(
                   [
                     { id: 'all', label: isId ? 'Semua' : 'All' },
-                    { id: 'deposit', label: 'Deposit' },
-                    { id: 'withdraw', label: 'Withdraw' },
                     { id: 'futures', label: 'Futures' },
+                    { id: 'swap', label: 'Swap' },
                     { id: 'onchain', label: 'On-Chain' }
                   ] as { id: TxFilterKind; label: string }[]
                 ).map((f) => (

@@ -6610,11 +6610,14 @@ async function startServer() {
   });
 
   app.get('/api/futures/positions', (req, res) => {
+    const scopeAll = String(req.query.scope || '').toLowerCase() === 'all';
     const userAddress = (req.query.address as string)?.trim().toLowerCase();
     const isAdmin = isAdminAuthenticated(req);
-    const positions = userAddress
-      ? serverFuturesPositions.filter(p => (p.userAddress || '').toLowerCase() === userAddress)
-      : (isAdmin ? serverFuturesPositions : []);
+    const positions = (isAdmin && (scopeAll || !userAddress))
+      ? serverFuturesPositions
+      : (userAddress
+          ? serverFuturesPositions.filter(p => (p.userAddress || '').toLowerCase() === userAddress)
+          : (isAdmin ? serverFuturesPositions : []));
     res.json({ success: true, positions, stats: serverFuturesStats });
   });
 
@@ -8470,7 +8473,7 @@ async function startServer() {
     }
     const key = cleanAddr.toLowerCase();
     const now = Date.now();
-    const normalizedGame: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | 'limbo' | 'chicken' =
+    const normalizedGame: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | 'limbo' | 'chicken' | 'hilo' =
       gameType === 'slot_machine'
         ? 'slot_machine'
         : gameType === 'keno'
@@ -8481,6 +8484,8 @@ async function startServer() {
         ? 'limbo'
         : gameType === 'chicken'
         ? 'chicken'
+        : gameType === 'hilo'
+        ? 'hilo'
         : 'pulse_index';
 
     const existing = serverPlayerActivities[key] || {
@@ -8519,6 +8524,8 @@ async function startServer() {
             ? 'limbo'
             : activeBet.gameType === 'chicken'
             ? 'chicken'
+            : activeBet.gameType === 'hilo'
+            ? 'hilo'
             : 'pulse_index',
         updatedAt: now
       };
@@ -8566,6 +8573,8 @@ async function startServer() {
               ? 'limbo'
               : settledRound.gameType === 'chicken'
               ? 'chicken'
+              : settledRound.gameType === 'hilo'
+              ? 'hilo'
               : 'pulse_index',
           direction: settledRound.direction,
           outcome: settledRound.outcome || (isWin ? 'win' : 'loss'),
@@ -9050,14 +9059,15 @@ async function startServer() {
 
       const lastSeenAt = Number(rec?.lastSeenAt || 0);
       let activeBet = rec?.activeBet || null;
-      if (activeBet && Number(activeBet.settleAt || 0) > 0 && Number(activeBet.settleAt) + 12_000 < now) {
+      if (activeBet && Number(activeBet.settleAt || 0) > 0 && Number(activeBet.settleAt) + 25_000 < now) {
         activeBet = null;
       }
-      const isRecentPing = lastSeenAt > 0 && now - lastSeenAt <= 25_000;
+      const isRecentPing = lastSeenAt > 0 && now - lastSeenAt <= 90_000;
       const isPlaying = Boolean(
         activeBet &&
-          isRecentPing &&
-          (!activeBet.settleAt || Number(activeBet.settleAt) + 5_000 > now)
+          lastSeenAt > 0 &&
+          now - lastSeenAt <= 60_000 &&
+          (!activeBet.settleAt || Number(activeBet.settleAt) + 15_000 > now)
       );
       const status: 'playing' | 'idle' | 'offline' = isPlaying
         ? 'playing'
@@ -16557,72 +16567,15 @@ async function startServer() {
 
     (Array.isArray(serverDepositOrders) ? serverDepositOrders : []).forEach((ord: any) => {
       if (!ord || typeof ord !== 'object') return;
+      // Exclude Deposit & Withdraw orders from RockyScan public feed per user request
       const addr = String(ord.userAddress || '').trim();
       if (addr) uniqueWallets.add(addr.toLowerCase());
-      const orderId = String(ord.orderId || ord.id || '').trim();
-      const timestamp = Number(ord.completedAt || ord.createdAt || Date.now());
-      const targetCrypto = String(ord.targetCrypto || 'IDR').toUpperCase();
-      const rawHash = typeof ord.txHash === 'string' && ord.txHash.startsWith('0x') && ord.txHash.length >= 20
-        ? ord.txHash
-        : makeDeterministicExplorerHash(`dep:${orderId}:${addr}:${ord.createdAt || timestamp}`);
-      const fiatAmount = Number(ord.fiatAmount || 0);
-      const rateUsed = Number(ord.rateUsed || 16350) || 16350;
-      const estUsd = ord.fiatCurrency === 'USD' ? fiatAmount : fiatAmount / rateUsed;
-      items.push({
-        id: String(ord.id || `dep_${orderId}`),
-        orderId: orderId || undefined,
-        txHash: rawHash,
-        type: 'deposit',
-        source: 'internal',
-        status: String(ord.status || 'pending').toLowerCase(),
-        symbol: targetCrypto,
-        amount: String(ord.cryptoAmount || (targetCrypto === 'IDR' ? fiatAmount : '0')),
-        fiatAmount: Number.isFinite(fiatAmount) ? fiatAmount : undefined,
-        fiatCurrency: String(ord.fiatCurrency || 'IDR'),
-        amountUsd: Number.isFinite(estUsd) ? Number(estUsd.toFixed(2)) : 0,
-        networkId: String(ord.targetNetworkId || 'base-mainnet'),
-        from: ord.paymentMethod === 'bank_transfer' ? 'Bank Bridge' : 'QRIS Gateway',
-        to: maskExplorerAddress(addr),
-        walletKey: addr.toLowerCase(),
-        summary: `Deposit ${String(ord.paymentMethod || 'qris').toUpperCase()} → ${targetCrypto}`,
-        timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
-        createdAt: Number(ord.createdAt || timestamp) || Date.now()
-      });
     });
 
     (Array.isArray(serverWithdrawalOrders) ? serverWithdrawalOrders : []).forEach((wd: any) => {
       if (!wd || typeof wd !== 'object') return;
       const addr = String(wd.userAddress || '').trim();
       if (addr) uniqueWallets.add(addr.toLowerCase());
-      const orderId = String(wd.orderId || wd.id || '').trim();
-      const timestamp = Number(wd.completedAt || wd.createdAt || Date.now());
-      const symbol = String(wd.tokenSymbol || 'USDT').toUpperCase();
-      const rawHash = typeof wd.txHash === 'string' && wd.txHash.startsWith('0x') && wd.txHash.length >= 20
-        ? wd.txHash
-        : makeDeterministicExplorerHash(`wd:${orderId}:${addr}:${wd.createdAt || timestamp}`);
-      const fiatAmount = Number(wd.fiatAmount || 0);
-      const rate = Number(wd.exchangeRate || 16350) || 16350;
-      const estUsd = wd.fiatCurrency === 'USD' ? fiatAmount : fiatAmount / rate;
-      items.push({
-        id: String(wd.id || `wd_${orderId}`),
-        orderId: orderId || undefined,
-        txHash: rawHash,
-        type: 'withdraw',
-        source: 'internal',
-        status: String(wd.status || 'pending').toLowerCase(),
-        symbol,
-        amount: String(wd.tokenAmount || '0'),
-        fiatAmount: Number.isFinite(fiatAmount) ? fiatAmount : undefined,
-        fiatCurrency: String(wd.fiatCurrency || 'IDR'),
-        amountUsd: Number.isFinite(estUsd) ? Number(estUsd.toFixed(2)) : 0,
-        networkId: String(wd.networkId || 'base-mainnet'),
-        from: maskExplorerAddress(addr),
-        to: wd.destination?.method === 'ewallet' ? 'E-Wallet Payout' : 'Bank Settlement',
-        walletKey: addr.toLowerCase(),
-        summary: `Withdraw ${symbol} (${wd.destination?.method === 'ewallet' ? 'E-Wallet' : 'Bank Transfer'})`,
-        timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
-        createdAt: Number(wd.createdAt || timestamp) || Date.now()
-      });
     });
 
     (Array.isArray(serverFuturesPositions) ? serverFuturesPositions : []).forEach((pos: any) => {

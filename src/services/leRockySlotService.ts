@@ -668,12 +668,21 @@ export const leRockySlotService = {
         featureMode !== 'hidden_epic' &&
         inBonusMode === 'none'
       ) {
-        const allowProb = Math.max(0.04, Math.min(0.98, (effectiveRtp + deficit * 0.45) / 108));
+        let allowProb: number;
+        if (effectiveRtp < 70 && userStats && userStats.totalVolumeIdr > 0 && actualUserRtp > effectiveRtp + 5) {
+          allowProb = Math.max(0.02, effectiveRtp / 180);
+        } else if (effectiveRtp <= 35) {
+          allowProb = Math.max(0.03, Math.min(0.32, (effectiveRtp + Math.max(0, deficit) * 0.25) / 115));
+        } else {
+          allowProb = Math.max(0.04, Math.min(0.98, (effectiveRtp + deficit * 0.45) / 108));
+        }
         if (nextRand() > allowProb) {
           ensureNoClusters(grid);
         }
-      } else if (initialClusters.length === 0 && (inBonusMode !== 'none' || deficit > 10 || effectiveRtp >= 99)) {
-        const boost = inBonusMode !== 'none' ? 0.58 : Math.min(0.58, Math.max(0.12, (effectiveRtp - 80 + Math.max(0, deficit) * 0.5) / 58));
+      } else if (initialClusters.length === 0 && (inBonusMode !== 'none' || (effectiveRtp >= 65 && deficit > 10) || effectiveRtp >= 99)) {
+        const boost = inBonusMode !== 'none'
+          ? Math.max(0.12, Math.min(0.58, 0.58 * (effectiveRtp / 96.5)))
+          : Math.min(0.58, Math.max(0.1, (effectiveRtp - 80 + Math.max(0, deficit) * 0.5) / 58));
         if (nextRand() < boost) {
           const symPool: LeRockySymbolId[] = ['10', 'J', 'Q', 'K', 'A', 'WORM_HOOK', 'BLUE_FISH'];
           injectCluster(symPool[Math.floor(nextRand() * symPool.length)], 5 + (nextRand() < 0.35 ? 1 : 0));

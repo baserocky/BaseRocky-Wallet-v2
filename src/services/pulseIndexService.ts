@@ -14,7 +14,7 @@ import {
   KenoConfig,
   SlotEngineConfig
 } from '../types';
-import { adminFetch } from './adminAuthService';
+import { adminFetch, apiFetch } from './adminAuthService';
 import {
   LIMBO_CONFIG_STORAGE_KEY,
   LIMBO_CONFIG_UPDATED_EVENT,
@@ -562,7 +562,7 @@ export const pulseIndexService = {
     try {
       const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
       const timeoutId = controller ? setTimeout(() => controller.abort(), 3500) : null;
-      const res = await fetch('/api/games/activity', {
+      const res = await apiFetch('/api/games/activity', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),

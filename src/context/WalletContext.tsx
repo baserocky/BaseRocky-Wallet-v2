@@ -932,7 +932,7 @@ interface WalletContextType {
     positionId: string
   ) => Promise<{ success: boolean; message: string }>;
   updatePositionTpSl: (positionId: string, takeProfitPrice?: number, stopLossPrice?: number) => Promise<void>;
-  fetchServerFuturesPositions: () => Promise<void>;
+  fetchServerFuturesPositions: (forceAdminAll?: boolean) => Promise<void>;
   claimDemoFuturesFunds: (amountUsd?: number) => boolean;
   resetDemoFuturesBalance: (amountUsd?: number) => void;
   updateFuturesConfig: (newConfig: Partial<FuturesConfig>) => Promise<void>;
@@ -2249,9 +2249,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return updated;
         });
 
-        fetch('/api/futures/open', {
+        apiFetch('/api/futures/open', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          keepalive: true,
           body: JSON.stringify(filledPosition)
         }).catch(() => {});
 
@@ -11425,12 +11426,23 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return updated;
     });
 
-    // Sync with backend server
-    fetch('/api/futures/open', {
+    // Sync with backend server (retry once if network glitch occurs)
+    const syncOpenPayload = JSON.stringify(newPosition);
+    apiFetch('/api/futures/open', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newPosition)
-    }).catch(() => {});
+      keepalive: true,
+      body: syncOpenPayload
+    }).catch(() => {
+      setTimeout(() => {
+        apiFetch('/api/futures/open', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          keepalive: true,
+          body: syncOpenPayload
+        }).catch(() => {});
+      }, 2500);
+    });
 
     showToast({
       type: 'success',
@@ -11764,7 +11776,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
 
       // Notify backend with full position fallback so offline-opened positions upsert cleanly
-      fetch('/api/futures/close', {
+      apiFetch('/api/futures/close', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         keepalive: true,
@@ -12181,9 +12193,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   };
 
-  const fetchServerFuturesPositions = async () => {
+  const fetchServerFuturesPositions = async (forceAdminAll = false) => {
     try {
-      const res = await scopedFetch(buildUserScopedUrl('/api/futures/positions'), { cache: 'no-store', credentials: 'include' });
+      const useAdminScope = forceAdminAll || isAdminSessionActiveSync();
+      const res = useAdminScope
+        ? await adminFetch('/api/futures/positions?scope=all', { cache: 'no-store' })
+        : await scopedFetch(buildUserScopedUrl('/api/futures/positions'), { cache: 'no-store', credentials: 'include' });
       const rawText = await res.text();
       const data = safeParseJsonText(rawText);
       if (data?.success && Array.isArray(data.positions)) {
@@ -12303,7 +12318,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     // Also notify /api/futures/close silently in case server had static mirror or needs upsert
     if (!serverData?.success) {
-      fetch('/api/futures/close', {
+      apiFetch('/api/futures/close', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         keepalive: true,

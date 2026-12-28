@@ -1050,12 +1050,19 @@ export const slotEngineService = {
       const rtpDeficit = effectiveRtp - actualUserRtp; // positive = user behind target RTP, negative = user ahead
 
       if (hasNaturalWin && !isBonusBuy) {
-        const allowWinProb = Math.max(0.05, Math.min(0.98, (effectiveRtp + rtpDeficit * 0.45) / 105));
+        let allowWinProb: number;
+        if (effectiveRtp < 70 && userStats && userStats.totalVolumeIdr > 0 && actualUserRtp > effectiveRtp + 5) {
+          allowWinProb = Math.max(0.02, effectiveRtp / 180);
+        } else if (effectiveRtp <= 35) {
+          allowWinProb = Math.max(0.03, Math.min(0.32, (effectiveRtp + Math.max(0, rtpDeficit) * 0.25) / 115));
+        } else {
+          allowWinProb = Math.max(0.05, Math.min(0.98, (effectiveRtp + rtpDeficit * 0.45) / 105));
+        }
         if (Math.random() > allowWinProb) {
           flattenGridToLoss(grid);
         }
-      } else if (!hasNaturalWin && (effectiveRtp >= 98 || rtpDeficit > 12)) {
-        const boostChance = Math.max(0.12, Math.min(0.62, (effectiveRtp - 82 + Math.max(0, rtpDeficit) * 0.6) / 60));
+      } else if (!hasNaturalWin && (effectiveRtp >= 98 || (effectiveRtp >= 65 && rtpDeficit > 12))) {
+        const boostChance = Math.max(0.1, Math.min(0.62, (effectiveRtp - 82 + Math.max(0, rtpDeficit) * 0.6) / 60));
         if (Math.random() < boostChance) {
           ensureGridHasWin(grid, 8 + Math.floor(Math.random() * 2));
         }
@@ -1071,13 +1078,14 @@ export const slotEngineService = {
     let stepCount = 0;
     const maxTumbles = resolvedSlotMode === 'force_lose' ? 1 : 15;
 
-    // Multiplier bomb chance: ~22% in normal spins, ~45% in Free Spins bonus (disabled on force_lose)
+    // Scale multiplier bomb chance strictly with effectiveRtp so low admin RTP is never overshot
+    const rtpScaleFactor = Math.max(0.15, Math.min(1.25, effectiveRtp / 96.5));
     const multiplierChance =
       resolvedSlotMode === 'force_lose'
         ? 0
         : resolvedSlotMode === 'force_win'
         ? (inFreeSpinsMode ? 0.72 : 0.48)
-        : (inFreeSpinsMode ? 0.45 : 0.22);
+        : (inFreeSpinsMode ? 0.45 : 0.22) * rtpScaleFactor;
     if (nextRandom() < multiplierChance) {
       const orbCol = Math.floor(nextRandom() * COLS);
       const orbRow = Math.floor(nextRandom() * ROWS);

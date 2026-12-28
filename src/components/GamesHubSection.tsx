@@ -1,5 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { NativeBridge } from '../services/nativeBridge';
+import { useWallet } from '../context/WalletContext';
+import { pulseIndexService } from '../services/pulseIndexService';
 import { ChevronDown, CircleDot, Footprints, Grid3X3, Layers, Rocket, Sparkles, TrendingUp } from 'lucide-react';
 import pulseCoverImg from '../assets/images/stake_poster_pulse_1796388595006.jpg';
 import kenoCoverImg from '../assets/images/stake_poster_keno_1796388595008.jpg';
@@ -51,9 +53,25 @@ export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
   onOpenChicken,
   onOpenHiLo
 }) => {
+  const { activeAccount } = useWallet();
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [categoryFilter, setCategoryFilter] = useState<HubCategoryFilter>('all');
   const [sortBy, setSortBy] = useState<HubSortOption>('popular');
+
+  useEffect(() => {
+    const addr = activeAccount?.address?.trim();
+    if (!addr) return;
+    const ping = () => {
+      void pulseIndexService.reportGameActivity({
+        userAddress: addr,
+        gameType: 'slot_machine',
+        event: 'heartbeat'
+      });
+    };
+    ping();
+    const id = window.setInterval(ping, 15000);
+    return () => window.clearInterval(id);
+  }, [activeAccount?.address]);
 
   const gameEntries: HubGameEntry[] = [
     {

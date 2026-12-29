@@ -2106,6 +2106,50 @@ function resolveServerIdrBalanceInfo(
       }
     }
   });
+  // Also check serverBalanceMeta across all networks for newer IDR mutations written by older
+  // server code (e.g. withdraw_create / withdraw_reject / wallet_adjust / admin_purge) so stale
+  // pre-withdrawal ledger balances can NEVER resurrect when a new deposit is approved!
+  const RECONCILE_META_SOURCES = new Set([
+    'withdraw_create',
+    'withdraw_reject',
+    'wallet_adjust',
+    'admin_purge',
+    'deposit_approve',
+    'gateway_qris'
+  ]);
+  let bestMeta: { balance: number; updatedAt: number; lastSource: string; key: string } | null = null;
+  lowerSet.forEach((lk) => {
+    const netTree = serverBalanceMeta?.[lk];
+    if (!netTree || typeof netTree !== 'object') return;
+    Object.values(netTree as Record<string, any>).forEach((symTree) => {
+      if (!symTree || typeof symTree !== 'object') return;
+      const metaEntry = symTree['IDR'] || symTree['idr'];
+      if (!metaEntry || typeof metaEntry !== 'object') return;
+      const metaSrc = String(metaEntry.lastSource || '');
+      if (!RECONCILE_META_SOURCES.has(metaSrc)) return;
+      const metaTs = Number(metaEntry.updatedAt || 0);
+      if (!Number.isFinite(metaTs) || metaTs <= 0) return;
+      if (serverBalanceResetEpoch > 0 && metaTs < serverBalanceResetEpoch) return;
+      if (!bestMeta || metaTs > bestMeta.updatedAt) {
+        bestMeta = {
+          balance: sanitizeServerIdrAmount(metaEntry.value),
+          updatedAt: metaTs,
+          lastSource: metaSrc,
+          key: lk
+        };
+      }
+    });
+  });
+
+  if (bestMeta && (!bestLedger || bestMeta.updatedAt > bestLedger.updatedAt)) {
+    return {
+      balance: bestMeta.balance,
+      updatedAt: bestMeta.updatedAt,
+      lastSource: bestMeta.lastSource,
+      hasLedgerRecord: true,
+      matchedKey: bestMeta.key
+    };
+  }
   if (bestLedger) {
     return {
       balance: bestLedger.balance,
@@ -3273,12 +3317,30 @@ function adjustServerWalletBalance(
   walletAddress: string,
   networkId: string,
   symbol: string,
-  delta: number
-): { prevBalance: number; newBalance: number; formatted: string } {
+  delta: number,
+  lastSource: string = 'wallet_adjust',
+  extraVariants?: any
+): { prevBalance: number; newBalance: number; formatted: string; updatedAt?: number; ledgerPatch?: Record<string, { balance: number; updatedAt: number; lastSource: string }> } {
   const cleanAddr = String(walletAddress || '').trim();
   const sym = String(symbol || 'IDR').toUpperCase().trim();
   const net = String(networkId || 'base-mainnet').trim() || 'base-mainnet';
   const now = Date.now();
+
+  if (sym === 'IDR') {
+    const idrInfo = resolveServerIdrBalanceInfo(cleanAddr, extraVariants);
+    const prevBal = idrInfo.balance;
+    const nextBal = Math.max(0, Math.round(prevBal + delta));
+    const writeTs = Math.max(now, idrInfo.updatedAt + 1);
+    const writeRes = setServerOffChainIdr(cleanAddr, nextBal, writeTs, lastSource, extraVariants);
+    markSectionUpdated('accountBalances', writeTs);
+    return {
+      prevBalance: prevBal,
+      newBalance: nextBal,
+      formatted: writeRes.formatted,
+      updatedAt: writeTs,
+      ledgerPatch: writeRes.ledgerPatch
+    };
+  }
 
   const matchingKeys = new Set<string>([cleanAddr, cleanAddr.toLowerCase()]);
   Object.keys(serverAccountBalances || {}).forEach((k) => {
@@ -3288,9 +3350,7 @@ function adjustServerWalletBalance(
   const prevBal = getServerWalletBalance(cleanAddr, net, sym);
   const nextBal = Math.max(0, prevBal + delta);
   const formatted =
-    sym === 'IDR'
-      ? String(Math.round(nextBal))
-      : nextBal < 1
+    nextBal < 1
       ? nextBal.toFixed(6).replace(/\.?0+$/, '') || '0'
       : nextBal.toFixed(4).replace(/\.?0+$/, '') || '0';
 
@@ -3309,9 +3369,9 @@ function adjustServerWalletBalance(
   });
 
   serverAccountBalances = sanitizeAccountBalances(nextMap);
-  setServerBalanceMeta(cleanAddr, net, sym, now, formatted, 'wallet_adjust');
+  setServerBalanceMeta(cleanAddr, net, sym, now, formatted, lastSource);
   markSectionUpdated('accountBalances', now);
-  return { prevBalance: prevBal, newBalance: nextBal, formatted };
+  return { prevBalance: prevBal, newBalance: nextBal, formatted, updatedAt: now };
 }
 
 function mergeSupportTicketsList(incoming: any[], existing: any[]): any[] {
@@ -6518,52 +6578,48 @@ async function startServer() {
 
   app.post('/api/withdrawals/create', (req, res) => {
     const nowWd = Date.now();
+    const rawVariants = Array.isArray(req.body?.addressVariants) ? req.body.addressVariants : [];
     const order: any = {
       ...req.body,
       id: req.body.id || `wd_ord_${nowWd}`,
       status: req.body.status || 'pending',
       createdAt: req.body.createdAt || nowWd
     };
+    delete order.addressVariants;
     const idx = serverWithdrawalOrders.findIndex(o => o.id === order.id || o.orderId === order.orderId);
     const existing = idx >= 0 ? (serverWithdrawalOrders[idx] as any) : null;
     const alreadyDeducted = Boolean(existing?.serverBalanceDeducted);
     let updatedBalEntry: Record<string, any> = {};
     let updatedMetaEntry: Record<string, any> = {};
+    let offChainIdrPatch: Record<string, { balance: number; updatedAt: number; lastSource: string }> | undefined;
+    let writeTs = nowWd;
 
-    // CRITICAL: Immediately deduct withdrawal amount from serverAccountBalances so withdrawn IDR/tokens NEVER come back on refresh/sync!
+    // CRITICAL: Immediately deduct withdrawal amount from BOTH serverOffChainIdrLedger (for IDR) and serverAccountBalances so withdrawn IDR/tokens NEVER come back on refresh/sync or new deposits!
     if (!alreadyDeducted && order.userAddress && order.tokenAmount && order.status === 'pending') {
       const wdAddr = String(order.userAddress || '').trim();
       const wdNet = normalizeServerGameNetworkId(order.networkId || 'base-mainnet');
       const wdSym = String(order.tokenSymbol || 'IDR').toUpperCase().trim();
       const wdAmt = parseFloat(String(order.tokenAmount || '0').replace(/,/g, ''));
       if (wdAddr && !isGenericAccountBalanceKey(wdAddr) && wdSym && Number.isFinite(wdAmt) && wdAmt > 0) {
-        let remaining = wdAmt;
-        const primaryAvail = getServerWalletBalance(wdAddr, wdNet, wdSym);
-        const takePrimary = Math.min(primaryAvail, remaining);
-        if (takePrimary > 0 || wdSym === 'IDR') {
-          const adj = adjustServerWalletBalance(wdAddr, wdNet, wdSym, -takePrimary);
-          setServerBalanceMeta(wdAddr, wdNet, wdSym, nowWd, adj.formatted, 'withdraw_create');
-          remaining = Math.max(0, remaining - takePrimary);
-        }
-        if (remaining > 1e-9 && wdSym === 'IDR') {
-          const lowerWd = wdAddr.toLowerCase();
-          Object.entries(serverAccountBalances || {}).forEach(([k, netMap]: [string, any]) => {
-            if (remaining <= 0 || k.toLowerCase() !== lowerWd || !netMap || typeof netMap !== 'object') return;
-            Object.keys(netMap).forEach((candNet) => {
-              if (remaining <= 0 || normalizeServerGameNetworkId(candNet) === wdNet) return;
-              const availOther = getServerWalletBalance(wdAddr, candNet, 'IDR');
-              if (availOther > 0) {
-                const takeOther = Math.min(availOther, remaining);
-                const adjO = adjustServerWalletBalance(wdAddr, candNet, 'IDR', -takeOther);
-                setServerBalanceMeta(wdAddr, candNet, 'IDR', nowWd, adjO.formatted, 'withdraw_create');
-                remaining = Math.max(0, remaining - takeOther);
-              }
-            });
-          });
+        if (wdSym === 'IDR') {
+          const adj = adjustServerWalletBalance(wdAddr, 'base-mainnet', 'IDR', -wdAmt, 'withdraw_create', rawVariants);
+          writeTs = adj.updatedAt || nowWd;
+          offChainIdrPatch = adj.ledgerPatch;
+          order.deductedNetworkId = 'base-mainnet';
+        } else {
+          let remaining = wdAmt;
+          const primaryAvail = getServerWalletBalance(wdAddr, wdNet, wdSym);
+          const takePrimary = Math.min(primaryAvail, remaining);
+          if (takePrimary > 0) {
+            const adj = adjustServerWalletBalance(wdAddr, wdNet, wdSym, -takePrimary, 'withdraw_create', rawVariants);
+            setServerBalanceMeta(wdAddr, wdNet, wdSym, nowWd, adj.formatted, 'withdraw_create');
+            writeTs = adj.updatedAt || nowWd;
+            remaining = Math.max(0, remaining - takePrimary);
+          }
+          order.deductedNetworkId = wdNet;
         }
         order.serverBalanceDeducted = true;
-        order.deductedNetworkId = wdNet;
-        const allowed = new Set<string>([wdAddr.toLowerCase()]);
+        const allowed = collectLowerAddressSet(wdAddr, rawVariants);
         Object.entries(serverAccountBalances || {}).forEach(([k, v]) => {
           if (allowed.has(k.toLowerCase())) updatedBalEntry[k] = v;
         });
@@ -6585,8 +6641,10 @@ async function startServer() {
     } else {
       serverWithdrawalOrders.unshift(order);
     }
-    markSectionUpdated('withdrawalOrders', nowWd);
+    markSectionUpdated('withdrawalOrders', writeTs);
+    serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), writeTs);
     saveDatabase(true, true);
+    void flushCloudSaveNow(3000);
 
     // Broadcast Push ke perangkat pengguna di latar belakang / status bar HP
     const isIdrWd = String(order.tokenSymbol || '').toUpperCase() === 'IDR';
@@ -6605,12 +6663,16 @@ async function startServer() {
       success: true,
       order: idx >= 0 ? serverWithdrawalOrders[idx] : order,
       balances: updatedBalEntry,
-      balanceMeta: updatedMetaEntry
+      ...(offChainIdrPatch ? { offChainIdr: offChainIdrPatch } : {}),
+      balanceMeta: updatedMetaEntry,
+      updatedAt: writeTs
     });
   });
 
   app.post('/api/admin/withdrawals/review', requireAdminAuth, (req, res) => {
-    const { orderId, action, adminNote, txHash, order: clientOrder } = req.body; // action: 'approve' | 'process' | 'reject'
+    const { orderId, action, adminNote, txHash, order: clientOrder, addressVariants: rawVariants } = req.body; // action: 'approve' | 'process' | 'reject'
+    const addrVariants = Array.isArray(rawVariants) ? rawVariants : [];
+    const nowRev = Date.now();
     let target: any = serverWithdrawalOrders.find(o => o.orderId === orderId || o.id === orderId);
     if (!target && clientOrder) {
       target = { ...clientOrder, id: clientOrder.id || orderId, orderId: clientOrder.orderId || orderId };
@@ -6618,8 +6680,8 @@ async function startServer() {
     }
     if (!target) {
       target = {
-        id: orderId || `wd_ord_${Date.now()}`,
-        orderId: orderId || `WD-${Date.now()}`,
+        id: orderId || `wd_ord_${nowRev}`,
+        orderId: orderId || `WD-${nowRev}`,
         userAddress: req.body.userAddress || '0x...',
         tokenSymbol: req.body.tokenSymbol || 'USDT',
         tokenAmount: req.body.tokenAmount || '0',
@@ -6630,15 +6692,21 @@ async function startServer() {
         exchangeRate: req.body.exchangeRate || 16350,
         feeUsd: 0,
         status: action === 'approve' ? 'completed' : (action === 'process' ? 'processing' : 'failed'),
-        createdAt: Date.now()
+        createdAt: nowRev
       };
       serverWithdrawalOrders.unshift(target);
     }
     const previousStatus = target.status;
     target.status = action === 'approve' ? 'completed' : (action === 'process' ? 'processing' : 'failed');
-    if (action === 'approve') target.completedAt = Date.now();
+    if (action === 'approve') target.completedAt = nowRev;
     target.adminNote = adminNote || (action === 'approve' ? 'Approved & Transferred by Developer' : (action === 'process' ? 'Sedang Ditransfer oleh Admin' : 'Rejected'));
     if (txHash) target.txHash = txHash;
+
+    let didRefund = false;
+    let alreadyRefunded = Boolean(target.serverRefunded);
+    let refundedNewBalance: string | undefined;
+    let offChainIdrPatch: Record<string, { balance: number; updatedAt: number; lastSource: string }> | undefined;
+    let writeTs = nowRev;
 
     // Idempotent refund ONLY if server previously deducted this order and has not refunded it yet (never mint fake duplicate IDR!)
     if (
@@ -6649,18 +6717,28 @@ async function startServer() {
       target.userAddress &&
       target.tokenAmount
     ) {
-      const net = target.deductedNetworkId || target.networkId || 'base-mainnet';
       const sym = (target.tokenSymbol || 'USDT').toUpperCase();
-      const refundAmt = parseFloat(target.tokenAmount) || 0;
+      const net = sym === 'IDR' ? 'base-mainnet' : (target.deductedNetworkId || target.networkId || 'base-mainnet');
+      const refundAmt = parseFloat(String(target.tokenAmount).replace(/,/g, '')) || 0;
       if (refundAmt > 0) {
-        const adj = adjustServerWalletBalance(target.userAddress, net, sym, refundAmt);
-        setServerBalanceMeta(target.userAddress, net, sym, Date.now(), adj.formatted, 'withdraw_reject');
+        const adj = adjustServerWalletBalance(target.userAddress, net, sym, refundAmt, 'withdraw_reject', addrVariants);
+        writeTs = adj.updatedAt || nowRev;
+        if (sym === 'IDR') {
+          offChainIdrPatch = adj.ledgerPatch;
+        } else {
+          setServerBalanceMeta(target.userAddress, net, sym, writeTs, adj.formatted, 'withdraw_reject');
+        }
         target.serverRefunded = true;
+        didRefund = true;
+        alreadyRefunded = false;
+        refundedNewBalance = adj.formatted;
       }
     }
 
-    markSectionUpdated('withdrawalOrders');
+    markSectionUpdated('withdrawalOrders', writeTs);
+    serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), writeTs);
     saveDatabase(true, true);
+    void flushCloudSaveNow(3000);
 
     // Broadcast Push ke perangkat pengguna di latar belakang / status bar HP (bahkan jika aplikasi sedang DITUTUP)
     const wdSym = String(target.tokenSymbol || '').toUpperCase();
@@ -6680,7 +6758,18 @@ async function startServer() {
       tag: `wd-review-${target.orderId || orderId}`
     }).catch(err => console.warn('[WebPush] Withdrawal review broadcast error:', err));
 
-    res.json({ success: true, order: target, allOrders: serverWithdrawalOrders, balances: serverAccountBalances, balanceMeta: serverBalanceMeta });
+    res.json({
+      success: true,
+      order: target,
+      allOrders: serverWithdrawalOrders,
+      balances: serverAccountBalances,
+      ...(offChainIdrPatch ? { offChainIdr: offChainIdrPatch } : {}),
+      balanceMeta: serverBalanceMeta,
+      refunded: didRefund,
+      alreadyRefunded,
+      ...(refundedNewBalance !== undefined ? { newBalance: refundedNewBalance } : {}),
+      updatedAt: writeTs
+    });
   });
 
   app.delete('/api/admin/withdrawals/:id', requireAdminAuth, (req, res) => {
@@ -10547,28 +10636,46 @@ async function startServer() {
       const accAddr = String(tx.accountAddress || '').toLowerCase();
       return allowedAddrs.has(to) || allowedAddrs.has(from) || (accAddr && allowedAddrs.has(accAddr));
     }).slice(0, 200);
-    // Self-heal legacy deposit approvals written by older server versions into serverAccountBalances
-    // without updating serverOffChainIdrLedger (strictly guarded by deposit_approve/gateway_qris meta timestamp
-    // so purged balances with newer admin_purge tombstones are NEVER resurrected).
+    // Self-heal legacy IDR mutations (deposits, withdrawals, refunds, adjustments, purges) written by
+    // older server versions into serverBalanceMeta/serverAccountBalances without updating serverOffChainIdrLedger.
     let healedAnyIdr = false;
+    const HEALABLE_IDR_SOURCES = new Set([
+      'deposit_approve',
+      'gateway_qris',
+      'withdraw_create',
+      'withdraw_reject',
+      'wallet_adjust',
+      'admin_purge'
+    ]);
     allowedAddrs.forEach((lowerAddr) => {
-      const metaEntry = serverBalanceMeta?.[lowerAddr]?.['base-mainnet']?.['IDR'];
-      if (!metaEntry || typeof metaEntry !== 'object') return;
-      const metaSrc = String(metaEntry.lastSource || '');
-      if (metaSrc !== 'deposit_approve' && metaSrc !== 'gateway_qris') return;
-      const metaTs = Number(metaEntry.updatedAt || 0);
-      if (!Number.isFinite(metaTs) || metaTs <= 0) return;
-      if (serverBalanceResetEpoch > 0 && metaTs < serverBalanceResetEpoch) return;
+      const netTree = serverBalanceMeta?.[lowerAddr];
+      if (!netTree || typeof netTree !== 'object') return;
+      let newestMeta: { updatedAt: number; value: any; lastSource: string; netKey: string } | null = null;
+      Object.entries(netTree as Record<string, any>).forEach(([netKey, symTree]) => {
+        if (!symTree || typeof symTree !== 'object') return;
+        const metaEntry = symTree['IDR'] || symTree['idr'];
+        if (!metaEntry || typeof metaEntry !== 'object') return;
+        const metaSrc = String(metaEntry.lastSource || '');
+        if (!HEALABLE_IDR_SOURCES.has(metaSrc)) return;
+        const metaTs = Number(metaEntry.updatedAt || 0);
+        if (!Number.isFinite(metaTs) || metaTs <= 0) return;
+        if (serverBalanceResetEpoch > 0 && metaTs < serverBalanceResetEpoch) return;
+        if (!newestMeta || metaTs > newestMeta.updatedAt) {
+          newestMeta = { updatedAt: metaTs, value: metaEntry.value, lastSource: metaSrc, netKey };
+        }
+      });
+      if (!newestMeta) return;
       const existingLedger = serverOffChainIdrLedger?.[lowerAddr];
       const existingLedgerTs = Number(existingLedger?.updatedAt || 0);
-      if (existingLedger && existingLedgerTs >= metaTs) return;
+      if (existingLedger && existingLedgerTs >= newestMeta.updatedAt) return;
       const rawBalVal =
-        matchedEntries[lowerAddr]?.['base-mainnet']?.['IDR'] ??
-        Object.entries(matchedEntries).find(([k]) => k.toLowerCase() === lowerAddr)?.[1]?.['base-mainnet']?.['IDR'] ??
-        metaEntry.value;
+        newestMeta.value !== undefined && newestMeta.value !== null && String(newestMeta.value).trim() !== ''
+          ? newestMeta.value
+          : (matchedEntries[lowerAddr]?.[newestMeta.netKey]?.['IDR'] ??
+            Object.entries(matchedEntries).find(([k]) => k.toLowerCase() === lowerAddr)?.[1]?.['base-mainnet']?.['IDR']);
       const parsedBal = sanitizeServerIdrAmount(rawBalVal);
-      if (parsedBal > 0) {
-        setServerOffChainIdr(lowerAddr, parsedBal, metaTs, metaSrc);
+      if (parsedBal > 0 || newestMeta.lastSource === 'withdraw_create' || newestMeta.lastSource === 'admin_purge' || newestMeta.lastSource === 'wallet_adjust') {
+        setServerOffChainIdr(lowerAddr, parsedBal, newestMeta.updatedAt, newestMeta.lastSource);
         healedAnyIdr = true;
       }
     });

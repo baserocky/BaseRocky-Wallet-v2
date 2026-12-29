@@ -8457,17 +8457,30 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(updatedWithdrawOrders));
     broadcastDeveloperControlGlobally({ withdrawalOrders: updatedWithdrawOrders }).catch(() => {});
 
-    // Persist withdrawal order to backend server (server immediately deducts balance & returns authoritative balanceMeta)
+    // Persist withdrawal order to backend server (server immediately deducts offChainIdr/balance & returns authoritative ledger patch)
+    const wdAddrVariants = resolveOffChainIdrRawAddressVariants(userAddress);
     apiFetch('/api/withdrawals/create', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newWithdrawalOrder)
+      body: JSON.stringify({
+        ...newWithdrawalOrder,
+        addressVariants: wdAddrVariants
+      }),
+      keepalive: true
     })
       .then(async (wdRes) => {
         if (!wdRes.ok) return;
         const wdJson: any = await wdRes.json().catch(() => null);
         if (wdJson?.balanceMeta && typeof wdJson.balanceMeta === 'object') {
           mergeServerBalanceMeta(wdJson.balanceMeta);
+        }
+        if (isIdrWithdrawal && wdJson?.offChainIdr && typeof wdJson.offChainIdr === 'object' && Object.keys(wdJson.offChainIdr).length > 0) {
+          mergeIncomingOffChainIdrLedger(wdJson.offChainIdr);
+          saveOffChainIdrEntryToFirestore(
+            wdJson.offChainIdr,
+            Number(wdJson.updatedAt || Date.now()),
+            wdJson.balances && typeof wdJson.balances === 'object' ? wdJson.balances : undefined
+          ).catch(() => {});
         }
         if (isAdminSessionActiveSync() && wdJson?.balances && Object.keys(wdJson.balances).length > 0) {
           broadcastDeveloperControlGlobally({
@@ -8834,41 +8847,68 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch {}
     broadcastDeveloperControlGlobally({ withdrawalOrders: currentList }).catch(() => {});
 
-    // Persist rejection to server with full order backup
+    // Persist rejection to server with full order backup (server idempotently refunds if previously deducted)
+    const isIdrWd = String(order.tokenSymbol || '').toUpperCase() === 'IDR';
+    const wdRefundVariants = resolveOffChainIdrRawAddressVariants(order.userAddress);
+    let serverAlreadyRefunded = false;
     try {
-      await adminFetch('/api/admin/withdrawals/review', {
+      const revRes = await adminFetch('/api/admin/withdrawals/review', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           orderId: order.orderId || order.id,
           action: 'reject',
           adminNote: reason,
+          addressVariants: wdRefundVariants,
           order: updatedOrder
         })
       });
+      if (revRes.ok) {
+        const revData: any = await revRes.json().catch(() => null);
+        if (revData?.balanceMeta && typeof revData.balanceMeta === 'object') {
+          mergeServerBalanceMeta(revData.balanceMeta);
+        }
+        if (revData?.refunded === true || revData?.alreadyRefunded === true) {
+          serverAlreadyRefunded = true;
+          if (isIdrWd && revData.offChainIdr && typeof revData.offChainIdr === 'object' && Object.keys(revData.offChainIdr).length > 0) {
+            mergeIncomingOffChainIdrLedger(revData.offChainIdr);
+            saveOffChainIdrEntryToFirestore(
+              revData.offChainIdr,
+              Number(revData.updatedAt || Date.now()),
+              revData.balances && typeof revData.balances === 'object' ? revData.balances : undefined
+            ).catch(() => {});
+          } else if (!isIdrWd && revData.newBalance !== undefined) {
+            saveAccountTokenBalance(order.userAddress, order.networkId, order.tokenSymbol, String(revData.newBalance), false);
+          }
+        }
+      }
     } catch (err) {
       console.warn('[Withdrawal] Failed to sync rejection to server:', err);
     }
 
-    // Refund deducted crypto balance back to the user wallet immediately!
     const refundAmount = parseFloat(order.tokenAmount);
-    await manualAdjustUserBalance(
-      order.userAddress,
-      order.networkId,
-      order.tokenSymbol,
-      refundAmount,
-      isIdW
-        ? `Refund Penarikan Ditolak (#${order.orderId}): ${reason || 'Data rekening tidak sesuai'}`
-        : `Rejected Withdrawal Refund (#${order.orderId}): ${reason || 'Account details mismatch'}`,
-      'gateway_withdraw',
-      order.orderId
-    );
+    // Fallback refund ONLY if server did not already refund this order (prevents double-refunding IDR!)
+    if (!serverAlreadyRefunded) {
+      await manualAdjustUserBalance(
+        order.userAddress,
+        order.networkId,
+        order.tokenSymbol,
+        refundAmount,
+        isIdW
+          ? `Refund Penarikan Ditolak (#${order.orderId}): ${reason || 'Data rekening tidak sesuai'}`
+          : `Rejected Withdrawal Refund (#${order.orderId}): ${reason || 'Account details mismatch'}`,
+        'gateway_withdraw',
+        order.orderId
+      );
+    }
 
     // Revert/deduct crypto from Admin Treasury Wallet balance
     const adminTreasuryAddr = settings.protocolFee?.feeRecipientAddress || futuresConfig?.feeRecipientAddress || '0x691BE2f9bb5EA30a41eEA23259e48efF75f6390';
     const adminBalances = getAccountBalances(adminTreasuryAddr, order.networkId);
     const prevAdminTokBal = parseFloat(adminBalances[order.tokenSymbol.toUpperCase()] || adminBalances[order.tokenSymbol] || '0');
-    const newAdminTokBal = Math.max(0, prevAdminTokBal - refundAmount).toFixed(4);
+    const newAdminTokBal = isIdrWd
+      ? String(Math.max(0, Math.round(prevAdminTokBal - refundAmount)))
+      : Math.max(0, prevAdminTokBal - refundAmount).toFixed(4);
     saveAccountTokenBalance(adminTreasuryAddr, order.networkId, order.tokenSymbol, newAdminTokBal);
 
     // Update corresponding tx record to failed

@@ -1063,6 +1063,16 @@ interface ServerFuturesPosition {
   userAddress: string;
   txHash?: string;
   settlementNote?: string;
+  isDemo?: boolean;
+  accountType?: 'demo' | 'real';
+  fundingMode?: 'IDR' | 'ALL_NETWORKS' | 'USDT';
+  collateralNetworkId?: string;
+  isOnChain?: boolean;
+  explorerUrl?: string;
+  settlementType?: 'onchain' | 'internal';
+  onChainMarginAmount?: number;
+  onChainFeeAmount?: number;
+  treasuryAddress?: string;
 }
 
 let serverFuturesPositions: ServerFuturesPosition[] = [];
@@ -6842,6 +6852,15 @@ async function startServer() {
     );
     positionData.openFeeUsd = feeAmountUsd;
 
+    // Preserve explicit real on-chain settlement metadata
+    positionData.isOnChain = Boolean(positionData.isOnChain);
+    if (positionData.settlementType !== 'onchain' && positionData.settlementType !== 'internal') {
+      positionData.settlementType = positionData.isOnChain ? 'onchain' : 'internal';
+    }
+    if (positionData.explorerUrl && typeof positionData.explorerUrl !== 'string') {
+      delete positionData.explorerUrl;
+    }
+
     // Update server developer stats
     serverFuturesStats.totalVolumeUsd += positionData.notionalSizeUsd;
     serverFuturesStats.totalDevFeesUsd += feeAmountUsd;
@@ -6854,7 +6873,7 @@ async function startServer() {
       success: true,
       position: positionData,
       feeCollectedUsd: feeAmountUsd,
-      treasuryAddress: serverConfig.futuresConfig.feeRecipientAddress,
+      treasuryAddress: positionData.treasuryAddress || serverConfig.futuresConfig.feeRecipientAddress,
       stats: serverFuturesStats
     });
   });

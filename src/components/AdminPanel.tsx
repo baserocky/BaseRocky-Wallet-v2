@@ -10321,9 +10321,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                                 <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase whitespace-nowrap shrink-0 ${
                                   pos.isDemo
                                     ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
-                                    : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                                    : (pos.fundingMode === 'IDR' || (pos.collateralSymbol || (pos as any).collateralTokenSymbol || '').toUpperCase() === 'IDR')
+                                    ? 'bg-rose-500/15 text-rose-200 border border-rose-500/30'
+                                    : pos.isOnChain
+                                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                                    : 'bg-slate-700/30 text-slate-300 border border-slate-600'
                                 }`}>
-                                  {pos.isDemo ? 'DEMO' : 'ON-CHAIN'}
+                                  {pos.isDemo
+                                    ? 'DEMO'
+                                    : (pos.fundingMode === 'IDR' || (pos.collateralSymbol || (pos as any).collateralTokenSymbol || '').toUpperCase() === 'IDR')
+                                    ? 'IDR OFF-CHAIN'
+                                    : pos.isOnChain
+                                    ? `${String(pos.collateralNetworkId || 'BASE').replace('-mainnet', '').toUpperCase()} ON-CHAIN`
+                                    : 'INTERNAL'}
                                 </span>
                                 <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase whitespace-nowrap shrink-0 ${
                                   isPosOpen
@@ -10343,6 +10353,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                                 </span>
                                 {closedDateStr && (
                                   <span className="whitespace-nowrap text-slate-500">· Tutup: {closedDateStr}</span>
+                                )}
+                                {pos.isOnChain && pos.explorerUrl && (
+                                  <a
+                                    href={pos.explorerUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-[#00f0ff] hover:underline whitespace-nowrap"
+                                    title={pos.txHash || pos.explorerUrl}
+                                  >
+                                    <ExternalLink className="w-3 h-3 shrink-0" />
+                                    <span>TX On-Chain</span>
+                                  </a>
                                 )}
                               </div>
                             </div>
@@ -10373,7 +10395,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
                               <div className="flex items-center gap-1.5 shrink-0">
                                 <span className="text-slate-400">Jaminan:</span>
-                                <span className="text-white font-bold">{pos.collateralSymbol || 'USDT'}</span>
+                                <span className="text-white font-bold">
+                                  {pos.onChainMarginAmount
+                                    ? `${Number((pos.onChainMarginAmount + (pos.onChainFeeAmount || 0)).toFixed(6))} `
+                                    : ''}
+                                  {pos.collateralSymbol || (pos as any).collateralTokenSymbol || 'USDT'}
+                                </span>
                               </div>
                             </div>
 

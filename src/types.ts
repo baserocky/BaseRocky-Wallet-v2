@@ -271,6 +271,12 @@ export interface FuturesPosition {
     usdValue: number;
   }>;
   openMarginIdr?: number;
+  isOnChain?: boolean;
+  explorerUrl?: string;
+  settlementType?: 'onchain' | 'internal';
+  onChainMarginAmount?: number;
+  onChainFeeAmount?: number;
+  treasuryAddress?: string;
 }
 
 export interface FuturesOrder {

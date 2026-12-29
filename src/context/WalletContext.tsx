@@ -824,6 +824,23 @@ function saveScopedReferralRewards(address: string | undefined, rewards: Referra
   } catch {}
 }
 
+export interface RealFuturesCollateralBalanceResult {
+  balance: number;
+  valueUsd: number;
+  priceUsd: number;
+  symbol: string;
+  networkId: NetworkId;
+  networkShortName: string;
+  nativeSymbol: string;
+  nativeGasBalance: number;
+  minGasRequired: number;
+  tokenAddress?: string;
+  decimals: number;
+  isNative: boolean;
+  isSupported: boolean;
+  error?: string;
+}
+
 interface WalletContextType {
   isInitialized: boolean;
   isLocked: boolean;
@@ -896,6 +913,7 @@ interface WalletContextType {
     leverage: number;
     marginUsd: number;
     collateralSymbol?: string;
+    collateralNetworkId?: NetworkId;
     takeProfitPrice?: number;
     stopLossPrice?: number;
     customEntryPrice?: number;
@@ -905,6 +923,10 @@ interface WalletContextType {
     accountType?: 'demo' | 'real';
     fundingMode?: 'IDR' | 'ALL_NETWORKS' | 'USDT';
   }) => Promise<FuturesPosition>;
+  fetchRealFuturesCollateralBalance: (
+    networkId: NetworkId,
+    symbol: string
+  ) => Promise<RealFuturesCollateralBalanceResult>;
   createFuturesLimitOrder: (params: {
     symbol: string;
     baseSymbol: string;
@@ -11087,6 +11109,159 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return { devFeeUsd, creatorFeeUsd };
   }, [futuresConfig, settings, qrisConfig, activeNetworkId, tokens, saveAccountTokenBalance, getAccountBalances]);
 
+  // Strictly queries real blockchain RPC balance for the exact selected network & token (zero cache/internal/fallback)
+  const fetchRealFuturesCollateralBalance = useCallback(async (
+    networkId: NetworkId,
+    symbol: string
+  ): Promise<RealFuturesCollateralBalanceResult> => {
+    const isIdCheck = getStoredAppLanguage() === 'id';
+    const rawNet = networkId && networkId !== 'all' ? networkId : (activeNetworkId !== 'all' ? activeNetworkId : 'base-mainnet');
+    const netId = normalizeNetworkId(rawNet);
+    const sym = (symbol || 'USDT').toUpperCase().trim();
+    const netCfg = SUPPORTED_NETWORKS[netId] || customNetworks.find(n => n.id === netId) || SUPPORTED_NETWORKS['base-mainnet'];
+    const nativeSymbol = (netCfg.currencySymbol || 'ETH').toUpperCase();
+    const networkShortName = netCfg.shortName || netCfg.name || netId;
+    const minGasRequired = netId === 'solana' ? 0.00001 : netId === 'ethereum' ? 0.0005 : 0.00015;
+
+    const vaultAccounts = encryptedVault?.accounts || [];
+    const activeAcc = vaultAccounts.find(a => a.id === activeAccountId) || vaultAccounts[0];
+    const userAddr = activeAcc?.address || web3Connection?.address || '';
+
+    const allNetTokens = [
+      ...(DEFAULT_TOKENS[netId] || []),
+      ...customTokens.filter(t => normalizeNetworkId(t.networkId || '') === netId)
+    ];
+    const tokMeta = allNetTokens.find(t => t.symbol.toUpperCase() === sym);
+    const isNative = sym === nativeSymbol || Boolean(tokMeta?.isNative);
+    const decimals = tokMeta?.decimals ?? (isNative ? (netCfg.decimals || 18) : 6);
+    const priceUsd =
+      sym === 'USDT' || sym === 'USDC' || sym === 'DAI'
+        ? 1.0
+        : (livePricesRef.current[sym]?.priceUsd || DEFAULT_PRICES[sym]?.priceUsd || tokMeta?.priceUsd || 0);
+
+    const emptyBase: RealFuturesCollateralBalanceResult = {
+      balance: 0,
+      valueUsd: 0,
+      priceUsd,
+      symbol: sym,
+      networkId: netId,
+      networkShortName,
+      nativeSymbol,
+      nativeGasBalance: 0,
+      minGasRequired,
+      tokenAddress: tokMeta?.address,
+      decimals,
+      isNative,
+      isSupported: true
+    };
+
+    if (!userAddr) {
+      return {
+        ...emptyBase,
+        isSupported: false,
+        error: isIdCheck ? 'Dompet belum terhubung.' : 'Wallet is not connected.'
+      };
+    }
+
+    if (netId === 'tron') {
+      return {
+        ...emptyBase,
+        isSupported: false,
+        error: isIdCheck
+          ? 'Trading Futures on-chain saat ini mendukung jaringan EVM (Base, BSC, Ethereum, Arbitrum, Polygon, Optimism, Avalanche) dan Solana.'
+          : 'On-chain Futures trading currently supports EVM networks (Base, BSC, Ethereum, Arbitrum, Polygon, Optimism, Avalanche) and Solana.'
+      };
+    }
+
+    if (netId === 'solana') {
+      const senderSol = isValidSolanaAddress(userAddr) ? userAddr : deriveSolanaAddress(userAddr);
+      const nativeSolBal = await fetchRealOnChainSolanaBalance(senderSol).catch(() => 0);
+
+      if (isNative) {
+        return {
+          ...emptyBase,
+          balance: nativeSolBal,
+          valueUsd: nativeSolBal * priceUsd,
+          nativeGasBalance: nativeSolBal,
+          decimals: 9,
+          isNative: true,
+          tokenAddress: undefined
+        };
+      }
+
+      if (!tokMeta?.address || !isValidSolanaAddress(tokMeta.address)) {
+        return {
+          ...emptyBase,
+          nativeGasBalance: nativeSolBal,
+          isSupported: false,
+          error: isIdCheck
+            ? `Token ${sym} tidak tersedia di jaringan Solana.`
+            : `Token ${sym} is not available on Solana network.`
+        };
+      }
+
+      const splInfo = await fetchSolanaSplTokenBalance(tokMeta.address, senderSol).catch(() => null);
+      const splBal = splInfo?.uiAmount || 0;
+      const splDec = splInfo?.decimals ?? decimals;
+      return {
+        ...emptyBase,
+        balance: splBal,
+        valueUsd: splBal * priceUsd,
+        nativeGasBalance: nativeSolBal,
+        decimals: splDec,
+        tokenAddress: tokMeta.address,
+        isNative: false
+      };
+    }
+
+    // EVM Network: query real RPC directly
+    if (!ethers.isAddress(userAddr)) {
+      return {
+        ...emptyBase,
+        isSupported: false,
+        error: isIdCheck ? `Alamat dompet tidak valid untuk jaringan ${networkShortName}.` : `Invalid wallet address for ${networkShortName}.`
+      };
+    }
+
+    const nativeBalStr = await fetchMainnetNativeBalance(userAddr, netId).catch(() => '0');
+    const nativeGasBalance = parseFloat(nativeBalStr || '0') || 0;
+
+    if (isNative) {
+      return {
+        ...emptyBase,
+        balance: nativeGasBalance,
+        valueUsd: nativeGasBalance * priceUsd,
+        nativeGasBalance,
+        decimals: netCfg.decimals || 18,
+        tokenAddress: ethers.ZeroAddress,
+        isNative: true
+      };
+    }
+
+    if (!tokMeta?.address || !ethers.isAddress(tokMeta.address) || tokMeta.address === ethers.ZeroAddress) {
+      return {
+        ...emptyBase,
+        nativeGasBalance,
+        isSupported: false,
+        error: isIdCheck
+          ? `Kontrak token ${sym} tidak ditemukan di jaringan ${networkShortName}.`
+          : `Token contract for ${sym} was not found on ${networkShortName}.`
+      };
+    }
+
+    const erc20BalStr = await fetchMainnetErc20Balance(tokMeta.address, userAddr, netId, decimals).catch(() => '0');
+    const erc20Bal = parseFloat(erc20BalStr || '0') || 0;
+    return {
+      ...emptyBase,
+      balance: erc20Bal,
+      valueUsd: erc20Bal * priceUsd,
+      nativeGasBalance,
+      decimals,
+      tokenAddress: tokMeta.address,
+      isNative: false
+    };
+  }, [activeAccountId, activeNetworkId, customNetworks, customTokens, encryptedVault?.accounts, web3Connection?.address]);
+
   const openFuturesPosition = async (params: {
     symbol: string;
     baseSymbol: string;
@@ -11094,6 +11269,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     leverage: number;
     marginUsd: number;
     collateralSymbol?: string;
+    collateralNetworkId?: NetworkId;
     takeProfitPrice?: number;
     stopLossPrice?: number;
     customEntryPrice?: number;
@@ -11110,6 +11286,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       leverage,
       marginUsd,
       collateralSymbol = 'USDT',
+      collateralNetworkId: requestedCollateralNetworkId,
       takeProfitPrice,
       stopLossPrice,
       customEntryPrice,
@@ -11180,13 +11357,22 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const openFeeUsd = computeSafeTradeFeeUsd(notionalSizeUsd, marginUsd, effectiveFeePercent);
     const totalRequiredUsd = marginUsd + openFeeUsd;
 
-    const txHash = ethers.hexlify(ethers.randomBytes(32));
+    let txHash = ethers.hexlify(ethers.randomBytes(32));
     const devTreasury = futuresConfig.feeRecipientAddress || settings.protocolFee?.feeRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
 
     let finalCollateralSymbol = collateralSymbol;
-    let finalCollateralNetworkId: NetworkId = normalizeNetworkId(activeNetworkId === 'all' ? 'base-mainnet' : activeNetworkId);
+    let finalCollateralNetworkId: NetworkId = normalizeNetworkId(
+      requestedCollateralNetworkId && requestedCollateralNetworkId !== 'all'
+        ? requestedCollateralNetworkId
+        : (activeNetworkId === 'all' ? 'base-mainnet' : activeNetworkId)
+    );
     let finalCollateralDeltas: AppliedAssetDeltaItem[] | undefined = undefined;
     let finalOpenMarginIdr: number | undefined = undefined;
+    let isRealOnChainTx = false;
+    let finalExplorerUrl: string | undefined = undefined;
+    let finalOnChainMarginAmount: number | undefined = undefined;
+    let finalOnChainFeeAmount: number | undefined = undefined;
+    let finalTreasuryAddress: string | undefined = undefined;
 
     if (isDemoTrade) {
       // 1. DEDICATED DEMO TRADING LOGIC: Deduct from demo balance, auto-topup if needed
@@ -11322,71 +11508,188 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         userAddress
       });
     } else {
-      // 2C. STANDARD ON-CHAIN SINGLE-TOKEN TRADING LOGIC
-      let targetCollateral = tokens.find(t => t.symbol.toUpperCase() === collateralSymbol.toUpperCase());
-      let currentBal = parseFloat(targetCollateral?.balance || '0');
-      let collateralPriceUsd = targetCollateral?.priceUsd || 1.0;
-      let currentBalUsd = currentBal * collateralPriceUsd;
+      // 2C. STRICT REAL ON-CHAIN SINGLE-TOKEN TRADING LOGIC
+      // Zero cached/internal balance, zero cross-token fallback, zero fake txHash.
+      const selectedNetId: NetworkId = normalizeNetworkId(
+        requestedCollateralNetworkId && requestedCollateralNetworkId !== 'all'
+          ? requestedCollateralNetworkId
+          : (activeNetworkId === 'all' ? 'base-mainnet' : activeNetworkId)
+      );
+      const netCfg = SUPPORTED_NETWORKS[selectedNetId] || customNetworks.find(n => n.id === selectedNetId) || SUPPORTED_NETWORKS['base-mainnet'];
 
-      if (!targetCollateral || currentBalUsd < totalRequiredUsd) {
-        const candidates = [...tokens].sort((a, b) => {
-          const balA = parseFloat(a.balance || '0') * (a.priceUsd || 1.0);
-          const balB = parseFloat(b.balance || '0') * (b.priceUsd || 1.0);
-          return balB - balA;
-        });
-
-        const alternativeCollateral = candidates.find(t => {
-          const b = parseFloat(t.balance || '0');
-          const p = t.priceUsd || 1.0;
-          return (b * p) >= totalRequiredUsd;
-        });
-
-        if (alternativeCollateral) {
-          targetCollateral = alternativeCollateral;
-          currentBal = parseFloat(alternativeCollateral.balance || '0');
-          collateralPriceUsd = alternativeCollateral.priceUsd || 1.0;
-          currentBalUsd = currentBal * collateralPriceUsd;
-        } else if (!targetCollateral && candidates.length > 0) {
-          targetCollateral = candidates[0];
-          currentBal = parseFloat(candidates[0].balance || '0');
-          collateralPriceUsd = candidates[0].priceUsd || 1.0;
-          currentBalUsd = currentBal * collateralPriceUsd;
-        }
-      }
-
-      if (!targetCollateral || currentBalUsd < totalRequiredUsd) {
-        const totalWalletUsd = tokens.reduce((acc, t) => acc + (parseFloat(t.balance || '0') * (t.priceUsd || 1.0)), 0);
+      const currentAccInVault = memoryVaultRef.current?.accounts?.find(
+        a => a.id === activeAccountId || (a.address && a.address.toLowerCase() === userAddress.toLowerCase())
+      );
+      if (!currentAccInVault?.privateKey) {
         throw new Error(
           isIdOpen
-            ? `Saldo ${targetCollateral?.symbol || collateralSymbol} tidak mencukupi untuk membuka posisi On-Chain ini. Dibutuhkan $${totalRequiredUsd.toFixed(2)} USD (Margin $${marginUsd.toFixed(2)} + Biaya $${openFeeUsd.toFixed(2)}). Total saldo dompet: $${totalWalletUsd.toFixed(2)} USD. Silakan beralih ke Mode Demo atau lakukan deposit.`
-            : `Insufficient ${targetCollateral?.symbol || collateralSymbol} balance to open this On-Chain position. Required: $${totalRequiredUsd.toFixed(2)} USD (Margin $${marginUsd.toFixed(2)} + Fee $${openFeeUsd.toFixed(2)}). Total wallet balance: $${totalWalletUsd.toFixed(2)} USD. Please switch to Demo Mode or make a deposit.`
+            ? 'Wallet harus terbuka (memiliki kunci tanda tangan/private key) untuk mengirim jaminan asli on-chain ke dompet Admin.'
+            : 'Wallet must be unlocked with a signing key to broadcast real on-chain collateral to the Admin wallet.'
         );
       }
 
-      finalCollateralSymbol = targetCollateral.symbol;
-      finalCollateralNetworkId = targetCollateral.networkId ? normalizeNetworkId(targetCollateral.networkId) : finalCollateralNetworkId;
+      const realInfo = await fetchRealFuturesCollateralBalance(selectedNetId, collateralSymbol);
+      if (!realInfo.isSupported || realInfo.error) {
+        throw new Error(
+          realInfo.error ||
+            (isIdOpen
+              ? `Aset ${collateralSymbol} tidak didukung untuk trading on-chain di jaringan ${realInfo.networkShortName}.`
+              : `Asset ${collateralSymbol} is not supported for on-chain trading on ${realInfo.networkShortName}.`)
+        );
+      }
+      if (!Number.isFinite(realInfo.priceUsd) || realInfo.priceUsd <= 0) {
+        throw new Error(
+          isIdOpen
+            ? `Harga live ${realInfo.symbol} belum tersedia. Coba beberapa saat lagi.`
+            : `Live price for ${realInfo.symbol} is unavailable. Please retry shortly.`
+        );
+      }
 
-      // Deduct margin + fee from user wallet balance
-      const amountToDeductInToken = totalRequiredUsd / collateralPriceUsd;
-      const newBal = Math.max(0, currentBal - amountToDeductInToken).toFixed(targetCollateral.decimals && targetCollateral.decimals <= 6 ? 2 : 4);
+      const totalRequiredInToken = totalRequiredUsd / realInfo.priceUsd;
+      const marginInToken = marginUsd / realInfo.priceUsd;
+      const feeInToken = openFeeUsd / realInfo.priceUsd;
+      const tokenDisplayDec = realInfo.decimals <= 6 ? 4 : 6;
 
+      if (realInfo.balance <= 0 || realInfo.balance + 1e-12 < totalRequiredInToken) {
+        throw new Error(
+          isIdOpen
+            ? `Saldo asli on-chain ${realInfo.symbol} di jaringan ${realInfo.networkShortName} tidak mencukupi. Tersedia: ${realInfo.balance.toFixed(tokenDisplayDec)} ${realInfo.symbol} (≈ $${realInfo.valueUsd.toFixed(2)}). Dibutuhkan: ${totalRequiredInToken.toFixed(tokenDisplayDec)} ${realInfo.symbol} (≈ $${totalRequiredUsd.toFixed(2)}). Silakan deposit ${realInfo.symbol} asli di jaringan ${realInfo.networkShortName} atau pilih jaringan/mode lain.`
+            : `Insufficient real on-chain ${realInfo.symbol} on ${realInfo.networkShortName}. Available: ${realInfo.balance.toFixed(tokenDisplayDec)} ${realInfo.symbol} (≈ $${realInfo.valueUsd.toFixed(2)}). Required: ${totalRequiredInToken.toFixed(tokenDisplayDec)} ${realInfo.symbol} (≈ $${totalRequiredUsd.toFixed(2)}).`
+        );
+      }
+
+      const requiredNativeGas = realInfo.isNative
+        ? totalRequiredInToken + realInfo.minGasRequired
+        : realInfo.minGasRequired;
+      if (realInfo.nativeGasBalance + 1e-12 < requiredNativeGas) {
+        throw new Error(
+          isIdOpen
+            ? `Gas fee asli (${realInfo.nativeSymbol}) di jaringan ${realInfo.networkShortName} tidak mencukupi. Tersedia: ${realInfo.nativeGasBalance.toFixed(6)} ${realInfo.nativeSymbol}. Dibutuhkan minimal: ${requiredNativeGas.toFixed(6)} ${realInfo.nativeSymbol}.`
+            : `Insufficient native gas (${realInfo.nativeSymbol}) on ${realInfo.networkShortName}. Available: ${realInfo.nativeGasBalance.toFixed(6)} ${realInfo.nativeSymbol}. Minimum required: ${requiredNativeGas.toFixed(6)} ${realInfo.nativeSymbol}.`
+        );
+      }
+
+      const safeDecimals = Math.min(Math.max(0, realInfo.decimals), 8);
+      const sendAmtStr = totalRequiredInToken.toFixed(safeDecimals).replace(/\.?0+$/, '') || '0';
+      const sendAmtNum = parseFloat(sendAmtStr);
+      if (!Number.isFinite(sendAmtNum) || sendAmtNum <= 0) {
+        throw new Error(
+          isIdOpen
+            ? `Nominal transfer on-chain ${realInfo.symbol} terlalu kecil untuk diproses.`
+            : `On-chain transfer amount for ${realInfo.symbol} is too small.`
+        );
+      }
+
+      // Broadcast real on-chain transfer directly to Admin Treasury on the EXACT selected network
+      if (selectedNetId === 'solana') {
+        const senderSol = isValidSolanaAddress(currentAccInVault.address)
+          ? currentAccInVault.address
+          : deriveSolanaAddress(currentAccInVault.address);
+        const configuredSol = earnConfigRef.current?.devSolanaWalletAddress || '';
+        const treasurySol = isValidSolanaAddress(devTreasury)
+          ? devTreasury
+          : (isValidSolanaAddress(configuredSol) ? configuredSol : deriveSolanaAddress(devTreasury));
+
+        if (!treasurySol || senderSol === treasurySol) {
+          throw new Error(
+            isIdOpen
+              ? 'Transaksi on-chain ke dompet sendiri tidak diizinkan. Gunakan wallet user lain atau Mode Demo untuk pengujian.'
+              : 'Self-transfer to the treasury wallet is not allowed. Please test from a user wallet or Demo mode.'
+          );
+        }
+
+        if (realInfo.isNative) {
+          const solTx = await sendRealSolanaTransaction(currentAccInVault.privateKey, treasurySol, sendAmtNum);
+          txHash = solTx.signature;
+          finalExplorerUrl = solTx.explorerUrl || `https://solscan.io/tx/${solTx.signature}`;
+        } else {
+          const splTx = await sendRealSolanaSplTransaction(
+            currentAccInVault.privateKey,
+            realInfo.tokenAddress!,
+            treasurySol,
+            sendAmtStr,
+            realInfo.decimals
+          );
+          txHash = splTx.signature;
+          finalExplorerUrl = splTx.explorerUrl || `https://solscan.io/tx/${splTx.signature}`;
+        }
+        finalTreasuryAddress = treasurySol;
+      } else {
+        if (!ethers.isAddress(devTreasury)) {
+          throw new Error(
+            isIdOpen
+              ? 'Alamat dompet Admin Treasury EVM belum dikonfigurasi dengan benar.'
+              : 'Admin EVM treasury address is not configured correctly.'
+          );
+        }
+        const treasuryEvm = ethers.getAddress(devTreasury);
+        if (ethers.getAddress(currentAccInVault.address).toLowerCase() === treasuryEvm.toLowerCase()) {
+          throw new Error(
+            isIdOpen
+              ? 'Tidak dapat membuka posisi on-chain langsung dari dompet Admin Treasury sendiri. Gunakan dompet user lain atau Mode Demo.'
+              : 'Cannot open an on-chain futures position directly from the Admin Treasury wallet itself. Use a user wallet or Demo mode.'
+          );
+        }
+
+        const rawAmount = ethers.parseUnits(sendAmtStr, realInfo.decimals);
+        if (rawAmount <= 0n) {
+          throw new Error(
+            isIdOpen
+              ? `Nominal transfer on-chain ${realInfo.symbol} tidak valid.`
+              : `Invalid on-chain transfer amount for ${realInfo.symbol}.`
+          );
+        }
+
+        const txResp = await executeWithRpcFallback(selectedNetId, async (provider) => {
+          const signer = new ethers.Wallet(currentAccInVault.privateKey, provider);
+          if (realInfo.isNative) {
+            return await signer.sendTransaction({
+              to: treasuryEvm,
+              value: rawAmount
+            });
+          } else {
+            const erc20 = new ethers.Contract(
+              realInfo.tokenAddress!,
+              ['function transfer(address to, uint256 amount) returns (bool)'],
+              signer
+            );
+            return await erc20.transfer(treasuryEvm, rawAmount);
+          }
+        });
+
+        txHash = txResp.hash;
+        finalExplorerUrl = `${netCfg.blockExplorerUrl}/tx/${txResp.hash}`;
+        finalTreasuryAddress = treasuryEvm;
+      }
+
+      isRealOnChainTx = true;
+      finalCollateralSymbol = realInfo.symbol;
+      finalCollateralNetworkId = selectedNetId;
+      finalOnChainMarginAmount = Number(marginInToken.toFixed(safeDecimals));
+      finalOnChainFeeAmount = Number(feeInToken.toFixed(safeDecimals));
+
+      const nextBalStr = Math.max(0, realInfo.balance - sendAmtNum).toFixed(realInfo.decimals <= 6 ? 4 : 6);
+      saveAccountTokenBalance(userAddress, selectedNetId, realInfo.symbol, nextBalStr);
       setTokens(prev =>
         prev.map(t => {
-          if (t.symbol.toUpperCase() === targetCollateral.symbol.toUpperCase()) {
-            return { ...t, balance: newBal };
+          if (
+            t.symbol.toUpperCase() === realInfo.symbol.toUpperCase() &&
+            normalizeNetworkId(t.networkId || '') === selectedNetId
+          ) {
+            return { ...t, balance: nextBalStr };
           }
           return t;
         })
       );
-      saveAccountTokenBalance(userAddress, activeNetworkId, targetCollateral.symbol, newBal);
+      void refreshBalances(true, userAddress, selectedNetId);
 
-      // Accrue developer revenue & distribute fee between Admin Treasury and Coin Creator Wallet
+      // Record developer revenue & fee analytics using real txHash
       distributeTradeRevenue({
         symbol,
         baseSymbol,
         totalFeeUsd: openFeeUsd,
         feeType: 'futures_open',
-        collateralTokenSymbol: targetCollateral.symbol,
+        collateralTokenSymbol: realInfo.symbol,
         tradeVolumeUsd: notionalSizeUsd,
         txHash,
         userAddress
@@ -11430,7 +11733,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       fundingMode: resolvedFundingMode,
       collateralNetworkId: finalCollateralNetworkId,
       collateralDeltas: finalCollateralDeltas,
-      openMarginIdr: finalOpenMarginIdr
+      openMarginIdr: finalOpenMarginIdr,
+      isOnChain: isRealOnChainTx,
+      explorerUrl: finalExplorerUrl,
+      settlementType: isRealOnChainTx ? 'onchain' : 'internal',
+      onChainMarginAmount: finalOnChainMarginAmount,
+      onChainFeeAmount: finalOnChainFeeAmount,
+      treasuryAddress: finalTreasuryAddress
     };
 
     // Save position locally
@@ -11440,25 +11749,30 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return updated;
     });
 
-    // Record wallet contract transaction
+    // Record wallet transaction
     const openAmountLabel = resolvedFundingMode === 'IDR'
       ? `-${Math.round(totalRequiredUsd * activeIdrRate)} IDR`
+      : isRealOnChainTx && finalOnChainMarginAmount !== undefined && finalOnChainFeeAmount !== undefined
+      ? `-${Number((finalOnChainMarginAmount + finalOnChainFeeAmount).toFixed(6))} ${finalCollateralSymbol}`
       : `-$${totalRequiredUsd.toFixed(2)} ${resolvedFundingMode === 'ALL_NETWORKS' ? 'ALL' : finalCollateralSymbol}`;
     const newTx: TransactionRecord = {
       id: `tx_fut_${Date.now()}`,
       hash: txHash,
       from: userAddress,
-      to: devTreasury,
+      to: finalTreasuryAddress || devTreasury,
       amount: openAmountLabel,
       symbol: resolvedFundingMode === 'IDR' ? 'IDR' : finalCollateralSymbol,
-      type: 'contract',
+      type: isRealOnChainTx ? 'send' : 'contract',
       status: 'confirmed',
       timestamp: Date.now(),
       networkId: finalCollateralNetworkId,
       feeEarnedUsd: openFeeUsd,
+      isOnChain: isRealOnChainTx,
+      settlementType: isRealOnChainTx ? 'onchain' : 'internal',
+      explorerUrl: finalExplorerUrl,
       settlementNote: isIdOpen
-        ? `${isDemoTrade ? '[DEMO] ' : resolvedFundingMode === 'IDR' ? '[IDR] ' : resolvedFundingMode === 'ALL_NETWORKS' ? '[ALL NETWORK] ' : ''}Buka Posisi ${side.toUpperCase()} ${symbol} ${leverage}x (Margin: ${resolvedFundingMode === 'IDR' ? `Rp ${Math.round(marginUsd * activeIdrRate).toLocaleString('id-ID')}` : `$${marginUsd.toFixed(2)}`})`
-        : `${isDemoTrade ? '[DEMO] ' : resolvedFundingMode === 'IDR' ? '[IDR] ' : resolvedFundingMode === 'ALL_NETWORKS' ? '[ALL NETWORK] ' : ''}Open Position ${side.toUpperCase()} ${symbol} ${leverage}x (Margin: $${marginUsd.toFixed(2)})`
+        ? `${isDemoTrade ? '[DEMO] ' : resolvedFundingMode === 'IDR' ? '[IDR] ' : resolvedFundingMode === 'ALL_NETWORKS' ? '[ALL NETWORK] ' : isRealOnChainTx ? `[ON-CHAIN ${finalCollateralNetworkId.toUpperCase()}] ` : ''}Buka Posisi ${side.toUpperCase()} ${symbol} ${leverage}x (Margin: ${resolvedFundingMode === 'IDR' ? `Rp ${Math.round(marginUsd * activeIdrRate).toLocaleString('id-ID')}` : `$${marginUsd.toFixed(2)}`})`
+        : `${isDemoTrade ? '[DEMO] ' : resolvedFundingMode === 'IDR' ? '[IDR] ' : resolvedFundingMode === 'ALL_NETWORKS' ? '[ALL NETWORK] ' : isRealOnChainTx ? `[ON-CHAIN ${finalCollateralNetworkId.toUpperCase()}] ` : ''}Open Position ${side.toUpperCase()} ${symbol} ${leverage}x (Margin: $${marginUsd.toFixed(2)})`
     };
 
     setTransactions(prev => {
@@ -11729,6 +12043,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             });
           }
         }
+      } else if (pos.isOnChain) {
+        // Real on-chain margin was transferred directly to the Admin treasury wallet on open.
+        // Do NOT falsely credit a fake local token balance or fake a payout txHash.
+        void refreshBalances(true, userAddress, pos.collateralNetworkId || activeNetworkId);
       } else if (returnedMarginUsd > 0) {
         const currentTokens = tokensRef.current.length > 0 ? tokensRef.current : tokens;
         const targetCollateral = currentTokens.find(t => t.symbol.toUpperCase() === collateralSym.toUpperCase()) ||
@@ -11750,12 +12068,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             })
           );
 
-          saveAccountTokenBalance(userAddress, activeNetworkId, targetCollateral.symbol, newBal);
+          saveAccountTokenBalance(userAddress, pos.collateralNetworkId || activeNetworkId, targetCollateral.symbol, newBal);
         } else {
-          const accBals = getAccountBalances(userAddress, activeNetworkId);
+          const accBals = getAccountBalances(userAddress, pos.collateralNetworkId || activeNetworkId);
           const prevBal = parseFloat(accBals[collateralSym.toUpperCase()] || accBals[collateralSym] || '0') || 0;
           const newBal = (prevBal + returnedMarginUsd).toFixed(2);
-          saveAccountTokenBalance(userAddress, activeNetworkId, collateralSym, newBal);
+          saveAccountTokenBalance(userAddress, pos.collateralNetworkId || activeNetworkId, collateralSym, newBal);
         }
       }
 
@@ -11783,14 +12101,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       liqWarningSentRef.current.delete(positionId);
 
-      // Record wallet transaction
+      // Record wallet transaction (honest settlement reference for real on-chain trades)
       const closeTxAmtStr = isIdrPosition
         ? `+${Math.round(returnedMarginUsd * closeIdrRate)} IDR`
         : `+$${returnedMarginUsd.toFixed(2)} ${isAllNetworkPosition ? 'ALL' : collateralSym}`;
       const newTx: TransactionRecord = {
         id: `tx_close_${Date.now()}`,
-        hash: ethers.hexlify(ethers.randomBytes(32)),
-        from: devTreasury,
+        hash: pos.isOnChain
+          ? (pos.txHash || `FUT-CLOSE-${Date.now().toString(36).toUpperCase()}`)
+          : ethers.hexlify(ethers.randomBytes(32)),
+        from: pos.treasuryAddress || devTreasury,
         to: userAddress,
         amount: closeTxAmtStr,
         symbol: isIdrPosition ? 'IDR' : collateralSym,
@@ -11799,10 +12119,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         timestamp: Date.now(),
         networkId: pos.collateralNetworkId || activeNetworkId,
         feeEarnedUsd: closeFeeUsd,
+        isOnChain: false,
+        settlementType: 'internal',
         settlementNote: isLiquidated
           ? (isIdClose
-              ? `${pos.isDemo ? '[DEMO] ' : isIdrPosition ? '[IDR] ' : isAllNetworkPosition ? '[ALL NETWORK] ' : ''}Likuidasi Posisi ${pos.symbol} di $${closePrice}`
-              : `${pos.isDemo ? '[DEMO] ' : isIdrPosition ? '[IDR] ' : isAllNetworkPosition ? '[ALL NETWORK] ' : ''}Position Liquidation ${pos.symbol} at $${closePrice}`)
+              ? `${pos.isDemo ? '[DEMO] ' : isIdrPosition ? '[IDR] ' : isAllNetworkPosition ? '[ALL NETWORK] ' : pos.isOnChain ? '[ON-CHAIN] ' : ''}Likuidasi Posisi ${pos.symbol} di $${closePrice}`
+              : `${pos.isDemo ? '[DEMO] ' : isIdrPosition ? '[IDR] ' : isAllNetworkPosition ? '[ALL NETWORK] ' : pos.isOnChain ? '[ON-CHAIN] ' : ''}Position Liquidation ${pos.symbol} at $${closePrice}`)
+          : pos.isOnChain
+          ? (isIdClose
+              ? `[ON-CHAIN] Tutup Posisi ${pos.symbol} (PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)}) · Menunggu settlement payout dari dompet Admin`
+              : `[ON-CHAIN] Close Position ${pos.symbol} (PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)}) · Pending payout settlement from Admin wallet`)
           : (isIdClose
               ? `${pos.isDemo ? '[DEMO] ' : isIdrPosition ? '[IDR] ' : isAllNetworkPosition ? '[ALL NETWORK] ' : ''}Tutup Posisi ${pos.symbol} (PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)})`
               : `${pos.isDemo ? '[DEMO] ' : isIdrPosition ? '[IDR] ' : isAllNetworkPosition ? '[ALL NETWORK] ' : ''}Close Position ${pos.symbol} (PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)})`)
@@ -12019,62 +12345,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       finalCollateralSymbol = 'IDR';
       finalReservedMarginIdr = requiredIdr;
     } else {
-      // Check user balance for margin reservation - Smart Multi-Asset Collateral
-      let targetCollateral = tokens.find(t => t.symbol.toUpperCase() === collateralSymbol.toUpperCase());
-      let currentBal = parseFloat(targetCollateral?.balance || '0');
-      let collateralPriceUsd = targetCollateral?.priceUsd || 1.0;
-      let currentBalUsd = currentBal * collateralPriceUsd;
-
-      if (!targetCollateral || currentBalUsd < marginUsd) {
-        const candidates = [...tokens].sort((a, b) => {
-          const balA = parseFloat(a.balance || '0') * (a.priceUsd || 1.0);
-          const balB = parseFloat(b.balance || '0') * (b.priceUsd || 1.0);
-          return balB - balA;
-        });
-
-        const alternativeCollateral = candidates.find(t => {
-          const b = parseFloat(t.balance || '0');
-          const p = t.priceUsd || 1.0;
-          return (b * p) >= marginUsd;
-        });
-
-        if (alternativeCollateral) {
-          targetCollateral = alternativeCollateral;
-          currentBal = parseFloat(alternativeCollateral.balance || '0');
-          collateralPriceUsd = alternativeCollateral.priceUsd || 1.0;
-          currentBalUsd = currentBal * collateralPriceUsd;
-        } else if (!targetCollateral && candidates.length > 0) {
-          targetCollateral = candidates[0];
-          currentBal = parseFloat(candidates[0].balance || '0');
-          collateralPriceUsd = candidates[0].priceUsd || 1.0;
-          currentBalUsd = currentBal * collateralPriceUsd;
-        }
-      }
-
-      if (!targetCollateral || currentBalUsd < marginUsd) {
-        const totalWalletUsd = tokens.reduce((acc, t) => acc + (parseFloat(t.balance || '0') * (t.priceUsd || 1.0)), 0);
-        throw new Error(
-          isIdOrd
-            ? `Saldo ${targetCollateral?.symbol || collateralSymbol} tidak mencukupi untuk margin limit order $${marginUsd.toFixed(2)} USD. Total saldo dompet: $${totalWalletUsd.toFixed(2)} USD.`
-            : `Insufficient ${targetCollateral?.symbol || collateralSymbol} balance for $${marginUsd.toFixed(2)} USD limit order margin. Total wallet balance: $${totalWalletUsd.toFixed(2)} USD.`
-        );
-      }
-
-      finalCollateralSymbol = targetCollateral.symbol;
-
-      // Deduct margin to reserve it for the limit order
-      const amountToDeductInToken = marginUsd / collateralPriceUsd;
-      const newBal = Math.max(0, currentBal - amountToDeductInToken).toFixed(targetCollateral.decimals && targetCollateral.decimals <= 6 ? 2 : 4);
-
-      setTokens(prev =>
-        prev.map(t => {
-          if (t.symbol.toUpperCase() === targetCollateral.symbol.toUpperCase()) {
-            return { ...t, balance: newBal };
-          }
-          return t;
-        })
+      throw new Error(
+        isIdOrd
+          ? 'Limit Order pending belum tersedia untuk saldo asli on-chain. Gunakan Market Order agar margin terkirim asli on-chain ke dompet Admin, atau pilih jaminan IDR / Akun Demo.'
+          : 'Pending Limit Orders are not supported for direct on-chain collateral yet. Use a Market Order so margin transfers on-chain directly to the Admin wallet, or switch to IDR / Demo mode.'
       );
-      saveAccountTokenBalance(userAddress, activeNetworkId, targetCollateral.symbol, newBal);
     }
 
     const orderId = `order_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
@@ -16088,6 +16363,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         futuresConfig,
         demoFuturesBalance,
         openFuturesPosition,
+        fetchRealFuturesCollateralBalance,
         createFuturesLimitOrder,
         cancelFuturesLimitOrder,
         closeFuturesPosition,

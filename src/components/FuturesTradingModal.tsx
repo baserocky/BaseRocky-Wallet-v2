@@ -45,7 +45,8 @@ import {
   useWallet,
   calculateSafeLiquidationPrice,
   clampFuturesTradingFeePercent,
-  computeSafeTradeFeeUsd
+  computeSafeTradeFeeUsd,
+  RealFuturesCollateralBalanceResult
 } from '../context/WalletContext';
 import { DEFAULT_PRICES, FUTURES_PAIRS_CATALOG, LivePriceData, isTokenPriceLocked, fetchLiveCryptoPrices, upsertRealTimeDexQuote } from '../services/liveMarket';
 import { findDexPair, getPinnedDexPair } from '../services/dexTradesService';
@@ -63,7 +64,7 @@ import { CryptoIcon } from './CryptoIcon';
 import { getAllFuturesPairs, syncFuturesPairsWithServer } from '../services/tradingBotService';
 import { AddFuturesPairModal } from './AddFuturesPairModal';
 import { TradingBotModal } from './TradingBotModal';
-import { FuturesMarketPair, FuturesPosition, Language } from '../types';
+import { FuturesMarketPair, FuturesPosition, Language, NetworkId } from '../types';
 import { getStoredAppLanguage, LANGUAGE_CHANGED_EVENT } from '../services/i18n';
 import { SmartAiTpSlModal } from './SmartAiTpSlModal';
 import { TOKEN_METADATA_CATALOG } from '../services/tokenMetadata';
@@ -284,6 +285,17 @@ const COIN_ABOUT_DATA: Record<string, {
   }
 };
 
+const FUTURES_ONCHAIN_NETWORKS: Array<{ id: NetworkId; label: string; nativeSym: string; chips: string[] }> = [
+  { id: 'base-mainnet', label: 'Base', nativeSym: 'ETH', chips: ['USDT', 'USDC', 'ETH'] },
+  { id: 'bsc', label: 'BSC', nativeSym: 'BNB', chips: ['USDT', 'BNB'] },
+  { id: 'ethereum', label: 'ETH', nativeSym: 'ETH', chips: ['USDT', 'USDC', 'ETH'] },
+  { id: 'arbitrum', label: 'ARB', nativeSym: 'ETH', chips: ['USDT', 'ETH'] },
+  { id: 'polygon', label: 'POL', nativeSym: 'POL', chips: ['USDT', 'POL'] },
+  { id: 'optimism', label: 'OP', nativeSym: 'ETH', chips: ['USDT', 'ETH'] },
+  { id: 'avalanche', label: 'AVAX', nativeSym: 'AVAX', chips: ['USDT', 'AVAX'] },
+  { id: 'solana', label: 'SOL', nativeSym: 'SOL', chips: ['USDT', 'USDC', 'SOL'] }
+];
+
 export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   isOpen,
   onClose,
@@ -293,10 +305,12 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     livePrices,
     tokens,
     activeAccount,
+    activeNetworkId,
     futuresPositions,
     futuresOrders,
     futuresConfig,
     openFuturesPosition,
+    fetchRealFuturesCollateralBalance,
     createFuturesLimitOrder,
     cancelFuturesLimitOrder,
     closeFuturesPosition,
@@ -434,10 +448,14 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   const [amountUnit, setAmountUnit] = useState<'BASE' | 'USDT'>('USDT');
   const [amountInput, setAmountInput] = useState<string>('');
   const [sliderPercentage, setSliderPercentage] = useState<number>(0);
-  const [collateralTokenSymbol, setCollateralTokenSymbol] = useState<string>(() => {
-    // Pick the first token with balance > 0, preferably USDT or USDC, otherwise 'USDT'
-    return 'USDT';
+  const [collateralTokenSymbol, setCollateralTokenSymbol] = useState<string>('USDT');
+  const [collateralNetworkId, setCollateralNetworkId] = useState<NetworkId>(() => {
+    const matched = FUTURES_ONCHAIN_NETWORKS.find(n => n.id === activeNetworkId);
+    return matched ? matched.id : 'base-mainnet';
   });
+  const [onChainCollateralInfo, setOnChainCollateralInfo] = useState<RealFuturesCollateralBalanceResult | null>(null);
+  const [isCheckingOnChainBal, setIsCheckingOnChainBal] = useState<boolean>(false);
+  const [onChainRefreshNonce, setOnChainRefreshNonce] = useState<number>(0);
 
   // Order Book Precision / Tick Grouping Multiplier (1x, 5x, 10x token-aware step)
   const [orderBookTickMultiplier, setOrderBookTickMultiplier] = useState<number>(1);
@@ -1125,22 +1143,86 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
   const isUsingIdrCollateral = tradingAccountMode === 'real' && collateralTokenSymbol.toUpperCase() === 'IDR';
 
-  // Available collateral tokens in wallet
-  const selectedCollateral = useMemo(() => {
-    // Never override explicit Off-Chain IDR selection
-    if (collateralTokenSymbol.toUpperCase() === 'IDR') return undefined;
-    // If explicitly chosen token has positive balance, keep it
-    const explicit = tokens.find(t => t.symbol.toUpperCase() === collateralTokenSymbol.toUpperCase());
-    if (explicit && parseFloat(explicit.balance || '0') > 0) return explicit;
-    // Otherwise automatically prefer USDT, USDC, or any funded token
-    const usdt = tokens.find(t => t.symbol.toUpperCase() === 'USDT' && parseFloat(t.balance || '0') > 0);
-    if (usdt) return usdt;
-    const usdc = tokens.find(t => t.symbol.toUpperCase() === 'USDC' && parseFloat(t.balance || '0') > 0);
-    if (usdc) return usdc;
-    const anyFunded = tokens.find(t => t.symbol.toUpperCase() !== 'IDR' && parseFloat(t.balance || '0') > 0);
-    if (anyFunded) return anyFunded;
-    return explicit || tokens.find(t => t.symbol.toUpperCase() !== 'IDR') || tokens[0];
-  }, [tokens, collateralTokenSymbol]);
+  const activeOnChainNetworkMeta = useMemo(() => {
+    return FUTURES_ONCHAIN_NETWORKS.find(n => n.id === collateralNetworkId) || FUTURES_ONCHAIN_NETWORKS[0];
+  }, [collateralNetworkId]);
+
+  // Keep selected collateral chip valid for the chosen network when not using IDR
+  useEffect(() => {
+    if (collateralTokenSymbol.toUpperCase() === 'IDR') return;
+    if (!activeOnChainNetworkMeta.chips.includes(collateralTokenSymbol.toUpperCase())) {
+      setCollateralTokenSymbol('USDT');
+    }
+  }, [activeOnChainNetworkMeta, collateralTokenSymbol]);
+
+  // Sync network selector when modal opens if active wallet network is supported
+  useEffect(() => {
+    if (!isOpen) return;
+    const matched = FUTURES_ONCHAIN_NETWORKS.find(n => n.id === activeNetworkId);
+    if (matched) {
+      setCollateralNetworkId(matched.id);
+    }
+  }, [isOpen, activeNetworkId]);
+
+  // Strictly fetch REAL on-chain RPC balance for the selected network + collateral token
+  useEffect(() => {
+    if (!isOpen || tradingAccountMode !== 'real' || isUsingIdrCollateral || !activeAccount?.address) {
+      return;
+    }
+    let cancelled = false;
+    setIsCheckingOnChainBal(true);
+    fetchRealFuturesCollateralBalance(collateralNetworkId, collateralTokenSymbol)
+      .then(res => {
+        if (!cancelled) {
+          setOnChainCollateralInfo(res);
+        }
+      })
+      .catch(err => {
+        if (!cancelled) {
+          setOnChainCollateralInfo({
+            balance: 0,
+            valueUsd: 0,
+            priceUsd: 0,
+            symbol: collateralTokenSymbol.toUpperCase(),
+            networkId: collateralNetworkId,
+            networkShortName: activeOnChainNetworkMeta.label,
+            nativeSymbol: activeOnChainNetworkMeta.nativeSym,
+            nativeGasBalance: 0,
+            minGasRequired: collateralNetworkId === 'solana' ? 0.00001 : 0.00015,
+            decimals: 6,
+            isNative: false,
+            isSupported: false,
+            error: err?.message || 'RPC error'
+          });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsCheckingOnChainBal(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isOpen,
+    tradingAccountMode,
+    isUsingIdrCollateral,
+    activeAccount?.address,
+    collateralNetworkId,
+    collateralTokenSymbol,
+    onChainRefreshNonce,
+    fetchRealFuturesCollateralBalance,
+    activeOnChainNetworkMeta.label,
+    activeOnChainNetworkMeta.nativeSym
+  ]);
+
+  const verifiedOnChainCollateral = useMemo(() => {
+    if (isUsingIdrCollateral || !onChainCollateralInfo) return null;
+    if (onChainCollateralInfo.networkId !== collateralNetworkId) return null;
+    if (onChainCollateralInfo.symbol.toUpperCase() !== collateralTokenSymbol.toUpperCase()) return null;
+    return onChainCollateralInfo;
+  }, [isUsingIdrCollateral, onChainCollateralInfo, collateralNetworkId, collateralTokenSymbol]);
 
   const availableCollateralBalanceUsd = useMemo(() => {
     if (tradingAccountMode === 'demo') {
@@ -1151,21 +1233,12 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
       return effectiveRateIdr > 0 ? Math.max(0, offChainIdrBalance / effectiveRateIdr) : 0;
     }
 
-    if (!selectedCollateral) return 0;
-    const bal = parseFloat(selectedCollateral.balance || '0');
-    const p = selectedCollateral.priceUsd || 1.0;
-    const directUsd = bal * p;
-    if (directUsd > 0) return directUsd;
-
-    // Cross-collateral liquid wallet fallback (excluding Off-Chain IDR unless explicitly selected)
-    const totalLiquidUsd = tokens.reduce((acc, t) => {
-      if (t.symbol.toUpperCase() === 'IDR') return acc;
-      const b = parseFloat(t.balance || '0');
-      const pr = t.priceUsd || 0;
-      return acc + (b * pr);
-    }, 0);
-    return totalLiquidUsd;
-  }, [tradingAccountMode, demoFuturesBalance, isUsingIdrCollateral, offChainIdrBalance, effectiveRateIdr, selectedCollateral, tokens]);
+    // Strict Real On-Chain Mode: ZERO fallback to cached tokens or cross-token sums
+    if (!verifiedOnChainCollateral || !verifiedOnChainCollateral.isSupported) {
+      return 0;
+    }
+    return Math.max(0, verifiedOnChainCollateral.valueUsd || 0);
+  }, [tradingAccountMode, demoFuturesBalance, isUsingIdrCollateral, offChainIdrBalance, effectiveRateIdr, verifiedOnChainCollateral]);
 
   // Parsed Limit Price & Effective Reference Price for calculations
   const parsedLimitPrice = parseFloat(limitPriceInput) || 0;
@@ -1319,14 +1392,48 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
         return;
       }
     } else {
-      // Real On-Chain Mode: verify real wallet collateral
-      if (availableCollateralBalanceUsd <= 0 || totalMarginWithFee > availableCollateralBalanceUsd) {
+      // Real On-Chain Mode: strictly verify live RPC balance & native gas on the exact chosen network
+      if (isCheckingOnChainBal) {
+        showToast({
+          type: 'info',
+          title: isId ? 'Memeriksa Saldo On-Chain...' : 'Checking On-Chain Balance...',
+          message: isId
+            ? `Mohon tunggu verifikasi saldo asli ${collateralTokenSymbol} di jaringan ${activeOnChainNetworkMeta.label}.`
+            : `Please wait while we verify your real ${collateralTokenSymbol} balance on ${activeOnChainNetworkMeta.label}.`
+        });
+        return;
+      }
+      if (!verifiedOnChainCollateral || !verifiedOnChainCollateral.isSupported) {
         showToast({
           type: 'error',
-          title: isId ? 'Saldo On-Chain Tidak Cukup' : 'Insufficient On-Chain Balance',
+          title: isId ? 'Aset / Jaringan Belum Siap' : 'Asset / Network Unavailable',
+          message: verifiedOnChainCollateral?.error || (isId
+            ? `Saldo asli on-chain ${collateralTokenSymbol} di jaringan ${activeOnChainNetworkMeta.label} belum terverifikasi.`
+            : `Real on-chain ${collateralTokenSymbol} balance on ${activeOnChainNetworkMeta.label} could not be verified.`)
+        });
+        return;
+      }
+      if (availableCollateralBalanceUsd <= 0 || totalMarginWithFee > availableCollateralBalanceUsd + 1e-6) {
+        showToast({
+          type: 'error',
+          title: isId ? `Saldo Asli ${verifiedOnChainCollateral.symbol} (${verifiedOnChainCollateral.networkShortName}) Kurang` : `Insufficient Real ${verifiedOnChainCollateral.symbol} on ${verifiedOnChainCollateral.networkShortName}`,
           message: isId
-            ? 'Saldo token jaminan di wallet Anda tidak mencukupi. Anda dapat memilih jaminan IDR Off-Chain, beralih ke Akun Demo, atau deposit USDT/USDC.'
-            : 'Insufficient collateral balance in your wallet. Select Off-Chain IDR collateral, switch to Demo Account, or deposit tokens.'
+            ? `Tersedia on-chain: ${verifiedOnChainCollateral.balance.toFixed(verifiedOnChainCollateral.decimals <= 6 ? 4 : 6)} ${verifiedOnChainCollateral.symbol} (≈ $${verifiedOnChainCollateral.valueUsd.toFixed(2)}). Dibutuhkan ≈ $${totalMarginWithFee.toFixed(2)} USD. Deposit saldo asli di jaringan ${verifiedOnChainCollateral.networkShortName} atau pilih jaminan IDR / Akun Demo.`
+            : `On-chain available: ${verifiedOnChainCollateral.balance.toFixed(verifiedOnChainCollateral.decimals <= 6 ? 4 : 6)} ${verifiedOnChainCollateral.symbol} (≈ $${verifiedOnChainCollateral.valueUsd.toFixed(2)}). Need ≈ $${totalMarginWithFee.toFixed(2)} USD.`
+        });
+        return;
+      }
+      const reqTokenAmt = verifiedOnChainCollateral.priceUsd > 0 ? totalMarginWithFee / verifiedOnChainCollateral.priceUsd : 0;
+      const reqGas = verifiedOnChainCollateral.isNative
+        ? reqTokenAmt + verifiedOnChainCollateral.minGasRequired
+        : verifiedOnChainCollateral.minGasRequired;
+      if (verifiedOnChainCollateral.nativeGasBalance + 1e-12 < reqGas) {
+        showToast({
+          type: 'error',
+          title: isId ? `Gas Fee ${verifiedOnChainCollateral.nativeSymbol} Kurang` : `Insufficient ${verifiedOnChainCollateral.nativeSymbol} Gas`,
+          message: isId
+            ? `Diperlukan minimal ${reqGas.toFixed(6)} ${verifiedOnChainCollateral.nativeSymbol} di jaringan ${verifiedOnChainCollateral.networkShortName} untuk mengirim jaminan on-chain ke dompet Admin.`
+            : `At least ${reqGas.toFixed(6)} ${verifiedOnChainCollateral.nativeSymbol} is required on ${verifiedOnChainCollateral.networkShortName} to transfer collateral on-chain.`
         });
         return;
       }
@@ -1334,7 +1441,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
     const resolvedCollateralSym = isDemoMode
       ? 'USDT'
-      : (isUsingIdrCollateral ? 'IDR' : (selectedCollateral?.symbol || 'USDT'));
+      : (isUsingIdrCollateral ? 'IDR' : collateralTokenSymbol.toUpperCase());
     const resolvedFundingMode: 'IDR' | undefined = !isDemoMode && isUsingIdrCollateral ? 'IDR' : undefined;
     const estMarginIdr = Math.round(numericMargin * effectiveRateIdr);
 
@@ -1391,13 +1498,14 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
         ? parsedLimitPrice
         : (currentPrice > 0 ? currentPrice : effectivePrice);
 
-      await openFuturesPosition({
+      const openedPos = await openFuturesPosition({
         symbol: currentPairMeta.symbol,
         baseSymbol: currentPairMeta.baseSymbol,
         side: orderSide,
         leverage,
         marginUsd: numericMargin,
         collateralSymbol: resolvedCollateralSym,
+        collateralNetworkId: isDemoMode || isUsingIdrCollateral ? undefined : collateralNetworkId,
         fundingMode: resolvedFundingMode,
         customEntryPrice: resolvedEntryPrice,
         takeProfitPrice: enableTpSl && takeProfitInput ? parseFloat(takeProfitInput) : undefined,
@@ -1405,22 +1513,31 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
         isDemo: isDemoMode,
         accountType: tradingAccountMode
       });
-      
+
+      if (!isDemoMode && !isUsingIdrCollateral) {
+        setOnChainRefreshNonce(n => n + 1);
+      }
+
       setTradeBottomTab('positions');
+      const shortHash = openedPos?.txHash && openedPos.isOnChain
+        ? `${openedPos.txHash.slice(0, 8)}...${openedPos.txHash.slice(-6)}`
+        : '';
       showToast({
         type: 'success',
         title: isDemoMode
           ? (isId ? `[DEMO] Posisi ${orderSide.toUpperCase()} ${leverage}x Terbuka!` : `[DEMO] ${orderSide.toUpperCase()} ${leverage}x Position Opened!`)
           : isUsingIdrCollateral
           ? (isId ? `[IDR] Posisi ${orderSide.toUpperCase()} ${leverage}x Terbuka!` : `[IDR] ${orderSide.toUpperCase()} ${leverage}x Position Opened!`)
-          : (isId ? `[ON-CHAIN] Posisi ${orderSide.toUpperCase()} ${leverage}x Terbuka!` : `[ON-CHAIN] ${orderSide.toUpperCase()} ${leverage}x Position Opened!`),
+          : (isId ? `[ON-CHAIN ${activeOnChainNetworkMeta.label.toUpperCase()}] Posisi ${orderSide.toUpperCase()} ${leverage}x Terbuka!` : `[ON-CHAIN ${activeOnChainNetworkMeta.label.toUpperCase()}] ${orderSide.toUpperCase()} ${leverage}x Opened!`),
         message: isUsingIdrCollateral
+          ? `${currentPairMeta.baseSymbol} ${contractQuantity.toFixed(4)} | Margin Rp ${estMarginIdr.toLocaleString('id-ID')} (≈ $${numericMargin.toFixed(2)}).`
+          : openedPos?.isOnChain
           ? (isId
-              ? `${currentPairMeta.baseSymbol} ${contractQuantity.toFixed(4)} | Margin Rp ${estMarginIdr.toLocaleString('id-ID')} (≈ $${numericMargin.toFixed(2)}).`
-              : `${currentPairMeta.baseSymbol} ${contractQuantity.toFixed(4)} | Margin Rp ${estMarginIdr.toLocaleString('id-ID')} (≈ $${numericMargin.toFixed(2)}).`)
+              ? `${currentPairMeta.baseSymbol} | Jaminan ${resolvedCollateralSym} terkirim asli ke Admin (${activeOnChainNetworkMeta.label}) · TX ${shortHash}`
+              : `${currentPairMeta.baseSymbol} | Real ${resolvedCollateralSym} collateral sent to Admin (${activeOnChainNetworkMeta.label}) · TX ${shortHash}`)
           : (isId
-              ? `${currentPairMeta.baseSymbol} ${contractQuantity.toFixed(4)} senilai $${notionalSizeUsd.toFixed(2)} USD (${isDemoMode ? 'Saldo Demo' : 'Saldo On-Chain'}).`
-              : `${currentPairMeta.baseSymbol} ${contractQuantity.toFixed(4)} worth $${notionalSizeUsd.toFixed(2)} USD (${isDemoMode ? 'Demo Balance' : 'On-Chain Balance'}).`)
+              ? `${currentPairMeta.baseSymbol} ${contractQuantity.toFixed(4)} senilai $${notionalSizeUsd.toFixed(2)} USD (Saldo Demo).`
+              : `${currentPairMeta.baseSymbol} ${contractQuantity.toFixed(4)} worth $${notionalSizeUsd.toFixed(2)} USD (Demo Balance).`)
       });
     } catch (err: any) {
       showToast({
@@ -2328,13 +2445,13 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                               ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
                               : isUsingIdrCollateral
                               ? 'bg-rose-500/20 text-rose-200 border border-rose-500/40'
-                              : 'bg-neutral-800 text-neutral-300'
+                              : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
                           }`}>
                             {tradingAccountMode === 'demo'
                               ? 'DEMO'
                               : isUsingIdrCollateral
                               ? 'IDR OFF-CHAIN'
-                              : (selectedCollateral?.symbol || 'USDT')}
+                              : `${collateralTokenSymbol.toUpperCase()} · ${activeOnChainNetworkMeta.label.toUpperCase()}`}
                           </span>
                         </div>
                         <div className="flex items-center gap-1.5 text-white font-semibold ml-auto">
@@ -2347,71 +2464,132 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                                 ≈ ${availableCollateralBalanceUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                               </div>
                             </div>
-                          ) : (
+                          ) : tradingAccountMode === 'demo' ? (
                             <>
                               <span className="font-mono text-xs whitespace-nowrap">
-                                ${(tradingAccountMode === 'demo' ? demoFuturesBalance : availableCollateralBalanceUsd).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                ${demoFuturesBalance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                               </span>
-                              {tradingAccountMode === 'demo' ? (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    resetDemoFuturesBalance(10000);
-                                    showToast({
-                                      type: 'success',
-                                      title: isId ? 'Saldo Demo Direset ke 10,000 USDT' : 'Demo Balance Reset to 10,000 USDT',
-                                      message: isId
-                                        ? 'Saldo simulasi demo Anda siap digunakan untuk trading Long/Short.'
-                                        : 'Your demo simulation balance is ready for Long/Short trading.'
-                                    });
-                                  }}
-                                  className="px-1.5 py-0.5 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[10px] font-bold flex items-center gap-1 shrink-0 whitespace-nowrap transition-colors"
-                                  title={isId ? 'Reset saldo demo ke 10,000 USDT' : 'Reset demo balance to 10,000 USDT'}
-                                >
-                                  <RefreshCw className="w-2.5 h-2.5 shrink-0" />
-                                  <span>Reset 10k</span>
-                                </button>
-                              ) : (
-                                <span className="text-[10px] text-emerald-400 font-mono flex items-center gap-0.5 shrink-0">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> {isId ? 'Dompet' : 'Wallet'}
-                                </span>
-                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  resetDemoFuturesBalance(10000);
+                                  showToast({
+                                    type: 'success',
+                                    title: isId ? 'Saldo Demo Direset ke 10,000 USDT' : 'Demo Balance Reset to 10,000 USDT',
+                                    message: isId
+                                      ? 'Saldo simulasi demo Anda siap digunakan untuk trading Long/Short.'
+                                      : 'Your demo simulation balance is ready for Long/Short trading.'
+                                  });
+                                }}
+                                className="px-1.5 py-0.5 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[10px] font-bold flex items-center gap-1 shrink-0 whitespace-nowrap transition-colors"
+                                title={isId ? 'Reset saldo demo ke 10,000 USDT' : 'Reset demo balance to 10,000 USDT'}
+                              >
+                                <RefreshCw className="w-2.5 h-2.5 shrink-0" />
+                                <span>Reset 10k</span>
+                              </button>
                             </>
+                          ) : (
+                            <div className="flex items-center gap-1.5">
+                              <div className="text-right leading-tight">
+                                <div className="font-mono text-xs text-emerald-200 whitespace-nowrap">
+                                  {isCheckingOnChainBal
+                                    ? (isId ? 'Cek RPC...' : 'Checking...')
+                                    : `${(verifiedOnChainCollateral?.balance || 0).toFixed((verifiedOnChainCollateral?.decimals ?? 6) <= 6 ? 4 : 6)} ${collateralTokenSymbol.toUpperCase()}`}
+                                </div>
+                                <div className="font-mono text-[9px] text-neutral-400 whitespace-nowrap">
+                                  ≈ ${availableCollateralBalanceUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · On-Chain
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setOnChainRefreshNonce(n => n + 1)}
+                                disabled={isCheckingOnChainBal}
+                                className="p-1 rounded-md bg-neutral-800 hover:bg-neutral-700 text-neutral-300 border border-neutral-700 shrink-0 transition-colors"
+                                title={isId ? 'Segarkan saldo asli on-chain dari RPC' : 'Refresh real on-chain balance'}
+                              >
+                                <RefreshCw className={`w-2.5 h-2.5 ${isCheckingOnChainBal ? 'animate-spin text-[#00e5ff]' : ''}`} />
+                              </button>
+                            </div>
                           )}
                         </div>
                       </div>
 
-                      {/* Collateral quick switch chips for Real mode (On-Chain + Off-Chain IDR), or quick demo amounts */}
+                      {/* Network & Collateral selectors for Real mode, or quick demo amounts */}
                       {tradingAccountMode === 'real' ? (
-                        <div className="flex flex-wrap items-center justify-between gap-1 pt-0.5 text-[10px] text-neutral-400">
-                          <span>{isId ? 'Jaminan:' : 'Collateral:'}</span>
-                          <div className="flex items-center gap-1">
-                            {['USDT', 'USDC', 'ETH', 'IDR'].map(sym => {
-                              const activeSym = isUsingIdrCollateral
-                                ? 'IDR'
-                                : (selectedCollateral?.symbol || collateralTokenSymbol).toUpperCase();
-                              const isActive = activeSym === sym;
-                              const isIdrChip = sym === 'IDR';
-                              return (
-                                <button
-                                  key={sym}
-                                  type="button"
-                                  onClick={() => setCollateralTokenSymbol(sym)}
-                                  className={`px-1.5 py-0.5 rounded font-mono text-[9px] transition-colors ${
-                                    isActive
-                                      ? isIdrChip
-                                        ? 'bg-rose-500/25 text-rose-200 font-bold border border-rose-500/50 shadow-sm'
-                                        : 'bg-[#00e5ff]/20 text-[#00e5ff] font-bold border border-[#00e5ff]/40'
-                                      : isIdrChip
-                                      ? 'text-rose-300/80 border border-rose-500/25 hover:bg-rose-500/15 hover:text-rose-200'
-                                      : 'text-neutral-400 hover:text-neutral-200 border border-transparent'
-                                  }`}
-                                >
-                                  {sym}
-                                </button>
-                              );
-                            })}
+                        <div className="space-y-1.5 pt-0.5 text-[10px] text-neutral-400">
+                          {/* Network Selector Row */}
+                          <div className="flex items-center gap-1.5">
+                            <span className="shrink-0">{isId ? 'Jaringan:' : 'Network:'}</span>
+                            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pb-0.5">
+                              {FUTURES_ONCHAIN_NETWORKS.map(net => {
+                                const isActiveNet = !isUsingIdrCollateral && collateralNetworkId === net.id;
+                                return (
+                                  <button
+                                    key={net.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setCollateralNetworkId(net.id);
+                                      if (isUsingIdrCollateral || !net.chips.includes(collateralTokenSymbol.toUpperCase())) {
+                                        setCollateralTokenSymbol('USDT');
+                                      }
+                                    }}
+                                    className={`px-1.5 py-0.5 rounded font-mono text-[9px] whitespace-nowrap shrink-0 transition-colors border ${
+                                      isActiveNet
+                                        ? 'bg-emerald-500/20 text-emerald-200 font-bold border-emerald-500/50'
+                                        : 'bg-neutral-800/70 text-neutral-400 border-transparent hover:text-neutral-200'
+                                    }`}
+                                  >
+                                    {net.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </div>
+
+                          {/* Collateral Token Selector Row */}
+                          <div className="flex flex-wrap items-center justify-between gap-1">
+                            <span>{isId ? 'Jaminan:' : 'Collateral:'}</span>
+                            <div className="flex items-center gap-1">
+                              {[...activeOnChainNetworkMeta.chips, 'IDR'].map(sym => {
+                                const activeSym = isUsingIdrCollateral ? 'IDR' : collateralTokenSymbol.toUpperCase();
+                                const isActive = activeSym === sym;
+                                const isIdrChip = sym === 'IDR';
+                                return (
+                                  <button
+                                    key={sym}
+                                    type="button"
+                                    onClick={() => setCollateralTokenSymbol(sym)}
+                                    className={`px-1.5 py-0.5 rounded font-mono text-[9px] transition-colors ${
+                                      isActive
+                                        ? isIdrChip
+                                          ? 'bg-rose-500/25 text-rose-200 font-bold border border-rose-500/50 shadow-sm'
+                                          : 'bg-[#00e5ff]/20 text-[#00e5ff] font-bold border border-[#00e5ff]/40'
+                                        : isIdrChip
+                                        ? 'text-rose-300/80 border border-rose-500/25 hover:bg-rose-500/15 hover:text-rose-200'
+                                        : 'text-neutral-400 hover:text-neutral-200 border border-transparent'
+                                    }`}
+                                  >
+                                    {sym}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          {/* Authentic On-Chain Gas & Settlement Note */}
+                          {!isUsingIdrCollateral && verifiedOnChainCollateral && (
+                            <div className={`text-[9px] font-mono leading-tight ${
+                              verifiedOnChainCollateral.error || verifiedOnChainCollateral.nativeGasBalance < verifiedOnChainCollateral.minGasRequired
+                                ? 'text-amber-300'
+                                : 'text-neutral-400'
+                            }`}>
+                              {verifiedOnChainCollateral.error
+                                ? verifiedOnChainCollateral.error
+                                : isId
+                                ? `Gas: ${verifiedOnChainCollateral.nativeGasBalance.toFixed(5)} ${verifiedOnChainCollateral.nativeSymbol} · Terkirim on-chain ke Admin (${verifiedOnChainCollateral.networkShortName})`
+                                : `Gas: ${verifiedOnChainCollateral.nativeGasBalance.toFixed(5)} ${verifiedOnChainCollateral.nativeSymbol} · Direct on-chain transfer to Admin (${verifiedOnChainCollateral.networkShortName})`}
+                            </div>
+                          )}
                         </div>
                       ) : (
                         <div className="flex items-center justify-between pt-0.5 text-[10px] text-neutral-400">
@@ -2655,8 +2833,22 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                                       ? 'DEMO'
                                       : (pos.fundingMode === 'IDR' || pos.collateralTokenSymbol?.toUpperCase() === 'IDR')
                                       ? 'IDR'
+                                      : pos.isOnChain
+                                      ? `${(pos.collateralNetworkId || 'BASE').replace('-mainnet', '').toUpperCase()} ON-CHAIN`
                                       : 'REAL'}
                                   </span>
+                                  {pos.isOnChain && pos.explorerUrl && (
+                                    <a
+                                      href={pos.explorerUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-0.5 text-[9px] font-mono text-[#00e5ff] hover:underline"
+                                      title={isId ? 'Lihat bukti transaksi on-chain' : 'View on-chain transaction'}
+                                    >
+                                      <ExternalLink className="w-2.5 h-2.5" />
+                                      <span>TX</span>
+                                    </a>
+                                  )}
                                 </div>
                                 <div className={`font-mono font-bold ${isProfit ? 'text-[#00e5ff]' : 'text-[#fa3481]'}`}>
                                   {isProfit ? '+' : ''}${livePnlUsd.toFixed(2)} ({isProfit ? '+' : ''}{livePnlPercent}%)

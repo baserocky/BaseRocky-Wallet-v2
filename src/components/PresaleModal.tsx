@@ -7,6 +7,16 @@ import { buildPublicShareUrl } from '../services/shareUrl';
 import { formatAddress } from '../services/crypto';
 import { SUPPORTED_NETWORKS } from '../services/networks';
 import { getStoredAppLanguage, LANGUAGE_CHANGED_EVENT, setStoredAppLanguage } from '../services/i18n';
+import {
+  BASEROCKY_TOKEN_ADDRESS,
+  BASEROCKY_AIRDROP_ADDRESS,
+  BROCK_AIRDROP_GAS_RESERVE_ETH,
+  BrockAirdropSnapshot,
+  BrockAirdropTier,
+  fetchBrockAirdropSnapshot,
+  isOfficialBrockAirdropCampaign,
+  getTierLabel
+} from '../services/brockAirdropService';
 import runningDogsImg from '../assets/running_dogs.png';
 import {
   Sparkles,
@@ -38,7 +48,8 @@ import {
 } from 'lucide-react';
 import { TelegramIcon } from './CustomerSupportModal';
 
-export const BASEROCKY_TOKEN_CONTRACT = '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900';
+export const BASEROCKY_TOKEN_CONTRACT = BASEROCKY_TOKEN_ADDRESS;
+export const BASEROCKY_AIRDROP_CONTRACT = BASEROCKY_AIRDROP_ADDRESS;
 export const BASEROCKY_PRESALE_CONTRACT = '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
 
 interface PresaleModalProps {
@@ -189,6 +200,11 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
   const [airdropSuccessTx, setAirdropSuccessTx] = useState<any | null>(null);
   const [showAirdropSuccessModal, setShowAirdropSuccessModal] = useState<boolean>(false);
   const [airdropCopied, setAirdropCopied] = useState<boolean>(false);
+  const [selectedAirdropTier, setSelectedAirdropTier] = useState<BrockAirdropTier>('free');
+  const [brockAirdropSnap, setBrockAirdropSnap] = useState<BrockAirdropSnapshot | null>(null);
+  const [isLoadingBrockSnap, setIsLoadingBrockSnap] = useState<boolean>(false);
+  const [brockSnapError, setBrockSnapError] = useState<string>('');
+  const [brockSnapRefreshNonce, setBrockSnapRefreshNonce] = useState<number>(0);
 
   // Contract Monitor View State
   const [customContractInput, setCustomContractInput] = useState<string>('');
@@ -266,26 +282,110 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
 
   // =================== AIRDROP ON-CHAIN CLAIM CALCULATIONS ===================
 
-  const airdropFeeEth = campaign.airdropFeeEth !== undefined ? campaign.airdropFeeEth : 0.0002;
-  const airdropAmount = campaign.airdropAmount !== undefined ? campaign.airdropAmount : 5000;
-  const isClaimed = isAirdropClaimed ? isAirdropClaimed(campaign.id, activeAccount?.address) : false;
-  const claimRecord = getAirdropClaimRecord ? getAirdropClaimRecord(campaign.id, activeAccount?.address) : null;
+  const isOfficialBrock = isOfficialBrockAirdropCampaign(campaign);
 
-  // Native token balance for gas fee check
-  const nativeCurrency = networkObj.currencySymbol || 'ETH';
+  // Live on-chain snapshot for official BROCK airdrop contract on Base Mainnet
+  useEffect(() => {
+    if (!isOpen || !isOfficialBrock) return;
+    let cancelled = false;
+    setIsLoadingBrockSnap(true);
+    setBrockSnapError('');
+    fetchBrockAirdropSnapshot(activeAccount?.address)
+      .then(snap => {
+        if (!cancelled) setBrockAirdropSnap(snap);
+      })
+      .catch(err => {
+        if (!cancelled) {
+          setBrockSnapError(
+            err?.shortMessage || err?.message || (isId ? 'Gagal membaca status kontrak airdrop dari RPC Base.' : 'Failed to read airdrop contract state from Base RPC.')
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingBrockSnap(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, isOfficialBrock, activeAccount?.address, brockSnapRefreshNonce, isId]);
+
+  const activeTierMeta = isOfficialBrock
+    ? (brockAirdropSnap?.tiers[selectedAirdropTier] || {
+        tier: selectedAirdropTier,
+        tierIndex: selectedAirdropTier === 'vip' ? 3 : selectedAirdropTier === 'premium' ? 2 : 1,
+        amount: selectedAirdropTier === 'vip' ? 15000000 : selectedAirdropTier === 'premium' ? 5000000 : 1000000,
+        amountWei: 0n,
+        feeEth: selectedAirdropTier === 'vip' ? 0.02 : selectedAirdropTier === 'premium' ? 0.005 : 0,
+        feeWei: 0n
+      })
+    : null;
+
+  const airdropFeeEth = isOfficialBrock && activeTierMeta
+    ? activeTierMeta.feeEth
+    : (campaign.airdropFeeEth !== undefined ? campaign.airdropFeeEth : 0.0002);
+  const airdropAmount = isOfficialBrock && activeTierMeta
+    ? activeTierMeta.amount
+    : (campaign.airdropAmount !== undefined ? campaign.airdropAmount : 5000);
+  const localClaimRecord = getAirdropClaimRecord ? getAirdropClaimRecord(campaign.id, activeAccount?.address) : null;
+  const isClaimed = isOfficialBrock
+    ? Boolean(brockAirdropSnap?.userClaimed)
+    : (isAirdropClaimed ? isAirdropClaimed(campaign.id, activeAccount?.address) : false);
+  const claimRecord = localClaimRecord;
+  const airdropContractOpen = isOfficialBrock ? (brockAirdropSnap ? brockAirdropSnap.claimOpen : true) : true;
+  const airdropWhitelistBlocked = isOfficialBrock
+    ? Boolean(brockAirdropSnap?.whitelistRequired && !brockAirdropSnap?.isWhitelisted)
+    : false;
+  const airdropOutOfStock = isOfficialBrock && brockAirdropSnap
+    ? brockAirdropSnap.brockInContract < airdropAmount
+    : false;
+
+  // Native token balance for gas/fee check (strictly live RPC on Base for official BROCK)
+  const nativeCurrency = isOfficialBrock ? 'ETH' : (networkObj.currencySymbol || 'ETH');
   const nativeToken = tokens.find(t => t.symbol.toUpperCase() === nativeCurrency.toUpperCase() || t.isNative);
-  const userNativeBalance = parseFloat(nativeToken?.balance || '0');
-  const hasEnoughFee = airdropFeeEth <= 0 || userNativeBalance >= airdropFeeEth;
+  const userNativeBalance = isOfficialBrock
+    ? (brockAirdropSnap ? brockAirdropSnap.userEthBalance : 0)
+    : parseFloat(nativeToken?.balance || '0');
+  const requiredEthWithGas = isOfficialBrock ? (airdropFeeEth + BROCK_AIRDROP_GAS_RESERVE_ETH) : airdropFeeEth;
+  const hasEnoughFee = isOfficialBrock
+    ? Boolean(brockAirdropSnap && userNativeBalance + 1e-12 >= requiredEthWithGas)
+    : (airdropFeeEth <= 0 || userNativeBalance >= airdropFeeEth);
 
   const handleStartAirdropClaim = () => {
     NativeBridge.hapticFeedback('medium');
     if (isClaimed) {
       showToast({
         type: 'info',
-        title: isId ? 'Airdrop Sudah Diklaim' : 'Airdrop Already Claimed',
+        title: isId ? 'Airdrop Sudah Diklaim On-Chain' : 'Airdrop Already Claimed On-Chain',
         message: isId
-          ? `Alamat dompet ini sudah pernah mengklaim ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol}.`
-          : `This wallet address has already claimed ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol}.`
+          ? `Alamat dompet ini sudah pernah mengklaim airdrop $${campaign.tokenSymbol} di smart contract.`
+          : `This wallet address has already claimed the $${campaign.tokenSymbol} airdrop on-chain.`
+      });
+      return;
+    }
+
+    if (isOfficialBrock && !airdropContractOpen) {
+      showToast({
+        type: 'error',
+        title: isId ? 'Klaim Sedang Ditutup' : 'Claim Closed',
+        message: isId ? 'Pemilik kontrak sedang menutup klaim airdrop.' : 'The contract owner has closed airdrop claims.'
+      });
+      return;
+    }
+
+    if (airdropWhitelistBlocked) {
+      showToast({
+        type: 'error',
+        title: isId ? 'Tidak Ada di Whitelist' : 'Not Whitelisted',
+        message: isId ? 'Alamat dompet Anda belum masuk daftar whitelist kontrak airdrop.' : 'Your wallet address is not whitelisted.'
+      });
+      return;
+    }
+
+    if (airdropOutOfStock) {
+      showToast({
+        type: 'error',
+        title: isId ? 'Stok Kontrak Habis' : 'Contract Out of Stock',
+        message: isId ? 'Stok token BROCK di kontrak airdrop tidak mencukupi untuk tier ini.' : 'Insufficient BROCK left in airdrop contract for this tier.'
       });
       return;
     }
@@ -295,10 +395,10 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
       NativeBridge.hapticFeedback('error');
       showToast({
         type: 'error',
-        title: isId ? 'Saldo Gas Tidak Mencukupi' : 'Insufficient Native Balance',
+        title: isId ? 'Saldo ETH Base Tidak Mencukupi' : 'Insufficient Base ETH Balance',
         message: isId
-          ? `Saldo ${nativeCurrency} Anda (${userNativeBalance.toFixed(5)} ${nativeCurrency}) tidak mencukupi untuk gas on-chain ${airdropFeeEth} ${nativeCurrency}. Transaksi palsu dinonaktifkan.`
-          : `Insufficient ${nativeCurrency} balance (${userNativeBalance.toFixed(5)}) for on-chain gas ${airdropFeeEth} ${nativeCurrency}. Fake transactions are disabled.`
+          ? `Saldo ${nativeCurrency} asli Anda (${userNativeBalance.toFixed(6)} ${nativeCurrency}) kurang. Dibutuhkan minimal ${requiredEthWithGas.toFixed(6)} ${nativeCurrency}${isOfficialBrock ? ' (termasuk cadangan gas Base).' : '.'}`
+          : `Your real ${nativeCurrency} balance (${userNativeBalance.toFixed(6)}) is insufficient. Minimum required: ${requiredEthWithGas.toFixed(6)} ${nativeCurrency}.`
       });
       return;
     }
@@ -324,9 +424,17 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
 
       setShowAirdropPinModal(false);
 
-      const res = await claimPresaleAirdropOnChain(campaign, airdropFeeEth.toString(), pinValue);
+      const res = await claimPresaleAirdropOnChain(
+        campaign,
+        airdropFeeEth.toString(),
+        pinValue,
+        isOfficialBrock ? selectedAirdropTier : undefined
+      );
       setAirdropSuccessTx(res);
       setShowAirdropSuccessModal(true);
+      if (isOfficialBrock) {
+        setBrockSnapRefreshNonce(n => n + 1);
+      }
     } catch (err: any) {
       console.error('Airdrop claim error:', err);
     } finally {
@@ -701,10 +809,12 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-xs font-black text-white group-hover:text-emerald-300 transition-colors">
-                        {isId ? `🎁 Klaim Airdrop 5,000 $${campaign.tokenSymbol}` : `🎁 Claim 5,000 $${campaign.tokenSymbol} Airdrop`}
+                        {isOfficialBrock
+                          ? (isId ? `🎁 Klaim Airdrop $${campaign.tokenSymbol} On-Chain (s/d 15 Juta)` : `🎁 Claim $${campaign.tokenSymbol} On-Chain Airdrop (up to 15M)`)
+                          : (isId ? `🎁 Klaim Airdrop ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol}` : `🎁 Claim ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol} Airdrop`)}
                       </span>
                       <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-400 font-mono text-[9px] font-extrabold border border-emerald-500/30">
-                        Fee: {airdropFeeEth} {nativeCurrency}
+                        {isOfficialBrock ? 'FREE / PREMIUM / VIP' : `Fee: ${airdropFeeEth} ${nativeCurrency}`}
                       </span>
                     </div>
                     <p className="text-[10px] text-slate-300 truncate">
@@ -1315,16 +1425,31 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
                   <div className="flex items-center gap-2">
                     <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-black uppercase tracking-wider flex items-center gap-1">
                       <Gift className="w-3 h-3 text-emerald-400" />
-                      AIRDROP RESMI ON-CHAIN
+                      {isOfficialBrock ? 'SMART CONTRACT LIVE' : 'AIRDROP RESMI ON-CHAIN'}
                     </span>
                     <span className="px-2 py-0.5 rounded-full bg-[#00f0ff]/20 text-[#00f0ff] text-[10px] font-mono font-bold uppercase">
-                      {networkObj.name}
+                      {isOfficialBrock ? 'Base Mainnet' : networkObj.name}
                     </span>
                   </div>
 
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-mono text-[10px] font-extrabold border border-emerald-500/30">
-                    {airdropFeeEth > 0 ? `Gas: ${airdropFeeEth} ${nativeCurrency}` : (isId ? 'Klaim Gratis' : 'Free Claim')}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {isOfficialBrock && (
+                      <button
+                        type="button"
+                        onClick={() => setBrockSnapRefreshNonce(n => n + 1)}
+                        disabled={isLoadingBrockSnap}
+                        className="p-1 rounded-full bg-[#0c1e26] border border-emerald-500/30 text-emerald-300 hover:bg-[#122d38]"
+                        title={isId ? 'Segarkan data live kontrak Base' : 'Refresh live Base contract data'}
+                      >
+                        <RefreshCw className={`w-3 h-3 ${isLoadingBrockSnap ? 'animate-spin' : ''}`} />
+                      </button>
+                    )}
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-mono text-[10px] font-extrabold border border-emerald-500/30">
+                      {isOfficialBrock
+                        ? (brockAirdropSnap ? (brockAirdropSnap.claimOpen ? 'OPEN' : 'CLOSED') : '...')
+                        : (airdropFeeEth > 0 ? `Gas: ${airdropFeeEth} ${nativeCurrency}` : (isId ? 'Klaim Gratis' : 'Free Claim'))}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-3">
@@ -1337,58 +1462,128 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
                   </div>
                   <div className="min-w-0">
                     <h3 className="text-lg font-black text-white truncate">
-                      {airdropAmount.toLocaleString()} ${campaign.tokenSymbol}
+                      {airdropAmount.toLocaleString('id-ID')} ${campaign.tokenSymbol}
                     </h3>
                     <p className="text-xs text-slate-300 line-clamp-1">
-                      {campaign.tokenName} • {isId ? 'Alokasi Pengguna Dompet' : 'Wallet User Allocation'}
+                      {isOfficialBrock
+                        ? `${getTierLabel(selectedAirdropTier, isId)} · ${isId ? 'Transfer ERC-20 Asli On-Chain' : 'Real On-Chain ERC-20 Transfer'}`
+                        : `${campaign.tokenName} • ${isId ? 'Alokasi Pengguna Dompet' : 'Wallet User Allocation'}`}
                     </p>
-                    <div className="text-[11px] font-mono text-emerald-400 font-bold mt-0.5">
-                      {isId ? 'Estimasi Nilai Listing:' : 'Estimated Listing Value:'} ~${(airdropAmount * (campaign.listingPriceUsd || (campaign.presalePriceUsd * 2.8))).toFixed(2)} USD
-                    </div>
+                    {isOfficialBrock && brockAirdropSnap && (
+                      <div className="text-[10.5px] font-mono text-emerald-400 font-bold mt-0.5">
+                        {isId ? 'Stok Kontrak:' : 'Contract Stock:'} {Math.round(brockAirdropSnap.brockInContract).toLocaleString('id-ID')} BROCK
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                <p className="text-xs text-slate-300 leading-relaxed bg-[#061219]/70 p-3 rounded-2xl border border-emerald-500/20">
-                  {isId
-                    ? `Hadiah alokasi token ${campaign.tokenName} ($${campaign.tokenSymbol}) dapat diklaim langsung menggunakan dompet non-kustodial Anda. Transaksi klaim menyiarkan network fee ${airdropFeeEth} ${nativeCurrency} langsung ke validator node blockchain untuk verifikasi anti-sybil on-chain.`
-                    : `Claim official ${campaign.tokenName} ($${campaign.tokenSymbol}) allocation directly using your non-custodial in-app wallet. Broadcasting the ${airdropFeeEth} ${nativeCurrency} network fee verifies your address anti-sybil on-chain.`}
+                {/* Official BROCK 3-Tier On-Chain Selector */}
+                {isOfficialBrock && (
+                  <div className="grid grid-cols-3 gap-2 pt-1">
+                    {(['free', 'premium', 'vip'] as BrockAirdropTier[]).map(tierKey => {
+                      const meta = brockAirdropSnap?.tiers[tierKey] || {
+                        amount: tierKey === 'vip' ? 15000000 : tierKey === 'premium' ? 5000000 : 1000000,
+                        feeEth: tierKey === 'vip' ? 0.02 : tierKey === 'premium' ? 0.005 : 0
+                      };
+                      const active = selectedAirdropTier === tierKey;
+                      return (
+                        <button
+                          key={tierKey}
+                          type="button"
+                          onClick={() => {
+                            NativeBridge.hapticFeedback('light');
+                            setSelectedAirdropTier(tierKey);
+                          }}
+                          className={`rounded-2xl p-2.5 text-left border transition-all ${
+                            active
+                              ? tierKey === 'vip'
+                                ? 'bg-amber-500/20 border-amber-400/70 shadow-md shadow-amber-500/15'
+                                : tierKey === 'premium'
+                                ? 'bg-[#00f0ff]/15 border-[#00f0ff]/70 shadow-md shadow-cyan-500/15'
+                                : 'bg-emerald-500/20 border-emerald-400/70 shadow-md shadow-emerald-500/15'
+                              : 'bg-[#08131a]/80 border-[#1f2e3b] hover:border-slate-500/50'
+                          }`}
+                        >
+                          <div className={`text-[10px] font-black uppercase tracking-wide ${
+                            tierKey === 'vip' ? 'text-amber-300' : tierKey === 'premium' ? 'text-[#00f0ff]' : 'text-emerald-300'
+                          }`}>
+                            {tierKey === 'free' ? 'FREE' : tierKey === 'premium' ? 'PREMIUM' : 'VIP'}
+                          </div>
+                          <div className="text-xs font-black text-white font-mono mt-0.5 leading-tight">
+                            {(meta.amount / 1_000_000).toLocaleString('id-ID')}M
+                          </div>
+                          <div className="text-[9.5px] font-mono text-slate-300 mt-0.5">
+                            {meta.feeEth > 0 ? `${meta.feeEth} ETH` : (isId ? 'Gratis*' : 'Free*')}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <p className="text-[11px] text-slate-300 leading-relaxed bg-[#061219]/70 p-2.5 rounded-2xl border border-emerald-500/20">
+                  {isOfficialBrock
+                    ? (isId
+                        ? `Transaksi langsung memanggil smart contract ${BASEROCKY_AIRDROP_CONTRACT.slice(0, 8)}...${BASEROCKY_AIRDROP_CONTRACT.slice(-4)} di Base Mainnet. Token BROCK asli langsung masuk ke wallet Anda dan tampil di BaseScan. *Cukup gas jaringan Base untuk tier Free.`
+                        : `Directly invokes smart contract ${BASEROCKY_AIRDROP_CONTRACT.slice(0, 8)}...${BASEROCKY_AIRDROP_CONTRACT.slice(-4)} on Base Mainnet. Real BROCK tokens transfer directly to your wallet and show on BaseScan.`)
+                    : (isId
+                        ? `Hadiah alokasi token ${campaign.tokenName} ($${campaign.tokenSymbol}) diklaim langsung menggunakan dompet non-kustodial Anda dengan fee ${airdropFeeEth} ${nativeCurrency}.`
+                        : `Claim ${campaign.tokenName} ($${campaign.tokenSymbol}) directly using your non-custodial wallet with ${airdropFeeEth} ${nativeCurrency} fee.`)}
                 </p>
               </div>
 
               {/* On-Chain Wallet Balance & Fee Validation Card (STRICT REAL BALANCE) */}
               <div className="bg-[#0e141c] border border-[#212e3e] rounded-2xl p-4 space-y-3">
                 <div className="flex items-center justify-between text-xs font-mono pb-2 border-b border-[#1b2533]">
-                  <span className="text-slate-400">{isId ? 'Dompet Anda (Penerima Token):' : 'Your Wallet (Token Recipient):'}</span>
+                  <span className="text-slate-400">{isId ? 'Dompet Anda (Penerima):' : 'Your Wallet (Recipient):'}</span>
                   <span className="text-white font-bold">{formatAddress(activeAccount?.address || '0x0000000000000000000000000000000000000000', 8, 6)}</span>
                 </div>
 
+                {isOfficialBrock && brockAirdropSnap && (
+                  <div className="flex items-center justify-between text-xs font-mono pb-2 border-b border-[#1b2533]">
+                    <span className="text-slate-400">{isId ? 'Saldo BROCK Asli On-Chain:' : 'Real On-Chain BROCK:'}</span>
+                    <span className="text-emerald-400 font-bold">
+                      {Math.round(brockAirdropSnap.userBrockBalance).toLocaleString('id-ID')} BROCK
+                    </span>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-2 gap-2 text-xs font-mono">
                   <div className="bg-[#121924] p-2.5 rounded-xl border border-[#1d2737]">
-                    <span className="text-slate-400 text-[10px] block">{isId ? 'Saldo Native Anda:' : 'Your Native Balance:'}</span>
+                    <span className="text-slate-400 text-[10px] block">{isId ? `Saldo ${nativeCurrency} Asli:` : `Real ${nativeCurrency} Balance:`}</span>
                     <span className={`text-sm font-bold ${hasEnoughFee ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {userNativeBalance.toFixed(5)} {nativeCurrency}
+                      {isOfficialBrock && isLoadingBrockSnap && !brockAirdropSnap ? '...' : `${userNativeBalance.toFixed(5)} ${nativeCurrency}`}
                     </span>
                   </div>
 
                   <div className="bg-[#121924] p-2.5 rounded-xl border border-[#1d2737]">
-                    <span className="text-slate-400 text-[10px] block">{isId ? 'Gas Jaringan On-Chain:' : 'On-Chain Gas:'}</span>
+                    <span className="text-slate-400 text-[10px] block">{isOfficialBrock ? (isId ? 'Biaya Tier + Gas:' : 'Tier Fee + Gas:') : (isId ? 'Gas Jaringan:' : 'On-Chain Gas:')}</span>
                     <span className="text-sm font-bold text-amber-400">
-                      {airdropFeeEth > 0 ? `${airdropFeeEth} ${nativeCurrency}` : (isId ? 'Gratis (0 ETH)' : 'Free (0 ETH)')}
+                      {airdropFeeEth > 0 ? `${airdropFeeEth} ${nativeCurrency}` : (isId ? '0 ETH (+ gas)' : '0 ETH (+ gas)')}
                     </span>
                   </div>
                 </div>
 
-                {/* Status Notice depending on isClaimed and hasEnoughFee */}
+                {isOfficialBrock && brockSnapError && (
+                  <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[11px]">
+                    {brockSnapError}
+                  </div>
+                )}
+
+                {/* Status Notice */}
                 {isClaimed ? (
                   <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs space-y-1.5">
                     <div className="flex items-center gap-1.5 font-bold">
                       <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                      <span>{isId ? 'Airdrop Sudah Berhasil Diklaim!' : 'Airdrop Already Claimed!'}</span>
+                      <span>
+                        {isId ? 'Airdrop Sudah Diklaim On-Chain!' : 'Airdrop Already Claimed On-Chain!'}
+                        {isOfficialBrock && brockAirdropSnap?.userClaimedTier ? ` (${getTierLabel(brockAirdropSnap.userClaimedTier, isId)})` : ''}
+                      </span>
                     </div>
                     <p className="text-[11px] text-slate-300 leading-snug">
                       {isId
-                        ? `Alamat dompet ini telah menerima ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol}. Token sudah masuk ke saldo dompet Anda dan siap digunakan untuk trading di DEX!`
-                        : `This wallet address has claimed ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol}. Tokens have been credited to your balance.`}
+                        ? `Smart contract mencatat dompet ini sudah menerima token $${campaign.tokenSymbol} asli. Setiap dompet hanya dapat klaim 1 kali.`
+                        : `The smart contract confirms this wallet has already claimed $${campaign.tokenSymbol}. Each wallet can claim once.`}
                     </p>
                     {claimRecord?.txHash && (
                       <div className="flex items-center justify-between text-[10px] font-mono pt-1 text-slate-400">
@@ -1405,48 +1600,53 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
                       </div>
                     )}
                   </div>
+                ) : isOfficialBrock && !airdropContractOpen ? (
+                  <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs">
+                    {isId ? 'Klaim airdrop saat ini sedang ditutup oleh pemilik kontrak.' : 'Airdrop claims are currently closed by the contract owner.'}
+                  </div>
+                ) : airdropWhitelistBlocked ? (
+                  <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs">
+                    {isId ? 'Kontrak mewajibkan whitelist dan alamat dompet Anda belum terdaftar.' : 'Whitelist is required and your address is not whitelisted.'}
+                  </div>
                 ) : !hasEnoughFee ? (
-                  /* STRICT VALIDATION WARNING: NO FAKE TRANSACTIONS */
                   <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs space-y-2">
                     <div className="flex items-center gap-1.5 font-bold text-rose-400">
                       <AlertTriangle className="w-4 h-4 shrink-0" />
-                      <span>{isId ? 'Saldo Native Tidak Cukup • Transaksi Palsu Dinonaktifkan' : 'Insufficient Native Balance • Fake Trades Disabled'}</span>
+                      <span>{isId ? 'Saldo ETH Base Tidak Cukup' : 'Insufficient Base ETH Balance'}</span>
                     </div>
                     <p className="text-[11px] text-slate-300 leading-relaxed">
                       {isId
-                        ? `Saldo ${nativeCurrency} Anda saat ini adalah ${userNativeBalance.toFixed(5)} ${nativeCurrency} (dibutuhkan ${airdropFeeEth} ${nativeCurrency}). Dompet non-kustodial ini TIDAK AKAN PERNAH memproses transaksi klaim palsu atau simulasi jika saldo kosong. Silakan isi saldo ${nativeCurrency} terlebih dahulu untuk membayar network fee on-chain.`
-                        : `Your ${nativeCurrency} balance is ${userNativeBalance.toFixed(5)} ${nativeCurrency} (needed ${airdropFeeEth} ${nativeCurrency}). Simulated/fake claims are strictly disabled. Please fund your wallet with ${nativeCurrency} to pay on-chain fees.`}
+                        ? `Saldo ${nativeCurrency} asli di Base saat ini ${userNativeBalance.toFixed(6)} ${nativeCurrency}. Dibutuhkan minimal ${requiredEthWithGas.toFixed(6)} ${nativeCurrency} (${airdropFeeEth > 0 ? `fee ${airdropFeeEth} ETH + cadangan gas` : 'gas jaringan Base'}). Tidak ada transaksi simulasi/palsu.`
+                        : `Your real Base ${nativeCurrency} balance is ${userNativeBalance.toFixed(6)}. Minimum required: ${requiredEthWithGas.toFixed(6)} ${nativeCurrency}.`}
                     </p>
-                    <div className="flex items-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (activeAccount?.address) {
-                            NativeBridge.copyToClipboard(activeAccount.address);
-                            NativeBridge.hapticFeedback('success');
-                            setAirdropCopied(true);
-                            showToast({
-                              type: 'success',
-                              title: isId ? 'Alamat Disalin!' : 'Address Copied!',
-                              message: activeAccount.address
-                            });
-                            setTimeout(() => setAirdropCopied(false), 2000);
-                          }
-                        }}
-                        className="flex-1 py-2 px-3 rounded-xl bg-[#1b2533] hover:bg-[#253245] border border-[#2b3a4e] text-slate-200 text-xs font-bold flex items-center justify-center gap-1.5 transition-all"
-                      >
-                        {airdropCopied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                        <span>{airdropCopied ? (isId ? 'Tersalin!' : 'Copied!') : (isId ? 'Salin Alamat Dompet' : 'Copy Wallet Address')}</span>
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (activeAccount?.address) {
+                          NativeBridge.copyToClipboard(activeAccount.address);
+                          NativeBridge.hapticFeedback('success');
+                          setAirdropCopied(true);
+                          showToast({
+                            type: 'success',
+                            title: isId ? 'Alamat Disalin!' : 'Address Copied!',
+                            message: activeAccount.address
+                          });
+                          setTimeout(() => setAirdropCopied(false), 2000);
+                        }
+                      }}
+                      className="w-full py-2 px-3 rounded-xl bg-[#1b2533] hover:bg-[#253245] border border-[#2b3a4e] text-slate-200 text-xs font-bold flex items-center justify-center gap-1.5 transition-all"
+                    >
+                      {airdropCopied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{airdropCopied ? (isId ? 'Tersalin!' : 'Copied!') : (isId ? 'Salin Alamat Dompet' : 'Copy Wallet Address')}</span>
+                    </button>
                   </div>
                 ) : (
                   <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                     <span className="text-[11px] leading-snug">
                       {isId
-                        ? `Saldo ${nativeCurrency} Anda mencukupi (${userNativeBalance.toFixed(5)} ${nativeCurrency}). Dompet mandiri siap menandatangani transaksi on-chain tanpa memerlukan MetaMask.`
-                        : `Your ${nativeCurrency} balance is sufficient. In-app wallet is ready to broadcast on-chain without MetaMask.`}
+                        ? `Saldo ${nativeCurrency} Base mencukupi (${userNativeBalance.toFixed(5)} ETH). Siap memanggil smart contract on-chain.`
+                        : `Base ${nativeCurrency} balance is sufficient (${userNativeBalance.toFixed(5)} ETH). Ready to claim on-chain.`}
                     </span>
                   </div>
                 )}
@@ -1463,33 +1663,33 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
                       className="w-full py-3.5 rounded-2xl bg-[#1b2533] hover:bg-[#243245] text-white font-extrabold text-sm flex items-center justify-center gap-2 transition-all shadow-md"
                     >
                       <Rocket className="w-4 h-4 text-[#00f0ff]" />
-                      <span>{isId ? 'Beli Token Tambahan di Presale' : 'Buy More in Presale'}</span>
+                      <span>{isId ? 'Lihat Presale' : 'View Presale'}</span>
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={handleStartAirdropClaim}
-                      disabled={isClaimingAirdrop || !hasEnoughFee}
+                      disabled={isClaimingAirdrop || !hasEnoughFee || !airdropContractOpen || airdropWhitelistBlocked || airdropOutOfStock || (isOfficialBrock && isLoadingBrockSnap && !brockAirdropSnap)}
                       className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-400 via-teal-400 to-[#00f0ff] hover:opacity-95 disabled:opacity-40 disabled:cursor-not-allowed text-black font-black text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/25 active:scale-95 transition-all cursor-pointer"
                     >
                       {isClaimingAirdrop ? (
                         <>
                           <RefreshCw className="w-4 h-4 animate-spin text-black" />
-                          <span>{isId ? 'Menyiarkan Klaim ke Blockchain...' : 'Broadcasting Claim On-Chain...'}</span>
+                          <span>{isId ? 'Menyiarkan ke Base Mainnet...' : 'Broadcasting to Base Mainnet...'}</span>
                         </>
                       ) : !hasEnoughFee ? (
-                        <span>{isId ? `Saldo Kurang untuk Gas (${airdropFeeEth} ${nativeCurrency})` : `Insufficient Gas Balance (${airdropFeeEth} ${nativeCurrency})`}</span>
+                        <span>{isId ? `Saldo ETH Base Kurang` : `Insufficient Base ETH`}</span>
                       ) : (
                         <>
                           <Sparkles className="w-4 h-4 text-black" />
                           <span>
-                            {isId
-                              ? (airdropFeeEth > 0
-                                  ? `Klaim ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol} On-Chain (Gas: ${airdropFeeEth} ${nativeCurrency})`
-                                  : `Klaim Gratis ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol} On-Chain`)
-                              : (airdropFeeEth > 0
-                                  ? `Claim ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol} (Gas: ${airdropFeeEth} ${nativeCurrency})`
-                                  : `Claim Free ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol}`)}
+                            {isOfficialBrock
+                              ? (isId
+                                  ? `Klaim ${getTierLabel(selectedAirdropTier, true)} · ${(airdropAmount / 1_000_000).toLocaleString('id-ID')} Juta BROCK`
+                                  : `Claim ${getTierLabel(selectedAirdropTier, false)} · ${(airdropAmount / 1_000_000).toLocaleString('en-US')}M BROCK`)
+                              : (isId
+                                  ? `Klaim ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol} (${airdropFeeEth} ${nativeCurrency})`
+                                  : `Claim ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol} (${airdropFeeEth} ${nativeCurrency})`)}
                           </span>
                         </>
                       )}
@@ -1502,15 +1702,22 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
               <div className="bg-[#0b1017] border border-[#1e293b] rounded-2xl p-3.5 space-y-2 text-xs font-mono">
                 <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1 flex items-center gap-1.5">
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>{isId ? 'Transparansi Smart Contract & Jaringan' : 'Smart Contract & Network Specs'}</span>
+                  <span>{isId ? 'Smart Contract Resmi (Base Mainnet)' : 'Official Smart Contract (Base Mainnet)'}</span>
                 </div>
 
                 <div className="flex items-center justify-between text-slate-400">
-                  <span>Distributor Contract:</span>
+                  <span>{isId ? 'Kontrak Airdrop:' : 'Airdrop Contract:'}</span>
                   <div className="flex items-center gap-1.5">
-                    <span className="text-slate-300 font-mono text-[11px]">{formatAddress(targetTreasury, 6, 4)}</span>
+                    <a
+                      href={`https://basescan.org/address/${isOfficialBrock ? BASEROCKY_AIRDROP_CONTRACT : targetTreasury}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[#00f0ff] hover:underline font-mono text-[11px]"
+                    >
+                      {formatAddress(isOfficialBrock ? BASEROCKY_AIRDROP_CONTRACT : targetTreasury, 6, 4)}
+                    </a>
                     <button
-                      onClick={() => handleCopy(targetTreasury, 'presale')}
+                      onClick={() => handleCopy(isOfficialBrock ? BASEROCKY_AIRDROP_CONTRACT : targetTreasury, 'presale')}
                       className="p-1 hover:text-white"
                     >
                       <Copy className="w-3 h-3" />
@@ -1518,20 +1725,49 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between text-slate-400">
-                  <span>{isId ? 'Kunci Transaksi:' : 'Tx Signing:'}</span>
-                  <span className="text-emerald-400 font-bold">{isId ? 'Dompet Mandiri (No MetaMask)' : 'In-App Wallet (No MetaMask)'}</span>
-                </div>
+                {isOfficialBrock && (
+                  <>
+                    <div className="flex items-center justify-between text-slate-400">
+                      <span>{isId ? 'Kontrak Token BROCK:' : 'BROCK Token:'}</span>
+                      <div className="flex items-center gap-1.5">
+                        <a
+                          href={`https://basescan.org/token/${BASEROCKY_TOKEN_CONTRACT}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-[#00f0ff] hover:underline font-mono text-[11px]"
+                        >
+                          {formatAddress(BASEROCKY_TOKEN_CONTRACT, 6, 4)}
+                        </a>
+                        <button
+                          onClick={() => handleCopy(BASEROCKY_TOKEN_CONTRACT, 'token')}
+                          className="p-1 hover:text-white"
+                        >
+                          <Copy className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {brockAirdropSnap && (
+                      <>
+                        <div className="flex items-center justify-between text-slate-400">
+                          <span>{isId ? 'Total Sudah Diklaim:' : 'Total Claimed:'}</span>
+                          <span className="text-white font-bold">
+                            {Math.round(brockAirdropSnap.totalClaimed).toLocaleString('id-ID')} BROCK
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-slate-400">
+                          <span>{isId ? 'Penerima Fee (Dev):' : 'Dev Fund:'}</span>
+                          <span className="text-slate-300">{formatAddress(brockAirdropSnap.devFundAddress, 6, 4)}</span>
+                        </div>
+                      </>
+                    )}
+                  </>
+                )}
 
                 <div className="flex items-center justify-between text-slate-400">
-                  <span>{isId ? 'Alokasi Per Wallet:' : 'Allocation Per Wallet:'}</span>
-                  <span className="text-white font-bold">{airdropAmount.toLocaleString()} ${campaign.tokenSymbol}</span>
-                </div>
-
-                <div className="flex items-center justify-between text-slate-400">
-                  <span>{isId ? 'Gas On-Chain Validator:' : 'On-Chain Validator Gas:'}</span>
+                  <span>{isId ? 'Biaya Tier Terpilih:' : 'Selected Tier Fee:'}</span>
                   <span className="text-amber-400 font-bold">
-                    {airdropFeeEth > 0 ? `${airdropFeeEth} ${nativeCurrency}` : (isId ? 'Gratis' : 'Free')}
+                    {airdropFeeEth > 0 ? `${airdropFeeEth} ${nativeCurrency}` : (isId ? 'Gratis (gas saja)' : 'Free (gas only)')}
                   </span>
                 </div>
               </div>

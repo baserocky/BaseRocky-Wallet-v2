@@ -18,7 +18,7 @@ const SEED_ECOSYSTEM_CONTRACTS: Array<{
   description: string;
 }> = [
   {
-    address: '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900',
+    address: '0xc72Ff2428533D20225AaBa77bEB368844dfd7898',
     networkId: 'base-mainnet',
     name: 'BaseRocky Token',
     symbol: 'BROCK',

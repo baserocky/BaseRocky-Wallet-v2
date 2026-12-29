@@ -115,7 +115,7 @@ export const TOKEN_METADATA_CATALOG: Record<string, TokenMetadata> = {
     name: 'BaseRocky Token',
     description: 'BaseRocky (BROCK) adalah token ekosistem resmi BaseRocky Wallet di jaringan Base Mainnet. Digunakan untuk potongan fee swap, bagi hasil liquidity pool, dan reward staking protokol.',
     standard: 'ERC-20 (Base Mainnet)',
-    contractAddress: '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900',
+    contractAddress: '0xc72Ff2428533D20225AaBa77bEB368844dfd7898',
     decimals: 18,
     totalSupply: '1,000,000,000 BROCK',
     circulatingSupply: '650,000,000 BROCK',
@@ -134,7 +134,7 @@ export const TOKEN_METADATA_CATALOG: Record<string, TokenMetadata> = {
     telegramUrl: 'https://t.me/BaseRockyOfficial',
     githubUrl: 'https://github.com/baserocky',
     coingeckoId: 'baserocky',
-    dexScreenerUrl: 'https://dexscreener.com/base/0x8888ba5e40c54145d7a94ecfad38eb6eb7371900',
+    dexScreenerUrl: 'https://dexscreener.com/base/0xc72ff2428533d20225aaba77beb368844dfd7898',
     verified: true,
     securityAudit: 'Verified Base Contract Audit (0xAudits & OpenZeppelin v5)',
     tags: ['Base Ecosystem', 'Wallet Utility', 'DeFi Yield', 'EVM']

@@ -47,7 +47,7 @@ export const WhitepaperModal: React.FC<WhitepaperModalProps> = ({
     '8f4c19a6e0b3275a1d4f92c803b1457d9a62e418f3c07b52d198a4c6e3f0129b'
   );
 
-  const contractAddress = '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900';
+  const contractAddress = '0xc72Ff2428533D20225AaBa77bEB368844dfd7898';
   const presaleContractAddress = '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
   const isId = lang === 'id';
 
@@ -190,7 +190,7 @@ export const WhitepaperModal: React.FC<WhitepaperModalProps> = ({
               ) : (
                 <Copy className="w-3.5 h-3.5 text-[#00f0ff]" />
               )}
-              <span>{copiedContract ? (isId ? 'Disalin' : 'Copied') : '0x8888...1900'}</span>
+              <span>{copiedContract ? (isId ? 'Disalin' : 'Copied') : '0xc72F...7898'}</span>
             </button>
 
             <button
@@ -1009,7 +1009,7 @@ export const WhitepaperModal: React.FC<WhitepaperModalProps> = ({
           </span>
           <div className="flex items-center gap-3 flex-wrap justify-center">
             <a
-              href="https://basescan.org/token/0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900"
+              href="https://basescan.org/token/0xc72Ff2428533D20225AaBa77bEB368844dfd7898"
               target="_blank"
               rel="noreferrer"
               onClick={() => NativeBridge.hapticFeedback('light')}
@@ -1028,7 +1028,7 @@ export const WhitepaperModal: React.FC<WhitepaperModalProps> = ({
                 ? isId
                   ? 'Kontrak Disalin!'
                   : 'Contract Copied!'
-                : 'BROCK: 0x8888...1900'}
+                : 'BROCK: 0xc72F...7898'}
             </button>
           </div>
         </footer>

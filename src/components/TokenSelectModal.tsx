@@ -177,7 +177,7 @@ export const ALL_SUPPORTED_MULTI_TOKENS: (Token & { chainName: string; chainBadg
     chainBadge: 'BASE'
   },
   {
-    address: '0x8888BA5E40c54145d7A94EcfAd38eb6EB7371900',
+    address: '0xc72Ff2428533D20225AaBa77bEB368844dfd7898',
     symbol: 'BROCK',
     name: 'BaseRocky Token',
     decimals: 18,

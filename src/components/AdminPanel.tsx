@@ -9944,12 +9944,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
                 {/* Instant Token Mint/Inject */}
                 <div className="p-3.5 rounded-xl bg-[#0d121a] border border-[#212c3d] space-y-2.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-1.5 text-xs font-bold text-white">
                       <Zap className="w-3.5 h-3.5 text-amber-400" />
-                      <span>Suntik Saldo Token Langsung (Instant Credit / Mint Tanpa Biaya)</span>
+                      <span>Suntik Saldo Lokal (Internal / Non On-Chain)</span>
                     </div>
-                    <span className="text-[10px] text-amber-300 font-mono">Bypass Blockchain</span>
+                    <span className="text-[10px] text-amber-300 font-mono">Hanya Saldo Aplikasi</span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">

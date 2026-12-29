@@ -926,7 +926,8 @@ interface WalletContextType {
     forceLiquidation?: boolean
   ) => Promise<{ position: FuturesPosition; pnlUsd: number; returnedMarginUsd: number }>;
   adminForceCloseFuturesPosition: (
-    position: FuturesPosition
+    position: FuturesPosition,
+    options?: { forceLiquidation?: boolean }
   ) => Promise<{ success: boolean; message: string; position?: FuturesPosition }>;
   adminDeleteFuturesPosition: (
     positionId: string
@@ -12252,19 +12253,23 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const adminForceCloseFuturesPosition = async (
-    targetPos: FuturesPosition
+    targetPos: FuturesPosition,
+    options?: { forceLiquidation?: boolean }
   ): Promise<{ success: boolean; message: string; position?: FuturesPosition }> => {
     const isIdAdmFut = getStoredAppLanguage() === 'id';
+    const isLiquidate = Boolean(options?.forceLiquidation);
     if (!targetPos || !targetPos.id) {
       return { success: false, message: isIdAdmFut ? 'Data posisi tidak valid.' : 'Invalid position data.' };
     }
 
     const positionId = targetPos.id;
     const resolvedMark = resolveLiveAssetPrice(targetPos.baseSymbol, livePricesRef.current);
-    const closePrice =
-      resolvedMark > 0
-        ? resolvedMark
-        : (Number(targetPos.markPrice) > 0 ? Number(targetPos.markPrice) : (Number(targetPos.entryPrice) || 1));
+    const liqPrice = Number(targetPos.liquidationPrice) || 0;
+    const closePrice = isLiquidate && liqPrice > 0
+      ? liqPrice
+      : (resolvedMark > 0
+          ? resolvedMark
+          : (Number(targetPos.markPrice) > 0 ? Number(targetPos.markPrice) : (Number(targetPos.entryPrice) || 1)));
 
     const safeEntry = Number(targetPos.entryPrice) > 0 ? Number(targetPos.entryPrice) : closePrice;
     const safeMargin = Number(targetPos.marginUsd) > 0 ? Number(targetPos.marginUsd) : 0;
@@ -12275,13 +12280,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       : (safeEntry > 0 ? safeNotional / safeEntry : 0);
 
     const priceDiff = targetPos.side === 'short' ? (safeEntry - closePrice) : (closePrice - safeEntry);
-    const realizedPnlUsd = Number((priceDiff * safeQty).toFixed(2));
+    const realizedPnlUsd = isLiquidate
+      ? Number((-Math.abs(safeMargin)).toFixed(2))
+      : Number((priceDiff * safeQty).toFixed(2));
     const closeFeeUsd = computeSafeTradeFeeUsd(safeNotional, safeMargin, futuresConfig.tradingFeePercent);
-    const pnlPct = safeMargin > 0 ? Number(((realizedPnlUsd / safeMargin) * 100).toFixed(2)) : 0;
+    const pnlPct = isLiquidate ? -100 : (safeMargin > 0 ? Number(((realizedPnlUsd / safeMargin) * 100).toFixed(2)) : 0);
+    const targetStatus: FuturesPosition['status'] = isLiquidate ? 'liquidated' : 'closed';
 
     const closedSnapshot: FuturesPosition = {
       ...targetPos,
-      status: 'closed',
+      status: targetStatus,
       closedAt: Date.now(),
       closePrice,
       markPrice: closePrice,
@@ -12301,6 +12309,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           positionId,
           closePrice,
           realizedPnlUsd,
+          forceLiquidation: isLiquidate,
+          status: targetStatus,
           position: targetPos
         })
       });
@@ -12318,10 +12328,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     if (existsLocally && isLocalOwner && targetPos.status === 'open') {
       try {
-        const localClosed = await closeFuturesPosition(positionId, closePrice, false);
+        const localClosed = await closeFuturesPosition(positionId, closePrice, isLiquidate);
         return {
           success: true,
-          message: serverData?.message || (isIdAdmFut ? `Posisi ${targetPos.symbol} berhasil ditutup oleh admin.` : `${targetPos.symbol} position closed by admin.`),
+          message: serverData?.message || (
+            isLiquidate
+              ? (isIdAdmFut ? `Posisi ${targetPos.symbol} berhasil dilikuidasi oleh admin.` : `${targetPos.symbol} position liquidated by admin.`)
+              : (isIdAdmFut ? `Posisi ${targetPos.symbol} berhasil ditutup oleh admin.` : `${targetPos.symbol} position closed by admin.`)
+          ),
           position: localClosed.position
         };
       } catch {}
@@ -12329,7 +12343,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     // 3. Fallback / remote-user position: update local admin view + localStorage cleanly without touching unrelated active wallet balance
     const finalClosedPos: FuturesPosition = serverData?.position
-      ? sanitizeFuturesPosition({ ...closedSnapshot, ...serverData.position, status: 'closed' }, futuresConfig.maintenanceMarginPercent)
+      ? sanitizeFuturesPosition({ ...closedSnapshot, ...serverData.position, status: targetStatus }, futuresConfig.maintenanceMarginPercent)
       : closedSnapshot;
 
     setFuturesPositions(prev => {
@@ -12343,8 +12357,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return updated;
     });
 
-    // If position belongs to a local account other than activeAcc, credit their saved balance safely
-    if (posAddrLower && !targetPos.isDemo && posAddrLower !== activeAddrLower) {
+    // If position belongs to a local account other than activeAcc and was NOT liquidated, credit their saved balance safely
+    if (!isLiquidate && posAddrLower && !targetPos.isDemo && posAddrLower !== activeAddrLower) {
       const returnedMarginUsd = Math.max(0, Number((safeMargin + realizedPnlUsd - closeFeeUsd).toFixed(4)));
       if (returnedMarginUsd > 0) {
         try {
@@ -12366,7 +12380,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           positionId,
           closePrice: finalClosedPos.closePrice,
           realizedPnlUsd: finalClosedPos.realizedPnlUsd,
-          status: 'closed',
+          status: targetStatus,
           position: finalClosedPos
         })
       }).catch(() => {});
@@ -12374,7 +12388,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     return {
       success: true,
-      message: serverData?.message || (isIdAdmFut ? `Posisi ${targetPos.symbol} milik ${targetPos.userAddress || 'user'} berhasil ditutup.` : `${targetPos.symbol} position for ${targetPos.userAddress || 'user'} closed successfully.`),
+      message: serverData?.message || (
+        isLiquidate
+          ? (isIdAdmFut ? `Posisi ${targetPos.symbol} milik ${targetPos.userAddress || 'user'} berhasil dilikuidasi.` : `${targetPos.symbol} position for ${targetPos.userAddress || 'user'} liquidated.`)
+          : (isIdAdmFut ? `Posisi ${targetPos.symbol} milik ${targetPos.userAddress || 'user'} berhasil ditutup.` : `${targetPos.symbol} position for ${targetPos.userAddress || 'user'} closed successfully.`)
+      ),
       position: finalClosedPos
     };
   };

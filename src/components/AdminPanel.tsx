@@ -444,6 +444,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [isRefreshingFutures, setIsRefreshingFutures] = useState<boolean>(false);
   const [isClosingPositionId, setIsClosingPositionId] = useState<string | null>(null);
   const [confirmClosePosId, setConfirmClosePosId] = useState<string | null>(null);
+  const [confirmLiquidatePosId, setConfirmLiquidatePosId] = useState<string | null>(null);
   const [confirmDeletePosId, setConfirmDeletePosId] = useState<string | null>(null);
   const [processingLoanId, setProcessingLoanId] = useState<string | null>(null);
 
@@ -10278,235 +10279,317 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     <div className="space-y-3 max-h-[500px] overflow-y-auto pr-1">
                       {filtered.map(pos => {
                         const isPosOpen = pos.status === 'open';
+                        const isLiquidated = pos.status === 'liquidated';
                         const isClosing = isClosingPositionId === pos.id;
                         const openDateStr = pos.openedAt ? new Date(pos.openedAt).toLocaleString('id-ID') : '--';
                         const closedDateStr = pos.closedAt ? new Date(pos.closedAt).toLocaleString('id-ID') : null;
+                        const shortAddr = pos.userAddress && pos.userAddress.length > 14
+                          ? `${pos.userAddress.slice(0, 6)}...${pos.userAddress.slice(-4)}`
+                          : (pos.userAddress || '0x(Guest)');
+                        const isAddrCopied = Boolean(pos.userAddress && copiedText === pos.userAddress);
+                        const handleCopyFuturesAddr = () => {
+                          if (!pos.userAddress) return;
+                          navigator.clipboard?.writeText(pos.userAddress).catch(() => {});
+                          setCopiedText(pos.userAddress);
+                          showToast({ type: 'info', title: 'Alamat Wallet Disalin', message: pos.userAddress });
+                          setTimeout(() => setCopiedText(null), 2000);
+                        };
+                        const displayPnl = isPosOpen ? pos.pnlUsd : (pos.realizedPnlUsd ?? pos.pnlUsd);
 
                         return (
                           <div
                             key={pos.id}
-                            className={`p-3.5 rounded-xl border transition-all text-xs ${
+                            className={`p-3 sm:p-3.5 rounded-xl border transition-all text-xs overflow-hidden ${
                               isPosOpen
                                 ? 'bg-[#0d121a] border-[#222f42] hover:border-[#00f0ff]/40'
+                                : isLiquidated
+                                ? 'bg-[#120d11] border-rose-500/30 opacity-90'
                                 : 'bg-[#0b0e14] border-[#1a222f] opacity-85'
                             }`}
                           >
                             {/* Card Top Row: Side, Symbol, Status, Timestamps */}
-                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1f293a] pb-2">
-                              <div className="flex items-center gap-2">
-                                <span className={`px-2.5 py-0.5 text-[11px] font-extrabold rounded-md ${
+                            <div className="space-y-1.5 border-b border-[#1f293a] pb-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className={`px-2 py-0.5 text-[10px] sm:text-[11px] font-extrabold rounded-md whitespace-nowrap shrink-0 ${
                                   pos.side === 'long'
                                     ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
                                     : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
                                 }`}>
                                   {pos.side.toUpperCase()} {pos.leverage}x
                                 </span>
-                                <span className="text-white font-extrabold text-sm">{pos.symbol}</span>
-                                <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                <span className="text-white font-extrabold text-sm whitespace-nowrap">{pos.symbol}</span>
+                                <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase whitespace-nowrap shrink-0 ${
                                   pos.isDemo
                                     ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
                                     : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
                                 }`}>
                                   {pos.isDemo ? 'DEMO' : 'ON-CHAIN'}
                                 </span>
-                                <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase whitespace-nowrap shrink-0 ${
                                   isPosOpen
                                     ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                                    : isLiquidated
+                                    ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
                                     : 'bg-slate-700/30 text-slate-400 border border-slate-700'
                                 }`}>
                                   {pos.status}
                                 </span>
                               </div>
 
-                              <div className="text-[10px] text-slate-400 font-mono flex items-center gap-1.5">
-                                <Clock className="w-3 h-3 text-slate-500" />
-                                <span>Buka: {openDateStr}</span>
-                                {closedDateStr && <span>| Tutup: {closedDateStr}</span>}
+                              <div className="text-[10px] text-slate-400 font-mono flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                                  <Clock className="w-3 h-3 text-slate-500 shrink-0" />
+                                  <span>Buka: {openDateStr}</span>
+                                </span>
+                                {closedDateStr && (
+                                  <span className="whitespace-nowrap text-slate-500">· Tutup: {closedDateStr}</span>
+                                )}
                               </div>
                             </div>
 
-                            {/* User Wallet Address row */}
+                            {/* User Wallet Address Row (Always copyable & never overflows on mobile) */}
                             <div className="py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono border-b border-[#18202d]">
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-slate-400">Wallet User:</span>
-                                <span className="text-[#00f0ff] font-bold bg-[#141d2b] px-2 py-0.5 rounded">
-                                  {pos.userAddress || '0x(Anonymous/Guest)'}
-                                </span>
-                                {pos.userAddress && (
+                              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                                <span className="text-slate-400 shrink-0">Wallet:</span>
+                                {pos.userAddress ? (
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      navigator.clipboard.writeText(pos.userAddress || '');
-                                      setCopiedText(pos.userAddress || '');
-                                      showToast({ type: 'info', title: 'Alamat Disalin', message: pos.userAddress || '' });
-                                      setTimeout(() => setCopiedText(null), 2000);
-                                    }}
-                                    className="p-1 rounded bg-[#1d2736] hover:bg-[#253245] text-slate-300 transition-all"
-                                    title="Salin Alamat Wallet"
+                                    onClick={handleCopyFuturesAddr}
+                                    className="flex items-center gap-1.5 bg-[#141d2b] hover:bg-[#1b273a] border border-[#223047] px-2 py-1 rounded-lg min-w-0 max-w-full transition-colors"
+                                    title={`Klik untuk salin: ${pos.userAddress}`}
                                   >
-                                    <Copy className="w-3 h-3" />
+                                    <span className="text-[#00f0ff] font-bold sm:hidden whitespace-nowrap">{shortAddr}</span>
+                                    <span className="text-[#00f0ff] font-bold hidden sm:inline truncate">{pos.userAddress}</span>
+                                    {isAddrCopied ? (
+                                      <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                                    ) : (
+                                      <Copy className="w-3 h-3 text-slate-400 shrink-0" />
+                                    )}
                                   </button>
+                                ) : (
+                                  <span className="text-slate-400 bg-[#141d2b] px-2 py-0.5 rounded">0x(Anonymous)</span>
                                 )}
                               </div>
 
-                              <div className="flex items-center gap-2">
+                              <div className="flex items-center gap-1.5 shrink-0">
                                 <span className="text-slate-400">Jaminan:</span>
                                 <span className="text-white font-bold">{pos.collateralSymbol || 'USDT'}</span>
                               </div>
                             </div>
 
                             {/* Financial Details Grid */}
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2.5 font-mono text-[11px]">
-                              <div className="bg-[#121822] p-2 rounded-lg border border-[#1b2533]">
-                                <div className="text-slate-400 text-[10px]">Harga Masuk (Entry)</div>
-                                <div className="text-white font-bold">
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2.5 font-mono text-[11px]">
+                              <div className="bg-[#121822] p-2 rounded-lg border border-[#1b2533] min-w-0">
+                                <div className="text-slate-400 text-[10px] leading-tight">Harga Masuk (Entry)</div>
+                                <div className="text-white font-bold mt-0.5 truncate">
                                   ${pos.entryPrice >= 1 ? pos.entryPrice.toLocaleString() : pos.entryPrice.toFixed(6)}
                                 </div>
                               </div>
 
-                              <div className="bg-[#121822] p-2 rounded-lg border border-[#1b2533]">
-                                <div className="text-slate-400 text-[10px]">{isPosOpen ? 'Harga Pasar (Mark)' : 'Harga Tutup'}</div>
-                                <div className="text-[#00f0ff] font-bold">
+                              <div className="bg-[#121822] p-2 rounded-lg border border-[#1b2533] min-w-0">
+                                <div className="text-slate-400 text-[10px] leading-tight">{isPosOpen ? 'Harga Pasar (Mark)' : 'Harga Tutup'}</div>
+                                <div className="text-[#00f0ff] font-bold mt-0.5 truncate">
                                   ${(pos.closePrice || pos.markPrice) >= 1 ? (pos.closePrice || pos.markPrice).toLocaleString() : (pos.closePrice || pos.markPrice).toFixed(6)}
                                 </div>
                               </div>
 
-                              <div className="bg-[#121822] p-2 rounded-lg border border-[#1b2533]">
-                                <div className="text-slate-400 text-[10px]">Harga Likuidasi</div>
-                                <div className="text-amber-400 font-bold">
+                              <div className="bg-[#121822] p-2 rounded-lg border border-[#1b2533] min-w-0">
+                                <div className="text-slate-400 text-[10px] leading-tight">Harga Likuidasi</div>
+                                <div className="text-amber-400 font-bold mt-0.5 truncate">
                                   {pos.liquidationPrice > 0 ? `$${pos.liquidationPrice >= 1 ? pos.liquidationPrice.toLocaleString() : pos.liquidationPrice.toFixed(6)}` : '--'}
                                 </div>
                               </div>
 
-                              <div className="bg-[#121822] p-2 rounded-lg border border-[#1b2533]">
-                                <div className="text-slate-400 text-[10px]">Margin / Nilai Kontrak</div>
-                                <div className="text-white font-bold">
+                              <div className="bg-[#121822] p-2 rounded-lg border border-[#1b2533] min-w-0">
+                                <div className="text-slate-400 text-[10px] leading-tight">Margin / Kontrak</div>
+                                <div className="text-white font-bold mt-0.5 truncate">
                                   ${pos.marginUsd.toFixed(2)} <span className="text-slate-500 font-normal">/ ${(pos.notionalSizeUsd || (pos.marginUsd * pos.leverage)).toFixed(2)}</span>
                                 </div>
                               </div>
 
-                              <div className="bg-[#121822] p-2 rounded-lg border border-[#1b2533]">
-                                <div className="text-slate-400 text-[10px]">Fee Developer Kas</div>
-                                <div className="text-emerald-400 font-bold">
+                              <div className="bg-[#121822] p-2 rounded-lg border border-[#1b2533] min-w-0">
+                                <div className="text-slate-400 text-[10px] leading-tight">Fee Developer Kas</div>
+                                <div className="text-emerald-400 font-bold mt-0.5 truncate">
                                   +${((pos.openFeeUsd || 0) + (pos.closeFeeUsd || 0)).toFixed(4)} USD
                                 </div>
                               </div>
 
-                              <div className="bg-[#121822] p-2 rounded-lg border border-[#1b2533]">
-                                <div className="text-slate-400 text-[10px]">PnL Posisi ({pos.pnlPercent >= 0 ? '+' : ''}{pos.pnlPercent.toFixed(1)}%)</div>
-                                <div className={`font-extrabold text-xs ${
-                                  (isPosOpen ? pos.pnlUsd : (pos.realizedPnlUsd ?? pos.pnlUsd)) >= 0
-                                    ? 'text-emerald-400'
-                                    : 'text-rose-400'
+                              <div className="bg-[#121822] p-2 rounded-lg border border-[#1b2533] min-w-0">
+                                <div className="text-slate-400 text-[10px] leading-tight">PnL ({pos.pnlPercent >= 0 ? '+' : ''}{pos.pnlPercent.toFixed(1)}%)</div>
+                                <div className={`font-extrabold text-xs mt-0.5 truncate ${
+                                  displayPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'
                                 }`}>
-                                  {(isPosOpen ? pos.pnlUsd : (pos.realizedPnlUsd ?? pos.pnlUsd)) >= 0 ? '+' : ''}
-                                  ${(isPosOpen ? pos.pnlUsd : (pos.realizedPnlUsd ?? pos.pnlUsd)).toFixed(2)}
+                                  {displayPnl >= 0 ? '+' : ''}${displayPnl.toFixed(2)}
                                 </div>
                               </div>
+                            </div>
 
-                              <div className="bg-[#121822] p-2 rounded-lg border border-[#1b2533]">
-                                <div className="text-slate-400 text-[10px]">Take Profit / Stop Loss</div>
-                                <div className="text-slate-300">
+                            {/* TP/SL & Action Bar */}
+                            <div className="mt-2.5 pt-2 border-t border-[#18202d] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                              <div className="text-[10px] font-mono text-slate-400">
+                                TP / SL:{' '}
+                                <span className="text-slate-200">
                                   {pos.takeProfitPrice || pos.stopLossPrice
-                                    ? `TP: $${pos.takeProfitPrice || '--'} | SL: $${pos.stopLossPrice || '--'}`
+                                    ? `TP $${pos.takeProfitPrice || '--'} · SL $${pos.stopLossPrice || '--'}`
                                     : 'Tidak diatur'}
-                                </div>
+                                </span>
                               </div>
 
-                              <div className="bg-[#121822] p-2 rounded-lg border border-[#1b2533] flex items-center justify-end">
-                                {isPosOpen ? (
-                                  confirmClosePosId === pos.id ? (
-                                    <div className="w-full flex items-center gap-1.5">
-                                      <button
-                                        type="button"
-                                        disabled={isClosing}
-                                        onClick={async () => {
-                                          setConfirmClosePosId(null);
-                                          setIsClosingPositionId(pos.id);
-                                          try {
-                                            const result = await adminForceCloseFuturesPosition(pos);
-                                            if (result.success) {
-                                              showToast({
-                                                type: 'success',
-                                                title: 'Posisi Ditutup oleh Admin',
-                                                message: result.message || `Posisi ${pos.symbol} telah ditutup.`
-                                              });
-                                            } else {
-                                              showToast({
-                                                type: 'error',
-                                                title: 'Gagal Menutup Posisi',
-                                                message: result.message || 'Gagal menutup posisi.'
-                                              });
-                                            }
-                                          } catch (err: any) {
-                                            showToast({
-                                              type: 'error',
-                                              title: 'Error',
-                                              message: err?.message || 'Gagal menutup posisi.'
-                                            });
-                                          } finally {
-                                            setIsClosingPositionId(null);
-                                          }
-                                        }}
-                                        className="flex-1 py-1.5 px-2 bg-rose-600 hover:bg-rose-500 text-white rounded-lg font-bold text-[10px] transition-all disabled:opacity-50 text-center"
-                                      >
-                                        {isClosing ? 'Menutup...' : 'Ya, Tutup'}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        disabled={isClosing}
-                                        onClick={() => setConfirmClosePosId(null)}
-                                        className="py-1.5 px-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg font-bold text-[10px] transition-all"
-                                      >
-                                        Batal
-                                      </button>
-                                    </div>
-                                  ) : (
+                              {isPosOpen ? (
+                                confirmLiquidatePosId === pos.id ? (
+                                  <div className="flex items-center gap-1.5 w-full sm:w-auto">
                                     <button
                                       type="button"
                                       disabled={isClosing}
-                                      onClick={() => setConfirmClosePosId(pos.id)}
-                                      className="w-full py-1.5 px-2 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 rounded-lg font-bold text-[10px] transition-all disabled:opacity-50 text-center"
-                                    >
-                                      {isClosing ? 'Menutup...' : 'Tutup Posisi (Force)'}
-                                    </button>
-                                  )
-                                ) : confirmDeletePosId === pos.id ? (
-                                  <div className="w-full flex items-center gap-1.5">
-                                    <button
-                                      type="button"
                                       onClick={async () => {
-                                        setConfirmDeletePosId(null);
+                                        setConfirmLiquidatePosId(null);
+                                        setIsClosingPositionId(pos.id);
                                         try {
-                                          const result = await adminDeleteFuturesPosition(pos.id);
+                                          const result = await adminForceCloseFuturesPosition(pos, { forceLiquidation: true });
                                           if (result.success) {
-                                            showToast({ type: 'success', title: 'Posisi Dihapus', message: result.message || 'Riwayat posisi berhasil dihapus.' });
+                                            showToast({
+                                              type: 'success',
+                                              title: 'Posisi Dilikuidasi',
+                                              message: result.message || `Posisi ${pos.symbol} milik user telah dilikuidasi.`
+                                            });
+                                          } else {
+                                            showToast({
+                                              type: 'error',
+                                              title: 'Gagal Melikuidasi',
+                                              message: result.message || 'Gagal melikuidasi posisi.'
+                                            });
                                           }
-                                        } catch {}
+                                        } catch (err: any) {
+                                          showToast({
+                                            type: 'error',
+                                            title: 'Error',
+                                            message: err?.message || 'Gagal melikuidasi posisi.'
+                                          });
+                                        } finally {
+                                          setIsClosingPositionId(null);
+                                        }
                                       }}
-                                      className="flex-1 py-1.5 px-2 bg-rose-600 hover:bg-rose-500 text-white rounded-lg font-bold text-[10px] transition-all text-center"
+                                      className="flex-1 sm:flex-none py-1.5 px-3 bg-amber-600 hover:bg-amber-500 text-black rounded-lg font-extrabold text-[11px] transition-all disabled:opacity-50 whitespace-nowrap"
                                     >
-                                      Ya, Hapus
+                                      {isClosing ? 'Memproses...' : 'Ya, Likuidasi'}
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={() => setConfirmDeletePosId(null)}
-                                      className="py-1.5 px-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg font-bold text-[10px] transition-all"
+                                      disabled={isClosing}
+                                      onClick={() => setConfirmLiquidatePosId(null)}
+                                      className="py-1.5 px-3 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg font-bold text-[11px] transition-all whitespace-nowrap"
+                                    >
+                                      Batal
+                                    </button>
+                                  </div>
+                                ) : confirmClosePosId === pos.id ? (
+                                  <div className="flex items-center gap-1.5 w-full sm:w-auto">
+                                    <button
+                                      type="button"
+                                      disabled={isClosing}
+                                      onClick={async () => {
+                                        setConfirmClosePosId(null);
+                                        setIsClosingPositionId(pos.id);
+                                        try {
+                                          const result = await adminForceCloseFuturesPosition(pos);
+                                          if (result.success) {
+                                            showToast({
+                                              type: 'success',
+                                              title: 'Posisi Ditutup oleh Admin',
+                                              message: result.message || `Posisi ${pos.symbol} telah ditutup.`
+                                            });
+                                          } else {
+                                            showToast({
+                                              type: 'error',
+                                              title: 'Gagal Menutup Posisi',
+                                              message: result.message || 'Gagal menutup posisi.'
+                                            });
+                                          }
+                                        } catch (err: any) {
+                                          showToast({
+                                            type: 'error',
+                                            title: 'Error',
+                                            message: err?.message || 'Gagal menutup posisi.'
+                                          });
+                                        } finally {
+                                          setIsClosingPositionId(null);
+                                        }
+                                      }}
+                                      className="flex-1 sm:flex-none py-1.5 px-3 bg-rose-600 hover:bg-rose-500 text-white rounded-lg font-extrabold text-[11px] transition-all disabled:opacity-50 whitespace-nowrap"
+                                    >
+                                      {isClosing ? 'Menutup...' : 'Ya, Tutup'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isClosing}
+                                      onClick={() => setConfirmClosePosId(null)}
+                                      className="py-1.5 px-3 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg font-bold text-[11px] transition-all whitespace-nowrap"
                                     >
                                       Batal
                                     </button>
                                   </div>
                                 ) : (
+                                  <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
+                                    <button
+                                      type="button"
+                                      disabled={isClosing}
+                                      onClick={() => {
+                                        setConfirmLiquidatePosId(null);
+                                        setConfirmClosePosId(pos.id);
+                                      }}
+                                      className="py-1.5 px-2.5 bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/35 rounded-lg font-bold text-[11px] transition-all disabled:opacity-50 whitespace-nowrap"
+                                    >
+                                      {isClosing ? 'Memproses...' : 'Tutup (Force)'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isClosing}
+                                      onClick={() => {
+                                        setConfirmClosePosId(null);
+                                        setConfirmLiquidatePosId(pos.id);
+                                      }}
+                                      className="py-1.5 px-2.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 rounded-lg font-extrabold text-[11px] transition-all disabled:opacity-50 whitespace-nowrap flex items-center justify-center gap-1"
+                                    >
+                                      <Flame className="w-3 h-3 shrink-0" />
+                                      <span>Likuidasi</span>
+                                    </button>
+                                  </div>
+                                )
+                              ) : confirmDeletePosId === pos.id ? (
+                                <div className="flex items-center gap-1.5 w-full sm:w-auto">
                                   <button
                                     type="button"
-                                    onClick={() => setConfirmDeletePosId(pos.id)}
-                                    className="w-full py-1.5 px-2 bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white rounded-lg font-bold text-[10px] transition-all text-center flex items-center justify-center gap-1"
+                                    onClick={async () => {
+                                      setConfirmDeletePosId(null);
+                                      try {
+                                        const result = await adminDeleteFuturesPosition(pos.id);
+                                        if (result.success) {
+                                          showToast({ type: 'success', title: 'Posisi Dihapus', message: result.message || 'Riwayat posisi berhasil dihapus.' });
+                                        }
+                                      } catch {}
+                                    }}
+                                    className="flex-1 sm:flex-none py-1.5 px-3 bg-rose-600 hover:bg-rose-500 text-white rounded-lg font-bold text-[11px] transition-all whitespace-nowrap"
                                   >
-                                    <Trash2 className="w-3 h-3" />
-                                    <span>Hapus Rekap</span>
+                                    Ya, Hapus
                                   </button>
-                                )}
-                              </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeletePosId(null)}
+                                    className="py-1.5 px-3 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg font-bold text-[11px] transition-all whitespace-nowrap"
+                                  >
+                                    Batal
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeletePosId(pos.id)}
+                                  className="w-full sm:w-auto py-1.5 px-3 bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white rounded-lg font-bold text-[11px] transition-all flex items-center justify-center gap-1 whitespace-nowrap"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>Hapus Rekap</span>
+                                </button>
+                              )}
                             </div>
                           </div>
                         );

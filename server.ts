@@ -6921,9 +6921,16 @@ async function startServer() {
     res.json({ success: true, position: pos });
   });
 
-  // Admin: Force close user position from Admin Panel
+  // Admin: Force close or force liquidate user position from Admin Panel
   app.post('/api/admin/futures/close-position', requireAdminAuth, (req, res) => {
-    const { positionId, closePrice: reqClosePrice, realizedPnlUsd: reqPnlUsd, position: fallbackPos } = req.body || {};
+    const {
+      positionId,
+      closePrice: reqClosePrice,
+      realizedPnlUsd: reqPnlUsd,
+      position: fallbackPos,
+      forceLiquidation,
+      status: reqStatus
+    } = req.body || {};
     if (!positionId || typeof positionId !== 'string') {
       return res.status(400).json({ success: false, message: 'ID posisi tidak valid.' });
     }
@@ -6951,16 +6958,20 @@ async function startServer() {
       });
     }
 
+    const isLiquidate = Boolean(forceLiquidation) || String(reqStatus || '').toLowerCase() === 'liquidated';
     const marginUsd = Number(pos.marginUsd) || 0;
     const leverage = Math.max(1, Number(pos.leverage) || 1);
     const notional = Number(pos.notionalSizeUsd) || (marginUsd * leverage);
     const closeFeeUsd = computeSafeServerTradeFeeUsd(notional, marginUsd, serverConfig.futuresConfig?.tradingFeePercent);
 
     const entryPrice = Number(pos.entryPrice) || 0;
+    const liqPrice = Number(pos.liquidationPrice) || 0;
     const resolvedClosePrice =
       Number(reqClosePrice) > 0
         ? Number(reqClosePrice)
-        : (Number(pos.markPrice) > 0 ? Number(pos.markPrice) : entryPrice);
+        : (isLiquidate && liqPrice > 0
+            ? liqPrice
+            : (Number(pos.markPrice) > 0 ? Number(pos.markPrice) : entryPrice));
 
     const qty = Number(pos.contractQuantity) > 0
       ? Number(pos.contractQuantity)
@@ -6968,17 +6979,19 @@ async function startServer() {
     const computedPnl = qty > 0 && entryPrice > 0
       ? Number(((pos.side === 'short' ? entryPrice - resolvedClosePrice : resolvedClosePrice - entryPrice) * qty).toFixed(2))
       : Number(pos.pnlUsd || 0);
-    const finalPnl = (reqPnlUsd !== undefined && Number.isFinite(Number(reqPnlUsd)))
-      ? Number(reqPnlUsd)
-      : (Number.isFinite(computedPnl) ? computedPnl : Number(pos.pnlUsd || 0));
+    const finalPnl = isLiquidate
+      ? Number((-Math.abs(marginUsd)).toFixed(2))
+      : ((reqPnlUsd !== undefined && Number.isFinite(Number(reqPnlUsd)))
+          ? Number(reqPnlUsd)
+          : (Number.isFinite(computedPnl) ? computedPnl : Number(pos.pnlUsd || 0)));
 
-    pos.status = 'closed';
+    pos.status = isLiquidate ? 'liquidated' : 'closed';
     pos.closedAt = Date.now();
     pos.closePrice = resolvedClosePrice;
     pos.markPrice = resolvedClosePrice;
     pos.realizedPnlUsd = finalPnl;
     pos.pnlUsd = finalPnl;
-    pos.pnlPercent = marginUsd > 0 ? Number(((finalPnl / marginUsd) * 100).toFixed(2)) : 0;
+    pos.pnlPercent = isLiquidate ? -100 : (marginUsd > 0 ? Number(((finalPnl / marginUsd) * 100).toFixed(2)) : 0);
     pos.closeFeeUsd = closeFeeUsd;
 
     serverFuturesStats.totalDevFeesUsd += closeFeeUsd;
@@ -6987,7 +7000,10 @@ async function startServer() {
     saveDatabase(true, true);
     res.json({
       success: true,
-      message: `Posisi ${pos.symbol} milik ${pos.userAddress || 'user'} berhasil ditutup oleh admin.`,
+      liquidated: isLiquidate,
+      message: isLiquidate
+        ? `Posisi ${pos.symbol} milik ${pos.userAddress || 'user'} berhasil dilikuidasi oleh admin.`
+        : `Posisi ${pos.symbol} milik ${pos.userAddress || 'user'} berhasil ditutup oleh admin.`,
       position: pos,
       stats: serverFuturesStats
     });

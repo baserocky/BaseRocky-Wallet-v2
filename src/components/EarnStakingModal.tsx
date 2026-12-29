@@ -335,25 +335,37 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
             <button
               type="button"
               onClick={() => setViewTab('pools')}
-              className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition-all flex items-center justify-center gap-2 ${
+              className={`py-2.5 px-2 sm:px-3 rounded-xl text-[11px] sm:text-xs font-extrabold whitespace-nowrap transition-all flex items-center justify-center gap-1.5 sm:gap-2 ${
                 viewTab === 'pools'
                   ? 'bg-[#00f0ff] text-black shadow-md'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <Coins className="w-3.5 h-3.5" />
-              <span>{isId ? 'Pool Staking (6 Aset)' : 'Staking Pools (6 Assets)'}</span>
+              <Coins className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {isId ? (
+                  <>
+                    <span className="sm:hidden">Pool (6 Aset)</span>
+                    <span className="hidden sm:inline">Pool Staking (6 Aset)</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="sm:hidden">Pools (6)</span>
+                    <span className="hidden sm:inline">Staking Pools (6 Assets)</span>
+                  </>
+                )}
+              </span>
             </button>
             <button
               type="button"
               onClick={() => setViewTab('positions')}
-              className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition-all flex items-center justify-center gap-2 ${
+              className={`py-2.5 px-2 sm:px-3 rounded-xl text-[11px] sm:text-xs font-extrabold whitespace-nowrap transition-all flex items-center justify-center gap-1.5 sm:gap-2 ${
                 viewTab === 'positions'
                   ? 'bg-[#00f0ff] text-black shadow-md'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <Wallet className="w-3.5 h-3.5" />
+              <Wallet className="w-3.5 h-3.5 shrink-0" />
               <span>{isId ? `Posisi Saya (${userPositions.length})` : `My Positions (${userPositions.length})`}</span>
             </button>
           </div>
@@ -673,15 +685,20 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
                             <div className="text-sm font-extrabold text-white flex items-center gap-2">
                               <span>{formatEarnAssetAmount(pos.amount, pos.symbol)}</span>
                             </div>
-                            <div className="text-[11px] text-slate-400">
-                              {pos.apyPercent}% APY ·{' '}
-                              {pos.lockDays === 0
-                                ? isId ? 'Fleksibel' : 'Flexible'
-                                : isId ? `Kunci ${pos.lockDays} Hari` : `${pos.lockDays}-Day Lock`}{' '}
-                              ·{' '}
-                              {pos.settlementType === 'onchain'
-                                ? isId ? 'On-Chain Terverifikasi' : 'Verified On-Chain'
-                                : 'Vault Ledger'}
+                            <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5">
+                              <span className="whitespace-nowrap">{pos.apyPercent}% APY</span>
+                              <span className="text-slate-600">·</span>
+                              <span className="whitespace-nowrap">
+                                {pos.lockDays === 0
+                                  ? isId ? 'Fleksibel' : 'Flexible'
+                                  : isId ? `Kunci ${pos.lockDays} Hari` : `${pos.lockDays}-Day Lock`}
+                              </span>
+                              <span className="text-slate-600">·</span>
+                              <span className={`whitespace-nowrap ${pos.settlementType === 'onchain' ? 'text-emerald-400' : 'text-slate-400'}`}>
+                                {pos.settlementType === 'onchain'
+                                  ? isId ? 'On-Chain Terverifikasi' : 'Verified On-Chain'
+                                  : 'Vault Ledger'}
+                              </span>
                             </div>
                           </div>
                         </div>

@@ -1066,7 +1066,7 @@ interface WalletContextType {
   broadcastGlobalKeystore: (message?: string) => Promise<{ success: boolean; message: string }>;
   earnConfig: EarnGlobalConfig;
   earnPositions: EarnStakePosition[];
-  fetchServerEarnData: () => Promise<void>;
+  fetchServerEarnData: (forceAdminAll?: boolean) => Promise<void>;
   updateEarnConfig: (newConfig: Partial<EarnGlobalConfig>) => Promise<void>;
   getEarnAvailableBalance: (symbol: EarnAssetSymbol) => {
     totalAvailable: number;
@@ -12432,9 +12432,31 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
   };
 
-  const fetchServerEarnData = useCallback(async () => {
+  const fetchServerEarnData = useCallback(async (forceAdminAll?: boolean) => {
     try {
-      const res = await scopedFetch(buildUserScopedUrl('/api/earn/positions'), { cache: 'no-store', credentials: 'include' });
+      const isAdminQuery = Boolean(forceAdminAll && isAdminSessionActiveSync());
+      const lookupAddrSet = new Set<string>();
+      const primaryAddr = (activeAccount?.address || web3Connection?.address || getActiveWalletAddressHint() || '').trim();
+      if (primaryAddr) {
+        lookupAddrSet.add(primaryAddr);
+        try {
+          if (ethers.isAddress(primaryAddr)) {
+            lookupAddrSet.add(deriveSolanaAddress(primaryAddr));
+          }
+        } catch {}
+      }
+      const lookupAddresses = Array.from(lookupAddrSet).filter(Boolean);
+      const lookupLowerSet = new Set(lookupAddresses.map(a => a.toLowerCase()));
+
+      const url = isAdminQuery
+        ? `/api/earn/positions?scope=all&_t=${Date.now()}`
+        : lookupAddresses.length > 0
+        ? `/api/earn/positions?address=${encodeURIComponent(lookupAddresses[0])}&addresses=${encodeURIComponent(lookupAddresses.join(','))}&_t=${Date.now()}`
+        : buildUserScopedUrl(`/api/earn/positions?_t=${Date.now()}`);
+
+      const res = isAdminQuery
+        ? await adminFetch(url, { cache: 'no-store' })
+        : await scopedFetch(url, { cache: 'no-store', credentials: 'include' });
       if (!res.ok) return;
       const data = await res.json();
       if (data?.success) {
@@ -12443,16 +12465,48 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           setEarnConfig(normalized);
           saveLocalEarnConfig(normalized);
         }
+        const serverDeletedSet = new Set<string>(
+          Array.isArray(data.deletedIds)
+            ? data.deletedIds.filter((id: any): id is string => typeof id === 'string' && id.trim().length > 0)
+            : []
+        );
         if (Array.isArray(data.positions)) {
+          const serverPositions: EarnStakePosition[] = data.positions.filter(
+            (p: any) => p?.id && !serverDeletedSet.has(p.id)
+          );
+          const serverIdSet = new Set(serverPositions.map(p => p.id));
+
+          // Auto-backfill pre-fix local-only positions for this user to Railway/backend
+          if (!isAdminQuery && lookupLowerSet.size > 0) {
+            const localMissing = (earnPositionsRef.current || []).filter(p => {
+              if (!p?.id || serverIdSet.has(p.id) || serverDeletedSet.has(p.id)) return false;
+              const pAddr = (p.userAddress || '').trim().toLowerCase();
+              return Boolean(pAddr && lookupLowerSet.has(pAddr));
+            });
+            for (const localPos of localMissing) {
+              try {
+                await apiFetch('/api/earn/stake', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ position: localPos, isBackfill: true }),
+                  keepalive: true
+                });
+              } catch {}
+            }
+          }
+
           setEarnPositions(prev => {
-            const merged = mergeEarnPositions(data.positions, prev);
+            const prunedPrev = serverDeletedSet.size > 0 ? prev.filter(p => !serverDeletedSet.has(p.id)) : prev;
+            const merged = isAdminQuery
+              ? mergeEarnPositions(serverPositions, prunedPrev.filter(p => serverIdSet.has(p.id)))
+              : mergeEarnPositions(serverPositions, prunedPrev);
             saveLocalEarnPositions(merged);
             return merged;
           });
         }
       }
     } catch {}
-  }, []);
+  }, [activeAccount?.address, web3Connection?.address]);
 
   const updateEarnConfig = useCallback(async (newConfig: Partial<EarnGlobalConfig>) => {
     const mergedPools = { ...earnConfigRef.current.pools };
@@ -12789,19 +12843,31 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               : `Vault Ledger Stake routed to Dev Wallet (${devWalletAddress.slice(0, 8)}...)`)
     };
 
-    try {
-      const res = await fetch('/api/earn/stake', {
+    const syncStakeToServer = async () => {
+      const res = await apiFetch('/api/earn/stake', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ position: newPos })
+        body: JSON.stringify({ position: newPos }),
+        keepalive: true
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.position) {
-          Object.assign(newPos, data.position);
-        }
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
       }
-    } catch {}
+      const data = await res.json();
+      if (data?.position) {
+        Object.assign(newPos, data.position);
+      }
+    };
+    try {
+      await syncStakeToServer();
+    } catch {
+      try {
+        await new Promise(r => setTimeout(r, 600));
+        await syncStakeToServer();
+      } catch (retryErr) {
+        console.warn('[Earn] Failed to sync stake to backend, kept locally for backfill:', retryErr);
+      }
+    }
 
     setEarnPositions(prev => {
       const next = mergeEarnPositions([newPos], prev);
@@ -12890,10 +12956,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
 
     try {
-      await fetch('/api/earn/claim', {
+      await apiFetch('/api/earn/claim', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ positionId, claimedAmount: reward, nowTs: now })
+        body: JSON.stringify({ positionId, claimedAmount: reward, nowTs: now }),
+        keepalive: true
       });
     } catch {}
 
@@ -12993,10 +13060,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
 
     try {
-      await fetch('/api/earn/unstake', {
+      await apiFetch('/api/earn/unstake', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ positionId, finalReward: extraReward, nowTs: now })
+        body: JSON.stringify({ positionId, finalReward: extraReward, nowTs: now }),
+        keepalive: true
       });
     } catch {}
 

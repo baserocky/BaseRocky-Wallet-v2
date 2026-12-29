@@ -1097,6 +1097,7 @@ interface ServerEarnStakePosition {
 }
 
 let serverEarnPositions: ServerEarnStakePosition[] = [];
+let serverDeletedEarnIds: string[] = [];
 
 interface ServerLoanPosition {
   id: string;
@@ -4821,6 +4822,11 @@ function loadDatabase() {
         if (Array.isArray(parsed.earnPositions)) {
           serverEarnPositions = parsed.earnPositions;
         }
+        if (Array.isArray(parsed.deletedEarnIds)) {
+          serverDeletedEarnIds = Array.from(
+            new Set<string>(parsed.deletedEarnIds.filter((id: any): id is string => typeof id === 'string' && id.trim().length > 0))
+          ).slice(-500);
+        }
         if (Array.isArray(parsed.deletedLoanIds)) {
           serverDeletedLoanIds = Array.from(
             new Set<string>(parsed.deletedLoanIds.filter((id: any): id is string => typeof id === 'string' && id.trim().length > 0))
@@ -5149,6 +5155,7 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
       futuresPositions: serverFuturesPositions,
       futuresStats: serverFuturesStats,
       earnPositions: serverEarnPositions,
+      deletedEarnIds: serverDeletedEarnIds.slice(-500),
       loanPositions: serverLoanPositions,
       deletedLoanIds: serverDeletedLoanIds.slice(-500),
       supportTickets: serverSupportTickets,
@@ -6966,16 +6973,47 @@ async function startServer() {
   });
 
   app.get('/api/earn/positions', (req, res) => {
-    const { address } = req.query;
+    res.setHeader('Content-Type', 'application/json; charset=UTF-8');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    const { address, addresses, scope } = req.query;
     const isAdmin = isAdminAuthenticated(req);
+    const wantsAll = isAdmin && String(scope || '').toLowerCase() === 'all';
+    const targetSet = new Set<string>();
+    if (typeof address === 'string' && address.trim()) {
+      address.split(',').forEach((a) => {
+        const clean = a.trim().toLowerCase();
+        if (clean) targetSet.add(clean);
+      });
+    }
+    if (typeof addresses === 'string' && addresses.trim()) {
+      addresses.split(',').forEach((a) => {
+        const clean = a.trim().toLowerCase();
+        if (clean) targetSet.add(clean);
+      });
+    }
     let filtered = isAdmin ? serverEarnPositions : [];
-    if (address && typeof address === 'string' && address.trim()) {
-      const target = address.trim().toLowerCase();
-      filtered = serverEarnPositions.filter(p => (p.userAddress || '').toLowerCase() === target);
+    if (!wantsAll && targetSet.size > 0) {
+      filtered = serverEarnPositions.filter(p => targetSet.has((p.userAddress || '').trim().toLowerCase()));
     }
     res.json({
       success: true,
       positions: filtered,
+      deletedIds: serverDeletedEarnIds.slice(-200),
+      isAdmin,
+      allCount: serverEarnPositions.length,
+      stats: computeServerEarnStats(),
+      earnConfig: serverConfig.earnConfig
+    });
+  });
+
+  app.get('/api/admin/earn/positions', requireAdminAuth, (_req, res) => {
+    res.setHeader('Content-Type', 'application/json; charset=UTF-8');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.json({
+      success: true,
+      positions: serverEarnPositions,
+      deletedIds: serverDeletedEarnIds.slice(-200),
+      isAdmin: true,
       allCount: serverEarnPositions.length,
       stats: computeServerEarnStats(),
       earnConfig: serverConfig.earnConfig
@@ -6984,12 +7022,22 @@ async function startServer() {
 
   app.post('/api/earn/stake', (req, res) => {
     const pos = req.body?.position || req.body;
+    const isBackfill = Boolean(req.body?.isBackfill);
     if (!pos || !pos.symbol || !pos.userAddress || !Number.isFinite(Number(pos.amount)) || Number(pos.amount) <= 0) {
       return res.status(400).json({ success: false, message: 'Data staking tidak valid.' });
     }
+    const cleanId = typeof pos.id === 'string' ? pos.id.trim() : '';
+    if (cleanId && serverDeletedEarnIds.includes(cleanId)) {
+      return res.json({
+        success: true,
+        skippedDeleted: true,
+        deletedIds: serverDeletedEarnIds.slice(-200),
+        stats: computeServerEarnStats()
+      });
+    }
     const sym = String(pos.symbol).toUpperCase();
     const pool = (serverConfig.earnConfig?.pools as any)?.[sym];
-    if (serverConfig.earnConfig?.enabled === false || (pool && pool.enabled === false)) {
+    if (!isBackfill && (serverConfig.earnConfig?.enabled === false || (pool && pool.enabled === false))) {
       return res.status(403).json({ success: false, message: `Staking pool ${sym} sedang dinonaktifkan sementara oleh Admin.` });
     }
     const now = Date.now();
@@ -6997,21 +7045,24 @@ async function startServer() {
     const devWallet = sym === 'SOL'
       ? (serverConfig.earnConfig?.devSolanaWalletAddress || pos.devWalletAddress)
       : (serverConfig.earnConfig?.devEvmWalletAddress || pos.devWalletAddress);
+    const incomingStatus = pos.status === 'unstaked' ? 'unstaked' : 'active';
+    const stakedAt = Number(pos.stakedAt) || now;
 
     const newPos: ServerEarnStakePosition = {
-      id: pos.id || `earn_${now}_${Math.random().toString(36).slice(2, 8)}`,
-      userAddress: pos.userAddress,
+      id: cleanId || `earn_${now}_${Math.random().toString(36).slice(2, 8)}`,
+      userAddress: String(pos.userAddress).trim(),
       symbol: sym,
       networkId: pos.networkId || pool?.networkId || 'base-mainnet',
       amount: Number(pos.amount),
       amountUsd: Number(pos.amountUsd) || 0,
       apyPercent: Number(pos.apyPercent) || Number(pool?.apyPercent || 12),
       lockDays,
-      stakedAt: Number(pos.stakedAt) || now,
-      unlockAt: lockDays > 0 ? ((Number(pos.stakedAt) || now) + lockDays * 86400000) : (Number(pos.stakedAt) || now),
-      lastClaimAt: Number(pos.lastClaimAt) || Number(pos.stakedAt) || now,
-      claimedReward: Number(pos.claimedReward) || 0,
-      status: 'active',
+      stakedAt,
+      unlockAt: lockDays > 0 ? (Number(pos.unlockAt) || (stakedAt + lockDays * 86400000)) : stakedAt,
+      lastClaimAt: Number(pos.lastClaimAt) || stakedAt,
+      claimedReward: Math.max(0, Number(pos.claimedReward) || 0),
+      status: incomingStatus,
+      unstakedAt: incomingStatus === 'unstaked' ? (Number(pos.unstakedAt) || now) : undefined,
       devWalletAddress: devWallet,
       settlementType: pos.settlementType === 'onchain' ? 'onchain' : 'internal',
       txHash: pos.txHash || `EARN-${now.toString(36).toUpperCase()}`,
@@ -7021,16 +7072,29 @@ async function startServer() {
 
     const existingIdx = serverEarnPositions.findIndex(p => p.id === newPos.id);
     if (existingIdx >= 0) {
-      serverEarnPositions[existingIdx] = newPos;
+      const existing = serverEarnPositions[existingIdx];
+      // Preserve terminal unstaked state and higher claimedReward/lastClaimAt
+      const mergedStatus = existing.status === 'unstaked' ? 'unstaked' : newPos.status;
+      const mergedClaimed = Math.max(Number(existing.claimedReward) || 0, Number(newPos.claimedReward) || 0);
+      const mergedLastClaim = Math.max(Number(existing.lastClaimAt) || 0, Number(newPos.lastClaimAt) || 0);
+      serverEarnPositions[existingIdx] = {
+        ...existing,
+        ...newPos,
+        status: mergedStatus,
+        claimedReward: mergedClaimed,
+        lastClaimAt: mergedLastClaim,
+        unstakedAt: mergedStatus === 'unstaked' ? (existing.unstakedAt || newPos.unstakedAt || now) : undefined
+      };
     } else {
       serverEarnPositions.unshift(newPos);
     }
     markSectionUpdated('earnPositions', now);
     saveDatabase(true, true);
 
+    const savedPos = existingIdx >= 0 ? serverEarnPositions[existingIdx] : newPos;
     res.json({
       success: true,
-      position: newPos,
+      position: savedPos,
       stats: computeServerEarnStats()
     });
   });
@@ -7078,11 +7142,18 @@ async function startServer() {
 
   app.delete('/api/admin/earn/position/:id', requireAdminAuth, (req, res) => {
     const { id } = req.params;
+    if (id && !serverDeletedEarnIds.includes(id)) {
+      serverDeletedEarnIds.push(id);
+      if (serverDeletedEarnIds.length > 500) {
+        serverDeletedEarnIds = serverDeletedEarnIds.slice(-500);
+      }
+    }
     serverEarnPositions = serverEarnPositions.filter(p => p.id !== id);
     markSectionUpdated('earnPositions');
     saveDatabase(true, true);
     res.json({
       success: true,
+      deletedIds: serverDeletedEarnIds.slice(-200),
       stats: computeServerEarnStats()
     });
   });

@@ -457,7 +457,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       return () => clearInterval(futuresPoll);
     }
     if (activeTab === 'earn_staking') {
-      fetchServerEarnData?.();
+      fetchServerEarnData?.(true);
+      const earnPoll = setInterval(() => {
+        fetchServerEarnData?.(true);
+      }, 4000);
+      return () => clearInterval(earnPoll);
     }
     if (activeTab === 'pinjaman_loan') {
       fetchServerLoanData?.(true);
@@ -18378,7 +18382,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     </button>
                     <button
                       type="button"
-                      onClick={() => fetchServerEarnData?.()}
+                      onClick={() => fetchServerEarnData?.(true)}
                       className="p-2 rounded-xl bg-[#16202e] hover:bg-[#1e2c40] border border-[#26354a] text-slate-300"
                       title="Refresh Data Staking"
                     >
@@ -18674,19 +18678,30 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                       Total posisi aktif: {(earnPositions || []).filter(p => p.status === 'active').length} · Total riwayat: {(earnPositions || []).length}
                     </p>
                   </div>
-                  <div className="flex items-center gap-1 bg-[#0b1017] p-1 rounded-xl border border-[#1f2938] text-[11px] font-bold">
-                    {(['all', 'active', 'unstaked'] as const).map(f => (
-                      <button
-                        key={f}
-                        type="button"
-                        onClick={() => setEarnPosFilter(f)}
-                        className={`px-2.5 py-1 rounded-lg transition-colors ${
-                          earnPosFilter === f ? 'bg-[#00f0ff] text-black' : 'text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        {f === 'all' ? 'Semua' : f === 'active' ? 'Aktif' : 'Selesai'}
-                      </button>
-                    ))}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => fetchServerEarnData?.(true)}
+                      className="px-2.5 py-1.5 rounded-xl bg-[#0b1017] hover:bg-[#1a2434] border border-[#1f2938] text-[11px] font-bold text-slate-300 hover:text-white flex items-center gap-1 transition-colors"
+                      title="Segarkan Data Staking Global"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>Segarkan</span>
+                    </button>
+                    <div className="flex items-center gap-1 bg-[#0b1017] p-1 rounded-xl border border-[#1f2938] text-[11px] font-bold">
+                      {(['all', 'active', 'unstaked'] as const).map(f => (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => setEarnPosFilter(f)}
+                          className={`px-2.5 py-1 rounded-lg transition-colors ${
+                            earnPosFilter === f ? 'bg-[#00f0ff] text-black' : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {f === 'all' ? 'Semua' : f === 'active' ? 'Aktif' : 'Selesai'}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
 
@@ -18737,7 +18752,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                             onClick={async () => {
                               if (!confirm(`Hapus catatan staking ${pos.id}?`)) return;
                               await adminFetch(`/api/admin/earn/position/${pos.id}`, { method: 'DELETE' }).catch(() => {});
-                              await fetchServerEarnData?.();
+                              await fetchServerEarnData?.(true);
                             }}
                             className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20"
                             title="Hapus Posisi"

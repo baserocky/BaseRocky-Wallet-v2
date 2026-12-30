@@ -36,8 +36,11 @@ import {
   Copy,
   History,
   AlertTriangle,
-  Wallet
+  Wallet,
+  Rocket,
+  TrendingUp
 } from 'lucide-react';
+import { TokenLaunchpadModal, LaunchpadTab } from './TokenLaunchpadModal';
 
 interface CreateTokenModalProps {
   onClose: () => void;
@@ -89,6 +92,7 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
   const [deployedHistory, setDeployedHistory] = useState<DeployedTokenRecord[]>(() => getLocalDeployedTokens());
 
   const [dynamicFees, setDynamicFees] = useState(() => getTokenCreationFees());
+  const [launchpadTarget, setLaunchpadTarget] = useState<{ token: DeployedTokenRecord; tab: LaunchpadTab } | null>(null);
 
   // Immediately pull latest global fees & deployed tokens from server on modal mount
   useEffect(() => {
@@ -437,21 +441,51 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
               </div>
             </div>
 
-            {onAddLiquidity && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (createdToken) {
+            {/* Direct Launchpad Connections: Presale, Real On-Chain DEX Liquidity, Futures Market */}
+            <div className="p-3.5 bg-[#121923] border border-[#212835] rounded-2xl space-y-2.5">
+              <div className="text-[11px] font-extrabold text-slate-200 flex items-center gap-1.5">
+                <Rocket className="w-3.5 h-3.5 text-amber-400" />
+                <span>{isId ? 'Lanjutkan Langsung ke Launchpad & Market' : 'Launch Directly to Ecosystem'}</span>
+              </div>
+              <div className="grid grid-cols-1 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setLaunchpadTarget({ token: createdToken, tab: 'presale' })}
+                  className="w-full py-3 bg-amber-400 hover:bg-amber-300 text-black font-extrabold rounded-xl text-xs flex items-center justify-center gap-2 transition-all active:scale-[0.98]"
+                >
+                  <Rocket className="w-4 h-4" />
+                  <span>{isId ? 'Ajukan Presale Token Ini' : 'Launch Presale for This Token'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLaunchpadTarget({ token: createdToken, tab: 'dex' })}
+                  className="w-full py-3 bg-gradient-to-r from-[#00f0ff] to-[#00ffa3] hover:from-[#00d8e6] hover:to-[#00e693] text-black font-extrabold rounded-xl text-xs flex items-center justify-center gap-2 transition-all active:scale-[0.98]"
+                >
+                  <Droplets className="w-4 h-4" />
+                  <span>{isId ? 'Listing DEX & Tambah Likuiditas Nyata' : 'List on DEX & Add Real Liquidity'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLaunchpadTarget({ token: createdToken, tab: 'futures' })}
+                  className="w-full py-3 bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-300 font-extrabold rounded-xl text-xs flex items-center justify-center gap-2 transition-all active:scale-[0.98]"
+                >
+                  <TrendingUp className="w-4 h-4" />
+                  <span>{isId ? 'Listing di Market Futures Rocky Wallet' : 'List on Rocky Wallet Futures Market'}</span>
+                </button>
+              </div>
+              {onAddLiquidity && (
+                <button
+                  type="button"
+                  onClick={() => {
                     onAddLiquidity(createdToken);
                     onClose();
-                  }
-                }}
-                className="w-full py-3.5 bg-gradient-to-r from-[#00f0ff] to-[#00ffa3] hover:from-[#00d8e6] hover:to-[#00e693] text-black font-extrabold rounded-2xl text-xs flex items-center justify-center gap-2 shadow-lg shadow-[#00f0ff]/20 transition-all active:scale-[0.98]"
-              >
-                <Droplets className="w-4 h-4" />
-                <span>{isId ? 'Tambahkan Likuiditas DEX Sekarang' : 'Add DEX Liquidity Now'}</span>
-              </button>
-            )}
+                  }}
+                  className="w-full py-2 text-[11px] text-slate-400 hover:text-[#00f0ff] font-semibold"
+                >
+                  {isId ? 'Buka Menu Likuiditas Trade View →' : 'Open Trade View Liquidity Tab →'}
+                </button>
+              )}
+            </div>
 
             <button
               onClick={onClose}
@@ -520,6 +554,33 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
                           </a>
                         )}
                       </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setLaunchpadTarget({ token: tok, tab: 'presale' })}
+                        className="py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-[10px] font-bold flex items-center justify-center gap-1"
+                      >
+                        <Rocket className="w-3 h-3" />
+                        <span>Presale</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLaunchpadTarget({ token: tok, tab: 'dex' })}
+                        className="py-1.5 rounded-lg bg-[#00f0ff]/10 hover:bg-[#00f0ff]/20 border border-[#00f0ff]/30 text-[#00f0ff] text-[10px] font-bold flex items-center justify-center gap-1"
+                      >
+                        <Droplets className="w-3 h-3" />
+                        <span>DEX &amp; LP</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLaunchpadTarget({ token: tok, tab: 'futures' })}
+                        className="py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-[10px] font-bold flex items-center justify-center gap-1"
+                      >
+                        <TrendingUp className="w-3 h-3" />
+                        <span>Futures</span>
+                      </button>
                     </div>
                   </div>
                 );
@@ -827,6 +888,14 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
           </div>
         )}
       </div>
+
+      {launchpadTarget && (
+        <TokenLaunchpadModal
+          token={launchpadTarget.token}
+          initialTab={launchpadTarget.tab}
+          onClose={() => setLaunchpadTarget(null)}
+        />
+      )}
     </div>
   );
 };

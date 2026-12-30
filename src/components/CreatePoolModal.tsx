@@ -400,10 +400,12 @@ export const CreatePoolModal: React.FC<CreatePoolModalProps> = ({
                   </div>
                 </div>
 
-                <div className="p-2 bg-emerald-500/10 border border-emerald-500/20 rounded-xl flex items-center gap-2 text-[11px] text-emerald-300">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <div className="p-2 bg-amber-500/10 border border-amber-500/25 rounded-xl flex items-center gap-2 text-[11px] text-amber-200">
+                  <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
                   <span>
-                    {isId ? 'Semua proses smart contract di atas dibuat otomatis oleh sistem. Anda tidak perlu menulis kode manual!' : 'All smart contract processes are automated by the platform. No manual coding required!'}
+                    {isId
+                      ? 'Form ini mendaftarkan pool internal DEX di Rocky Wallet. Untuk menyetor likuiditas nyata on-chain (Uniswap V2 / PancakeSwap V2 / SushiSwap / QuickSwap), buka menu Create Token → tombol DEX & LP.'
+                      : 'This form registers an internal Rocky Wallet DEX pool. For real on-chain V2 liquidity (Uniswap V2 / PancakeSwap V2 / SushiSwap / QuickSwap), use Create Token → DEX & LP.'}
                   </span>
                 </div>
               </div>

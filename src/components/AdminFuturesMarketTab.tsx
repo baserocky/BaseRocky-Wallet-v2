@@ -82,6 +82,7 @@ const parseLocaleNumber = (raw: string | number | null | undefined): number => {
 import { broadcastDeveloperControlGlobally } from '../services/globalDeveloperSyncService';
 import { compressImageFile } from '../services/imageCompressor';
 import { NativeBridge } from '../services/nativeBridge';
+import { AdminLaunchpadQueueSection } from './AdminLaunchpadQueueSection';
 
 interface AdminFuturesMarketTabProps {
   futuresConfig: FuturesConfig;
@@ -956,6 +957,12 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
 
   return (
     <div className="space-y-4">
+      <AdminLaunchpadQueueSection
+        onPairApproved={() => {
+          syncFuturesPairsWithServer().then(() => setPairs(getAllFuturesPairs(true))).catch(() => setPairs(getAllFuturesPairs(true)));
+        }}
+        onToast={onToast}
+      />
       {/* Header & Global Master Switches */}
       <div className="bg-[#0e1520] border border-[#1f2c3f] rounded-2xl p-4 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#1b2738] pb-3">

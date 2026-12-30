@@ -169,6 +169,11 @@ export async function createPoolOnServer(params: {
   userAddress: string;
   feeApyPercent?: number;
   poolFeePercent?: number;
+  isOnChain?: boolean;
+  txHash?: string;
+  pairAddress?: string;
+  routerName?: string;
+  feeTxHash?: string;
 }): Promise<{ success: boolean; pool: LiquidityPool; position: UserLiquidityPosition; allPools: LiquidityPool[]; userPositions: UserLiquidityPosition[]; message?: string }> {
   const res = await fetch('/api/pools/create', {
     method: 'POST',

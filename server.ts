@@ -2740,7 +2740,50 @@ interface ServerLiquidityPool {
   totalLpTokens: string;
   poolFeePercent: number;
   createdAt: number;
+  isOnChain?: boolean;
+  txHash?: string;
+  pairAddress?: string;
+  routerName?: string;
+  feeTxHash?: string;
 }
+
+interface ServerFuturesListingRequest {
+  id: string;
+  symbol: string;
+  baseSymbol: string;
+  name: string;
+  networkId: string;
+  contractAddress: string;
+  initialPriceUsd: number;
+  maxLeverage: number;
+  logoUrl?: string;
+  description?: string;
+  creatorWalletAddress: string;
+  creatorFeeSharePercent: number;
+  feePaidAmount: number;
+  feePaidCurrency: string;
+  feeTxHash: string;
+  feeExplorerUrl?: string;
+  status: 'pending' | 'approved' | 'rejected';
+  rejectionReason?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+let serverLaunchpadFees: Record<string, { presaleListingFee: number; dexListingFee: number; futuresListingFee: number; currencySymbol: string; isEnabled: boolean }> = {
+  'base-mainnet': { presaleListingFee: 0.005, dexListingFee: 0.003, futuresListingFee: 0.01, currencySymbol: 'ETH', isEnabled: true },
+  'ethereum': { presaleListingFee: 0.015, dexListingFee: 0.01, futuresListingFee: 0.025, currencySymbol: 'ETH', isEnabled: true },
+  'bsc': { presaleListingFee: 0.03, dexListingFee: 0.02, futuresListingFee: 0.05, currencySymbol: 'BNB', isEnabled: true },
+  'arbitrum': { presaleListingFee: 0.005, dexListingFee: 0.003, futuresListingFee: 0.01, currencySymbol: 'ETH', isEnabled: true },
+  'optimism': { presaleListingFee: 0.005, dexListingFee: 0.003, futuresListingFee: 0.01, currencySymbol: 'ETH', isEnabled: true },
+  'polygon': { presaleListingFee: 10, dexListingFee: 5, futuresListingFee: 20, currencySymbol: 'POL', isEnabled: true },
+  'avalanche': { presaleListingFee: 0.2, dexListingFee: 0.1, futuresListingFee: 0.4, currencySymbol: 'AVAX', isEnabled: true },
+  'morph': { presaleListingFee: 0.005, dexListingFee: 0.003, futuresListingFee: 0.01, currencySymbol: 'ETH', isEnabled: true },
+  'robinhood-chain': { presaleListingFee: 0.005, dexListingFee: 0.003, futuresListingFee: 0.01, currencySymbol: 'ETH', isEnabled: true },
+  'solana': { presaleListingFee: 0.1, dexListingFee: 0.05, futuresListingFee: 0.2, currencySymbol: 'SOL', isEnabled: true }
+};
+
+let serverFuturesListingRequests: ServerFuturesListingRequest[] = [];
 
 let serverLiquidityPools: ServerLiquidityPool[] = [
   {
@@ -2749,7 +2792,7 @@ let serverLiquidityPools: ServerLiquidityPool[] = [
     tokenA: {
       symbol: 'BROCK',
       name: 'BaseRocky',
-      address: '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900',
+      address: '0xc72Ff2428533D20225AaBa77bEB368844dfd7898',
       reserve: '50000000',
       priceUsd: 0.0000536
     },
@@ -5086,6 +5129,12 @@ function loadDatabase() {
         } else if (parsed.config?.tokenCreationFees && typeof parsed.config.tokenCreationFees === 'object') {
           serverConfig.tokenCreationFees = { ...serverConfig.tokenCreationFees, ...parsed.config.tokenCreationFees };
         }
+        if (parsed.launchpadFees && typeof parsed.launchpadFees === 'object') {
+          serverLaunchpadFees = { ...serverLaunchpadFees, ...parsed.launchpadFees };
+        }
+        if (Array.isArray(parsed.futuresListingRequests)) {
+          serverFuturesListingRequests = parsed.futuresListingRequests;
+        }
         if (Array.isArray(parsed.liquidityPools) && parsed.liquidityPools.length > 0) {
           serverLiquidityPools = parsed.liquidityPools;
         }
@@ -5232,6 +5281,8 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
       config: serverConfig,
       liquidityPools: serverLiquidityPools,
       userLiquidityPositions: serverUserLiquidityPositions,
+      launchpadFees: serverLaunchpadFees,
+      futuresListingRequests: serverFuturesListingRequests,
       botTrades: serverBotTrades,
       botConfig: serverBotConfig,
       botVault: serverBotVault,
@@ -6349,6 +6400,102 @@ async function startServer() {
       });
     }
     return res.status(404).json({ success: false, message: 'Campaign not found' });
+  });
+
+  // 2b. Launchpad Fees & Creator Presale Submission API
+  app.get('/api/launchpad/fees', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.json({ success: true, fees: serverLaunchpadFees });
+  });
+
+  app.post('/api/admin/launchpad/fees', requireAdminAuth, (req, res) => {
+    const incoming = req.body?.fees;
+    if (!incoming || typeof incoming !== 'object') {
+      return res.status(400).json({ success: false, message: 'Invalid launchpad fees payload' });
+    }
+    const next: typeof serverLaunchpadFees = { ...serverLaunchpadFees };
+    for (const [netId, cfg] of Object.entries(incoming as Record<string, any>)) {
+      if (!cfg || typeof cfg !== 'object') continue;
+      const base = next[netId] || {
+        presaleListingFee: 0.005,
+        dexListingFee: 0.003,
+        futuresListingFee: 0.01,
+        currencySymbol: 'ETH',
+        isEnabled: true
+      };
+      next[netId] = {
+        presaleListingFee: Math.max(0, Number(cfg.presaleListingFee ?? base.presaleListingFee) || 0),
+        dexListingFee: Math.max(0, Number(cfg.dexListingFee ?? base.dexListingFee) || 0),
+        futuresListingFee: Math.max(0, Number(cfg.futuresListingFee ?? base.futuresListingFee) || 0),
+        currencySymbol: String(cfg.currencySymbol || base.currencySymbol || 'ETH'),
+        isEnabled: cfg.isEnabled !== false
+      };
+    }
+    serverLaunchpadFees = next;
+    saveDatabase(true, true);
+    res.json({ success: true, fees: serverLaunchpadFees });
+  });
+
+  app.post('/api/presale/submit', (req, res) => {
+    const b = req.body || {};
+    const tokenSymbol = String(b.tokenSymbol || '').trim().toUpperCase();
+    const tokenName = String(b.tokenName || tokenSymbol).trim();
+    const tokenContractAddress = String(b.tokenContractAddress || '').trim();
+    const networkId = String(b.networkId || 'base-mainnet').trim();
+    const submitterAddress = String(b.submitterAddress || '').trim();
+    const treasuryRecipientAddress = String(b.treasuryRecipientAddress || submitterAddress).trim();
+    const feeCfg = serverLaunchpadFees[networkId];
+    const requiredFee = feeCfg && feeCfg.isEnabled !== false ? feeCfg.presaleListingFee : 0;
+    const devFeeTxHash = String(b.devFeeTxHash || '').trim();
+
+    if (!tokenSymbol || !tokenContractAddress || !submitterAddress) {
+      return res.status(400).json({ success: false, message: 'Simbol token, alamat kontrak, dan dompet pengaju wajib diisi.' });
+    }
+    if (requiredFee > 0 && (!devFeeTxHash || devFeeTxHash.length < 20)) {
+      return res.status(400).json({ success: false, message: 'Bukti transaksi pembayaran biaya launchpad presale on-chain wajib disertakan.' });
+    }
+
+    const durationDays = Math.max(1, Math.min(90, Number(b.durationDays) || 7));
+    const nowTs = Date.now();
+    const campaignRaw: any = {
+      id: `campaign_user_${tokenSymbol.toLowerCase().replace(/[^a-z0-9]/g, '')}_${nowTs}`,
+      tokenName,
+      tokenSymbol,
+      tokenContractAddress,
+      presaleContractAddress: treasuryRecipientAddress,
+      treasuryRecipientAddress,
+      submitterAddress,
+      networkId,
+      tokenDecimals: Number(b.tokenDecimals) || 18,
+      totalSupply: String(b.totalSupply || '1,000,000,000'),
+      presalePriceUsd: Math.max(0.00000001, Number(b.presalePriceUsd) || 0.0001),
+      listingPriceUsd: Math.max(0.00000001, Number(b.listingPriceUsd) || 0.0002),
+      softCapEth: Math.max(0.01, Number(b.softCapEth) || 1),
+      hardCapEth: Math.max(0.05, Number(b.hardCapEth) || 10),
+      totalRaisedEth: 0,
+      minBuyEth: Math.max(0.001, Number(b.minBuyEth) || 0.01),
+      maxBuyEth: Math.max(0.01, Number(b.maxBuyEth) || 5),
+      startTime: nowTs,
+      endTime: nowTs + durationDays * 86400000,
+      status: 'pending_approval',
+      approvalStatus: 'pending',
+      isVerifiedOnChain: true,
+      logoUrl: b.logoUrl || '/baserocky.png',
+      description: String(b.description || `Presale resmi token ${tokenName} (${tokenSymbol}) melalui Create Token Launchpad.`).slice(0, 600),
+      website: b.website || '',
+      telegram: b.telegram || '',
+      twitter: b.twitter || '',
+      devFeePaidAmount: Number(b.devFeePaidAmount) || requiredFee,
+      devFeePaidCurrency: String(b.devFeePaidCurrency || feeCfg?.currencySymbol || 'ETH'),
+      devFeeTxHash,
+      updatedAt: nowTs
+    };
+
+    const sanitized = sanitizeCampaigns([campaignRaw])[0];
+    serverCampaigns.unshift(sanitized);
+    markSectionUpdated('campaigns', nowTs);
+    saveDatabase(true, true);
+    res.json({ success: true, campaign: sanitized });
   });
 
   // 3. Deposit & Withdrawal Orders API
@@ -10446,6 +10593,143 @@ async function startServer() {
     });
   });
 
+  // Creator Futures Listing Requests API
+  app.get('/api/futures/listing-requests', (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    const addr = String(req.query.creatorAddress || '').trim().toLowerCase();
+    const list = addr
+      ? serverFuturesListingRequests.filter(r => (r.creatorWalletAddress || '').toLowerCase() === addr)
+      : serverFuturesListingRequests.map(r => ({
+          id: r.id,
+          symbol: r.symbol,
+          baseSymbol: r.baseSymbol,
+          name: r.name,
+          networkId: r.networkId,
+          status: r.status,
+          createdAt: r.createdAt
+        }));
+    res.json({ success: true, requests: list });
+  });
+
+  app.get('/api/admin/futures/listing-requests', requireAdminAuth, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.json({ success: true, requests: serverFuturesListingRequests });
+  });
+
+  app.post('/api/futures/listing-requests', (req, res) => {
+    const b = req.body || {};
+    const baseSymbol = String(b.symbol || '').trim().toUpperCase().replace('/USDT', '').replace(/[^A-Z0-9_-]/g, '');
+    const name = String(b.name || baseSymbol).trim();
+    const networkId = String(b.networkId || 'base-mainnet').trim();
+    const contractAddress = String(b.contractAddress || '').trim();
+    const creatorWalletAddress = String(b.creatorWalletAddress || '').trim();
+    const feeCfg = serverLaunchpadFees[networkId];
+    const requiredFee = feeCfg && feeCfg.isEnabled !== false ? feeCfg.futuresListingFee : 0;
+    const feeTxHash = String(b.feeTxHash || '').trim();
+
+    if (!baseSymbol || !contractAddress || !creatorWalletAddress) {
+      return res.status(400).json({ success: false, message: 'Simbol, alamat kontrak, dan wallet kreator wajib diisi.' });
+    }
+    if (requiredFee > 0 && (!feeTxHash || feeTxHash.length < 20)) {
+      return res.status(400).json({ success: false, message: 'Bukti transaksi biaya listing Market Futures on-chain wajib disertakan.' });
+    }
+
+    const nowTs = Date.now();
+    const reqRecord: ServerFuturesListingRequest = {
+      id: `fut_req_${baseSymbol.toLowerCase()}_${nowTs}`,
+      symbol: `${baseSymbol}/USDT`,
+      baseSymbol,
+      name,
+      networkId,
+      contractAddress,
+      initialPriceUsd: Math.max(0.00000001, Number(b.initialPriceUsd) || 0.001),
+      maxLeverage: Math.max(2, Math.min(50, Math.round(Number(b.maxLeverage) || 20))),
+      logoUrl: b.logoUrl || '/baserocky.png',
+      description: String(b.description || '').slice(0, 400),
+      creatorWalletAddress,
+      creatorFeeSharePercent: Math.max(0, Math.min(50, Number(b.creatorFeeSharePercent) || 25)),
+      feePaidAmount: Number(b.feePaidAmount) || requiredFee,
+      feePaidCurrency: String(b.feePaidCurrency || feeCfg?.currencySymbol || 'ETH'),
+      feeTxHash,
+      feeExplorerUrl: b.feeExplorerUrl || '',
+      status: 'pending',
+      createdAt: nowTs,
+      updatedAt: nowTs
+    };
+    serverFuturesListingRequests.unshift(reqRecord);
+    saveDatabase(true, true);
+    res.json({ success: true, request: reqRecord });
+  });
+
+  app.post('/api/admin/futures/listing-requests/:id/approve', requireAdminAuth, async (req, res) => {
+    const { id } = req.params;
+    const target = serverFuturesListingRequests.find(r => r.id === id);
+    if (!target) {
+      return res.status(404).json({ success: false, message: 'Pengajuan listing futures tidak ditemukan.' });
+    }
+    const nowTs = Date.now();
+    target.status = 'approved';
+    target.updatedAt = nowTs;
+    target.rejectionReason = undefined;
+
+    removeSymbolFromDeletedFuturesPairs(target.symbol);
+    const newPair = stripUndefinedDeep({
+      symbol: target.symbol,
+      baseSymbol: target.baseSymbol,
+      name: target.name,
+      networkId: target.networkId,
+      contractAddress: target.contractAddress,
+      initialPriceUsd: target.initialPriceUsd,
+      maxLeverage: target.maxLeverage,
+      fundingRate: 0.0001,
+      volume24hUsd: '$0',
+      openInterestUsd: 0,
+      logoUrl: target.logoUrl || '/baserocky.png',
+      isCustom: true,
+      isPriceLocked: true,
+      priceMovementMode: 'organic',
+      creatorWalletAddress: target.creatorWalletAddress,
+      creatorFeeSharePercent: target.creatorFeeSharePercent,
+      creatorEarningsUsd: 0,
+      createdAt: nowTs
+    });
+
+    serverCustomFuturesPairs = mergeCustomFuturesPairsLists(serverCustomFuturesPairs, [newPair], true);
+    serverPriceOverrides[target.baseSymbol] = {
+      priceUsd: target.initialPriceUsd,
+      change24h: 0,
+      isLocked: true,
+      isPriceLocked: true,
+      updatedAt: nowTs
+    };
+    markSectionUpdated('customFuturesPairs', nowTs);
+    markSectionUpdated('priceOverrides', nowTs);
+    reconcileMarketOverridesState();
+    saveDatabase(true, true);
+    const firestoreSynced = await flushCloudSaveNow(5000);
+    res.json({
+      success: true,
+      request: target,
+      pair: newPair,
+      pairs: serverCustomFuturesPairs,
+      firestoreSynced
+    });
+  });
+
+  app.post('/api/admin/futures/listing-requests/:id/reject', requireAdminAuth, (req, res) => {
+    const { id } = req.params;
+    const { reason } = req.body || {};
+    const target = serverFuturesListingRequests.find(r => r.id === id);
+    if (!target) {
+      return res.status(404).json({ success: false, message: 'Pengajuan listing futures tidak ditemukan.' });
+    }
+    target.status = 'rejected';
+    target.rejectionReason = String(reason || 'Pengajuan listing Market Futures ditolak oleh Admin.').slice(0, 300);
+    target.updatedAt = Date.now();
+    saveDatabase(true, true);
+    res.json({ success: true, request: target });
+  });
+
   app.post('/api/admin/futures-pairs/bulk', requireAdminAuth, async (req, res) => {
     const { pairs, replaceAll, deletedSymbols, deletedSymbolsReplaceAll } = req.body || {};
     const nowTs = Date.now();
@@ -11950,7 +12234,12 @@ async function startServer() {
       networkId,
       userAddress,
       feeApyPercent,
-      poolFeePercent
+      poolFeePercent,
+      isOnChain,
+      txHash,
+      pairAddress,
+      routerName,
+      feeTxHash
     } = req.body;
 
     if (!tokenA || !tokenB || !userAddress || !networkId) {
@@ -12006,7 +12295,12 @@ async function startServer() {
       feeApyPercent: typeof feeApyPercent === 'number' ? feeApyPercent : 28.5,
       totalLpTokens: initialLpTokens,
       poolFeePercent: typeof poolFeePercent === 'number' ? poolFeePercent : 0.30,
-      createdAt: Date.now()
+      createdAt: Date.now(),
+      isOnChain: Boolean(isOnChain && txHash),
+      txHash: txHash ? String(txHash) : undefined,
+      pairAddress: pairAddress ? String(pairAddress) : undefined,
+      routerName: routerName ? String(routerName) : undefined,
+      feeTxHash: feeTxHash ? String(feeTxHash) : undefined
     };
 
     serverLiquidityPools.unshift(newPool);
@@ -12037,6 +12331,7 @@ async function startServer() {
       success: true,
       pool: newPool,
       position: userPos,
+      txHash: newPool.txHash,
       allPools: serverLiquidityPools,
       userPositions: serverUserLiquidityPositions
     });

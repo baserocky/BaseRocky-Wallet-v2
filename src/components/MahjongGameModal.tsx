@@ -61,8 +61,12 @@ import {
   triggerBackgroundTreasurySettlement
 } from '../services/gameWalletBridge';
 import { NetworkId, PlayerGameStats, SlotEngineConfig, UserGameRtpOverride } from '../types';
-import loadingBgImg from '../assets/images/mahjong_loading_bg_1798714644481.jpg';
 import templeBgImg from '../assets/images/mahjong_temple_bg_1798714644592.jpg';
+import {
+  MahjongDragonLoadingStage,
+  MahjongScatterAscentOverlay,
+  MahjongTempleDragonsAura
+} from './MahjongEffects';
 
 interface MahjongGameModalProps {
   isOpen: boolean;
@@ -119,12 +123,12 @@ const SpinningReelStrip: React.FC<{
 
   return (
     <div
-      className={`relative w-full h-full overflow-hidden rounded-lg ${
+      className={`relative w-full h-full overflow-hidden rounded-lg transform-gpu ${
         isAnticipation ? 'animate-mj-anticipation ring-2 ring-[#fde047]' : ''
       }`}
     >
       <div
-        className={`flex flex-col gap-[3px] w-full ${
+        className={`flex flex-col gap-[3px] w-full transform-gpu ${
           fast || isAnticipation ? 'animate-mj-reel-scroll-fast' : 'animate-mj-reel-scroll'
         }`}
         style={{ height: `${stripHeightPct}%` }}
@@ -491,6 +495,10 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
   const [shatteringKeys, setShatteringKeys] = useState<Set<string>>(() => new Set());
   const [transformKeys, setTransformKeys] = useState<Set<string>>(() => new Set());
   const [scatterHighlightKeys, setScatterHighlightKeys] = useState<Set<string>>(() => new Set());
+  const [scatterAscent, setScatterAscent] = useState<{ key: number; count: number }>({
+    key: 0,
+    count: 0
+  });
   const [cascadeDropKey, setCascadeDropKey] = useState(0);
   const [activeMultiplier, setActiveMultiplier] = useState<number>(1);
   const [roundWinDisplay, setRoundWinDisplay] = useState<number>(0);
@@ -636,6 +644,7 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
       setShatteringKeys(new Set());
       setTransformKeys(new Set());
       setScatterHighlightKeys(new Set());
+      setScatterAscent({ key: 0, count: 0 });
       setAnticipationActive(false);
       setFloatingWinTag(null);
       setCascadeDropKey(0);
@@ -706,7 +715,7 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
 
       for (let r = 0; r < MAHJONG_REEL_COUNT; r++) {
         if (!mountedRef.current) break;
-        const suspenseDelay = scattersSeen >= 2 ? Math.round(380 * speedFactor) : Math.round(115 * speedFactor);
+        const suspenseDelay = scattersSeen >= 2 ? Math.round(360 * speedFactor) : Math.round(105 * speedFactor);
         if (r > 0) await sleep(suspenseDelay);
 
         setGrid(prev => {
@@ -728,9 +737,11 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
         mahjongAudioService.playTileStop(r);
 
         // Detect Scatter ("胡") landings on this reel
+        let reelHitScatter = false;
         outcome.initialGrid[r].forEach((cell, row) => {
           if (cell.symbol === 'SCATTER') {
             scattersSeen++;
+            reelHitScatter = true;
             scHighlight.add(`${r}-${row}`);
             mahjongAudioService.playScatterLand(scattersSeen);
             NativeBridge.hapticFeedback('medium');
@@ -739,6 +750,14 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
         if (scHighlight.size > 0) {
           setScatterHighlightKeys(new Set(scHighlight));
         }
+        if (reelHitScatter) {
+          setScatterAscent(prev => {
+            if (prev.key === 0 || scattersSeen >= 3) {
+              return { key: Date.now() + r, count: scattersSeen };
+            }
+            return { key: prev.key, count: Math.max(prev.count, scattersSeen) };
+          });
+        }
         if (scattersSeen >= 2 && r < MAHJONG_REEL_COUNT - 1) {
           setAnticipationActive(true);
         }
@@ -746,7 +765,7 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
 
       setAnticipationActive(false);
       mahjongAudioService.stopAnticipationDrum();
-      await sleep(Math.round(220 * speedFactor));
+      await sleep(Math.round(200 * speedFactor));
       setStoppedBounceReels([false, false, false, false, false]);
 
       // Play cascades with tile pop -> ceramic shatter -> 3D gold-to-WILD flip -> elastic gravity drop!
@@ -787,7 +806,7 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
         if (shatterOnly.size > 0) {
           setShatteringKeys(shatterOnly);
         }
-        setBoardShake(step.step >= 2);
+        setBoardShake(step.step >= 3);
         await sleep(Math.round(txSet.size > 0 ? 410 * speedFactor : 260 * speedFactor));
 
         setShatteringKeys(new Set());
@@ -797,11 +816,11 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
         runningWin += activeBet * step.stepTotalMult;
         setRoundWinDisplay(Number(runningWin.toFixed(8)));
 
-        // 3. Elastic gravity cascade drop
+        // 3. Silky elastic gravity cascade drop
         setCascadeDropKey(k => k + 1);
         setGrid(step.gridAfterDrop);
         mahjongAudioService.playTileStop(2);
-        await sleep(Math.round(330 * speedFactor));
+        await sleep(Math.round(360 * speedFactor));
       }
 
       setCascadeDropKey(0);
@@ -815,6 +834,7 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
       );
       if (outcome.scatterCount >= 3) {
         setScatterHighlightKeys(finalScatterSet);
+        setScatterAscent({ key: Date.now() + 99, count: outcome.scatterCount });
       }
 
       // Credit Payout if winning
@@ -1075,16 +1095,7 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
         {/* ==================== LOADING SCREEN ==================== */}
         {phase === 'LOADING' && (
           <div className="relative flex-1 flex flex-col items-center justify-between overflow-hidden">
-            <img
-              src={loadingBgImg}
-              alt="Mahjong Fortune 2"
-              referrerPolicy="no-referrer"
-              className="absolute inset-0 w-full h-full object-cover"
-            />
-            <div
-              aria-hidden="true"
-              className="absolute inset-0 bg-gradient-to-b from-[#04231d]/35 via-transparent to-[#041f1a]/95"
-            />
+            <MahjongDragonLoadingStage />
 
             <div className="relative z-10 w-full flex items-center justify-between p-3.5">
               <span className="text-[10px] font-black tracking-[0.2em] uppercase text-amber-200 drop-shadow">
@@ -1143,19 +1154,39 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
                 type="button"
                 disabled={!loadReady}
                 onClick={handleStartGame}
-                className={`relative w-full min-h-[48px] rounded-xl font-black text-base tracking-[0.12em] uppercase overflow-hidden transition-transform border-2 ${
+                className={`group relative w-full min-h-[54px] rounded-2xl font-black text-[17px] tracking-[0.16em] uppercase overflow-hidden transition-all duration-150 border-2 ${
                   loadReady
-                    ? 'bg-gradient-to-b from-[#fbbf24] via-[#f59e0b] to-[#c2410c] border-[#fef08a] text-[#2d1200] shadow-[0_6px_24px_rgba(245,158,11,0.55)] active:scale-[0.97] cursor-pointer'
-                    : 'bg-black/40 border-white/15 text-amber-100/40 cursor-wait'
+                    ? 'bg-gradient-to-b from-[#fef08a] via-[#f59e0b] to-[#b45309] border-[#fffbeb] text-[#2d1200] animate-mj-royal-btn active:translate-y-[3px] active:scale-[0.98] cursor-pointer'
+                    : 'bg-black/45 border-amber-300/20 text-amber-100/40 cursor-wait'
                 }`}
               >
+                {/* Inner engraved imperial rim */}
+                <span
+                  aria-hidden="true"
+                  className={`absolute inset-[3px] rounded-xl border pointer-events-none ${
+                    loadReady ? 'border-[#78350f]/35' : 'border-white/10'
+                  }`}
+                />
+                {/* Ornate diamond flourishes on left & right */}
                 {loadReady && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-white/45 to-transparent animate-gold-shimmer pointer-events-none"
-                  />
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-4 top-1/2 -translate-y-1/2 w-2.5 h-2.5 rotate-45 bg-[#047857] border border-[#fef08a] shadow-sm pointer-events-none"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="absolute right-4 top-1/2 -translate-y-1/2 w-2.5 h-2.5 rotate-45 bg-[#047857] border border-[#fef08a] shadow-sm pointer-events-none"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-y-0 -left-1/3 w-1/3 bg-gradient-to-r from-transparent via-white/70 to-transparent animate-gold-shimmer pointer-events-none"
+                    />
+                  </>
                 )}
-                <span className="relative z-10">{isId ? 'MULAI BERMAIN' : 'GET STARTED'}</span>
+                <span className="relative z-10 drop-shadow-[0_1px_0_rgba(255,251,235,0.75)]">
+                  {isId ? 'MULAI BERMAIN' : 'GET STARTED'}
+                </span>
               </button>
             </div>
           </div>
@@ -1176,6 +1207,9 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
               aria-hidden="true"
               className="absolute inset-0 bg-gradient-to-b from-[#03211b]/35 via-[#042b23]/22 to-[#1f0f04]/92 pointer-events-none"
             />
+
+            {/* Living carved dragon pillar breathing glow & embers */}
+            <MahjongTempleDragonsAura />
 
             {/* Floating ambient golden dust particles */}
             <div aria-hidden="true" className="absolute inset-0 pointer-events-none overflow-hidden z-10">
@@ -1347,7 +1381,7 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
                 </div>
               )}
 
-              <div className="relative w-full aspect-[5/5.0] max-h-[420px] mx-auto rounded-2xl bg-[#04231d]/82 border-2 border-amber-400/70 shadow-[inset_0_0_24px_rgba(0,0,0,0.68),0_6px_18px_rgba(0,0,0,0.5)] p-1.5 flex items-center gap-[4px] overflow-hidden">
+              <div className="relative w-full aspect-[5/5.0] max-h-[420px] mx-auto rounded-2xl bg-[#04231d]/82 border-2 border-amber-400/70 shadow-[inset_0_0_24px_rgba(0,0,0,0.68),0_6px_18px_rgba(0,0,0,0.5)] p-1.5 flex items-center gap-[4px] transform-gpu">
                 {grid.map((col, rIdx) => {
                   const isOuter = MAHJONG_REEL_HEIGHTS[rIdx] === 4;
                   const isReelSpinning = spinningReels[rIdx];
@@ -1355,9 +1389,9 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
                   return (
                     <div
                       key={rIdx}
-                      className={`flex-1 h-full flex flex-col justify-center overflow-hidden ${
-                        isOuter ? 'py-[9%]' : ''
-                      }`}
+                      className={`flex-1 h-full flex flex-col justify-center ${
+                        isReelSpinning ? 'overflow-hidden' : 'overflow-visible'
+                      } ${isOuter ? 'py-[9%]' : ''}`}
                     >
                       {isReelSpinning ? (
                         <SpinningReelStrip
@@ -1383,7 +1417,7 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
                                   isTransforming={transformKeys.has(key)}
                                   justTransformed={cell.justTransformed}
                                   isDropping={cascadeDropKey > 0}
-                                  dropDelayMs={rIdx * 24 + (col.length - rowIdx) * 18}
+                                  dropDelayMs={rIdx * 18 + (col.length - rowIdx) * 14}
                                   isScatterHighlight={scatterHighlightKeys.has(key)}
                                 />
                               </div>
@@ -1805,6 +1839,12 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
                 </div>
               </div>
             )}
+            {/* FULL-VIEWPORT BIG Alive BaseRocky Dog Riding Golden Dragon on Scatter 胡! */}
+            <MahjongScatterAscentOverlay
+              triggerKey={scatterAscent.key}
+              scatterCount={scatterAscent.count}
+              isId={isId}
+            />
           </div>
         )}
       </div>

@@ -299,10 +299,16 @@ const MahjongTileArtComponent: React.FC<MahjongTileArtProps> = ({
           />
 
           {goldPlated && !isWild && !isScatter && (
-            <div
-              aria-hidden="true"
-              className="absolute inset-[2px] rounded-[4px] border border-[#b45309]/40 pointer-events-none"
-            />
+            <>
+              <div
+                aria-hidden="true"
+                className="absolute inset-[2px] rounded-[4px] border border-[#b45309]/40 pointer-events-none"
+              />
+              <div
+                aria-hidden="true"
+                className="absolute inset-y-0 -left-1/2 w-[55%] bg-gradient-to-r from-transparent via-white/60 to-transparent animate-mj-gold-sheen pointer-events-none"
+              />
+            </>
           )}
 
           <div className="relative z-10 w-full h-full flex items-center justify-center p-[1.5px]">
@@ -312,25 +318,61 @@ const MahjongTileArtComponent: React.FC<MahjongTileArtProps> = ({
           {isWinning && (
             <div
               aria-hidden="true"
-              className="absolute inset-0 rounded-[5px] ring-2 ring-[#fef08a] bg-amber-300/22 pointer-events-none"
+              className="absolute inset-0 rounded-[5px] ring-2 ring-[#fef08a] bg-amber-300/25 pointer-events-none"
             />
           )}
 
           {(isTransforming || justTransformed) && (
-            <div
-              aria-hidden="true"
-              className="absolute inset-0 rounded-[5px] ring-2 ring-white bg-amber-200/35 pointer-events-none"
-            />
+            <>
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 rounded-[5px] ring-2 ring-white bg-amber-200/35 pointer-events-none"
+              />
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 rounded-full border-2 border-[#fef08a] animate-mj-ring-blast pointer-events-none"
+              />
+            </>
           )}
 
           {isScatterHighlight && (
             <div
               aria-hidden="true"
-              className="absolute inset-0 rounded-[5px] ring-2 ring-[#fde047] bg-yellow-300/18 pointer-events-none"
+              className="absolute inset-0 rounded-[5px] ring-2 ring-[#fde047] bg-yellow-300/20 pointer-events-none"
             />
           )}
         </div>
       </div>
+
+      {/* Alive Ceramic Shard & Golden Sparkle Explosion when winning tile breaks */}
+      {isShattering && (
+        <div aria-hidden="true" className="absolute inset-0 pointer-events-none overflow-visible flex items-center justify-center">
+          <span className="absolute w-10 h-10 rounded-full border-2 border-[#fde047] animate-mj-ring-blast" />
+          {[
+            { sx: '-24px', sy: '-26px', sr: '-140deg', c: '#fffbeb', w: '7px', h: '5px' },
+            { sx: '24px', sy: '-22px', sr: '165deg', c: '#fde047', w: '6px', h: '6px' },
+            { sx: '-26px', sy: '14px', sr: '-190deg', c: '#34d399', w: '6px', h: '4px' },
+            { sx: '26px', sy: '18px', sr: '125deg', c: '#fffdf7', w: '7px', h: '5px' },
+            { sx: '0px', sy: '-32px', sr: '210deg', c: '#fbbf24', w: '5px', h: '5px' },
+            { sx: '4px', sy: '26px', sr: '-115deg', c: '#f59e0b', w: '5px', h: '5px' }
+          ].map((sh, i) => (
+            <span
+              key={i}
+              className="absolute rounded-[1px] animate-mj-shard shadow-sm"
+              style={
+                {
+                  width: sh.w,
+                  height: sh.h,
+                  backgroundColor: sh.c,
+                  '--sx': sh.sx,
+                  '--sy': sh.sy,
+                  '--sr': sh.sr
+                } as React.CSSProperties
+              }
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 };

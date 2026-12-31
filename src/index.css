@@ -1567,23 +1567,27 @@
 
 .animate-mj-reel-scroll {
   will-change: transform;
-  animation: mjReelStripScroll 0.24s linear infinite;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  animation: mjReelStripScroll 0.22s linear infinite;
 }
 
 .animate-mj-reel-scroll-fast {
   will-change: transform;
-  animation: mjReelStripScroll 0.16s linear infinite;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  animation: mjReelStripScroll 0.15s linear infinite;
 }
 
 @keyframes mjReelBounceStop {
   0% {
-    transform: translate3d(0, -26%, 0);
+    transform: translate3d(0, -22%, 0);
   }
-  58% {
-    transform: translate3d(0, 6%, 0);
+  56% {
+    transform: translate3d(0, 4.2%, 0);
   }
-  80% {
-    transform: translate3d(0, -2.5%, 0);
+  78% {
+    transform: translate3d(0, -1.4%, 0);
   }
   100% {
     transform: translate3d(0, 0, 0);
@@ -1592,20 +1596,22 @@
 
 .animate-mj-reel-stop {
   will-change: transform;
-  animation: mjReelBounceStop 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  animation: mjReelBounceStop 0.36s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 @keyframes mjCascadeFall {
   0% {
-    transform: translate3d(0, -72%, 0);
+    transform: translate3d(0, -64%, 0);
     opacity: 0.45;
   }
-  65% {
-    transform: translate3d(0, 7%, 0);
+  62% {
+    transform: translate3d(0, 5%, 0);
     opacity: 1;
   }
-  84% {
-    transform: translate3d(0, -2%, 0);
+  82% {
+    transform: translate3d(0, -1.6%, 0);
   }
   100% {
     transform: translate3d(0, 0, 0);
@@ -1615,7 +1621,9 @@
 
 .animate-mj-cascade-fall {
   will-change: transform, opacity;
-  animation: mjCascadeFall 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  animation: mjCascadeFall 0.38s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @keyframes mjTileWinPop {
@@ -1775,4 +1783,278 @@
 .animate-mj-mult-glow {
   animation: mjMultGlow 0.95s ease-in-out infinite;
 }
+
+/* Living Dragon Breathing & Organic Parallax Sway on Loading Screen */
+@keyframes mjDragonBreathe {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1.04) rotate(0deg);
+  }
+  28% {
+    transform: translate3d(-4px, -10px, 0) scale(1.085) rotate(-0.6deg);
+  }
+  55% {
+    transform: translate3d(3px, -5px, 0) scale(1.065) rotate(0.55deg);
+  }
+  80% {
+    transform: translate3d(-2px, -12px, 0) scale(1.09) rotate(-0.35deg);
+  }
+}
+
+.animate-mj-dragon-breathe {
+  will-change: transform;
+  animation: mjDragonBreathe 7.5s ease-in-out infinite;
+}
+
+@keyframes mjMistDrift {
+  0%, 100% {
+    transform: translate3d(-4%, 0, 0) scale(1.05);
+    opacity: 0.38;
+  }
+  50% {
+    transform: translate3d(4%, -6px, 0) scale(1.1);
+    opacity: 0.62;
+  }
+}
+
+.animate-mj-mist-drift {
+  will-change: transform, opacity;
+  animation: mjMistDrift 9s ease-in-out infinite;
+}
+
+@keyframes mjDragonAuraPulse {
+  0%, 100% {
+    opacity: 0.25;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 0.62;
+    transform: scale(1.12);
+  }
+}
+
+.animate-mj-dragon-aura {
+  will-change: transform, opacity;
+  animation: mjDragonAuraPulse 3.6s ease-in-out infinite;
+}
+
+/* Royal Get Started Button Aura Glow */
+@keyframes mjRoyalBtnPulse {
+  0%, 100% {
+    box-shadow: 0 6px 0 #7c2d12, 0 10px 26px rgba(245, 158, 11, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  }
+  50% {
+    box-shadow: 0 6px 0 #7c2d12, 0 12px 38px rgba(250, 204, 21, 0.85), 0 0 22px rgba(251, 146, 60, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  }
+}
+
+.animate-mj-royal-btn {
+  animation: mjRoyalBtnPulse 2.2s ease-in-out infinite;
+}
+
+/* Ceramic Shard Explosion Particles when winning tile breaks */
+@keyframes mjShardBurst {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.95) rotate(0deg);
+    opacity: 1;
+  }
+  40% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(var(--sx, 26px), var(--sy, -28px), 0) scale(0.25) rotate(var(--sr, 180deg));
+    opacity: 0;
+  }
+}
+
+.animate-mj-shard {
+  will-change: transform, opacity;
+  animation: mjShardBurst 0.42s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes mjTileRingBlast {
+  0% {
+    transform: scale(0.45);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+.animate-mj-ring-blast {
+  will-change: transform, opacity;
+  animation: mjTileRingBlast 0.38s cubic-bezier(0.12, 0.88, 0.3, 1) forwards;
+}
+
+/* Subtle Living Gleam on Idle Gold-Plated Tiles */
+@keyframes mjGoldTileSheen {
+  0%, 62% {
+    transform: translate3d(-160%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  72% {
+    opacity: 0.58;
+  }
+  88% {
+    transform: translate3d(220%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(220%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+.animate-mj-gold-sheen {
+  will-change: transform, opacity;
+  animation: mjGoldTileSheen 4.2s ease-in-out infinite;
+}
+
+/* Living Carved Dragon Pillars Ambient Breathing Glow */
+@keyframes mjPillarDragonGlow {
+  0%, 100% {
+    opacity: 0.24;
+    transform: translate3d(0, 0, 0) scaleY(0.96);
+  }
+  50% {
+    opacity: 0.62;
+    transform: translate3d(0, -4px, 0) scaleY(1.04);
+  }
+}
+
+.animate-mj-pillar-glow {
+  will-change: transform, opacity;
+  animation: mjPillarDragonGlow 3.8s ease-in-out infinite;
+}
+
+/* BIG Alive BaseRocky Dog Riding Golden Dragon (smooth full-height bottom -> hover -> top ascent!) */
+@keyframes mjRiderSoar {
+  0% {
+    transform: translate3d(-50%, 118%, 0) scale(0.76);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  36% {
+    transform: translate3d(-50%, -22%, 0) scale(1.06);
+    opacity: 1;
+  }
+  58% {
+    transform: translate3d(-50%, -34%, 0) scale(1.1);
+    opacity: 1;
+  }
+  82% {
+    transform: translate3d(-50%, -98%, 0) scale(1.02);
+    opacity: 0.96;
+  }
+  100% {
+    transform: translate3d(-50%, -185%, 0) scale(0.92);
+    opacity: 0;
+  }
+}
+
+.animate-mj-rider-soar {
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  animation: mjRiderSoar 3.15s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes mjRiderAlive {
+  0%, 100% {
+    transform: translate3d(0, -6px, 0) rotate(1.6deg) scale(1.028);
+  }
+  50% {
+    transform: translate3d(0, 6px, 0) rotate(-1.6deg) scale(0.985);
+  }
+}
+
+.animate-mj-rider-alive {
+  will-change: transform;
+  transform-origin: 50% 55%;
+  animation: mjRiderAlive 1.25s ease-in-out infinite;
+}
+
+@keyframes mjRiderAuraSpin {
+  from {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(180deg) scale(1.08);
+  }
+  to {
+    transform: rotate(360deg) scale(1);
+  }
+}
+
+.animate-mj-rider-aura {
+  will-change: transform;
+  animation: mjRiderAuraSpin 6.5s linear infinite;
+}
+
+@keyframes mjRiderSparkRise {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.6);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(var(--rsx, 0px), -140px, 0) scale(1.15);
+    opacity: 0;
+  }
+}
+
+.animate-mj-rider-spark {
+  will-change: transform, opacity;
+  animation: mjRiderSparkRise var(--rdur, 1.4s) ease-out infinite;
+}
+
+@keyframes mjStageFlashGold {
+  0% {
+    opacity: 0;
+  }
+  22% {
+    opacity: 1;
+  }
+  70% {
+    opacity: 0.65;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.animate-mj-stage-flash {
+  will-change: opacity;
+  animation: mjStageFlashGold 2.6s ease-out forwards;
+}
+
+@keyframes mjAscendRibbon {
+  0% {
+    transform: translate3d(0, 56%, 0) scale(0.76);
+    opacity: 0;
+  }
+  16% {
+    opacity: 1;
+    transform: translate3d(0, 0%, 0) scale(1.06);
+  }
+  76% {
+    opacity: 1;
+    transform: translate3d(0, -16%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -68%, 0) scale(0.92);
+  }
+}
+
+.animate-mj-ascend-ribbon {
+  will-change: transform, opacity;
+  animation: mjAscendRibbon 2.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 

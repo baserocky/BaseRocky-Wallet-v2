@@ -1554,3 +1554,225 @@
 .font-poster-display {
   font-family: 'Barlow Condensed', 'Oswald', 'Arial Narrow', Impact, sans-serif;
 }
+
+/* ==================== MAHJONG FORTUNE 2 - 60FPS GPU ANIMATIONS ==================== */
+@keyframes mjReelStripScroll {
+  0% {
+    transform: translate3d(0, -50%, 0);
+  }
+  100% {
+    transform: translate3d(0, 0%, 0);
+  }
+}
+
+.animate-mj-reel-scroll {
+  will-change: transform;
+  animation: mjReelStripScroll 0.24s linear infinite;
+}
+
+.animate-mj-reel-scroll-fast {
+  will-change: transform;
+  animation: mjReelStripScroll 0.16s linear infinite;
+}
+
+@keyframes mjReelBounceStop {
+  0% {
+    transform: translate3d(0, -26%, 0);
+  }
+  58% {
+    transform: translate3d(0, 6%, 0);
+  }
+  80% {
+    transform: translate3d(0, -2.5%, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-mj-reel-stop {
+  will-change: transform;
+  animation: mjReelBounceStop 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes mjCascadeFall {
+  0% {
+    transform: translate3d(0, -72%, 0);
+    opacity: 0.45;
+  }
+  65% {
+    transform: translate3d(0, 7%, 0);
+    opacity: 1;
+  }
+  84% {
+    transform: translate3d(0, -2%, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
+.animate-mj-cascade-fall {
+  will-change: transform, opacity;
+  animation: mjCascadeFall 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes mjTileWinPop {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1.03);
+  }
+  50% {
+    transform: translate3d(0, -2px, 0) scale(1.1);
+  }
+}
+
+.animate-mj-win-pop {
+  will-change: transform;
+  animation: mjTileWinPop 0.36s ease-in-out infinite;
+}
+
+@keyframes mjTileShatter {
+  0% {
+    transform: scale3d(1.06, 1.06, 1);
+    opacity: 1;
+  }
+  45% {
+    transform: scale3d(1.18, 1.18, 1) rotate(5deg);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale3d(0.25, 0.25, 1) rotate(-14deg);
+    opacity: 0;
+  }
+}
+
+.animate-mj-shatter {
+  will-change: transform, opacity;
+  animation: mjTileShatter 0.28s ease-in forwards;
+}
+
+@keyframes mjGoldFlipToWild {
+  0% {
+    transform: perspective(480px) rotateY(0deg) scale(1);
+  }
+  45% {
+    transform: perspective(480px) rotateY(90deg) scale(1.14);
+  }
+  78% {
+    transform: perspective(480px) rotateY(345deg) scale(1.12);
+  }
+  100% {
+    transform: perspective(480px) rotateY(360deg) scale(1);
+  }
+}
+
+.animate-mj-gold-flip {
+  will-change: transform;
+  animation: mjGoldFlipToWild 0.44s cubic-bezier(0.2, 0.9, 0.3, 1.15) forwards;
+}
+
+@keyframes mjScatterPulse {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1.02);
+  }
+  50% {
+    transform: translate3d(0, -2px, 0) scale(1.09);
+  }
+}
+
+.animate-mj-scatter-pulse {
+  will-change: transform;
+  animation: mjScatterPulse 0.65s ease-in-out infinite;
+}
+
+@keyframes mjAnticipationBorder {
+  0%, 100% {
+    box-shadow: inset 0 0 14px rgba(250, 204, 21, 0.7), 0 0 14px rgba(239, 68, 68, 0.65);
+  }
+  50% {
+    box-shadow: inset 0 0 26px rgba(254, 240, 138, 0.95), 0 0 24px rgba(250, 204, 21, 0.95);
+  }
+}
+
+.animate-mj-anticipation {
+  animation: mjAnticipationBorder 0.36s ease-in-out infinite;
+}
+
+@keyframes mjDustFloat {
+  0% {
+    transform: translate3d(0, 18px, 0) scale(0.7);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.75;
+  }
+  80% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translate3d(var(--dx, 14px), -180px, 0) scale(1.1);
+    opacity: 0;
+  }
+}
+
+.animate-mj-dust {
+  will-change: transform, opacity;
+  animation: mjDustFloat var(--dur, 6s) ease-in-out infinite;
+}
+
+@keyframes mjTickerMarquee {
+  0% {
+    transform: translate3d(0%, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.animate-mj-marquee {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: mjTickerMarquee 18s linear infinite;
+}
+
+@keyframes mjWinFloatUp {
+  0% {
+    transform: translate3d(0, 8px, 0) scale(0.78);
+    opacity: 0;
+  }
+  22% {
+    transform: translate3d(0, -6px, 0) scale(1.12);
+    opacity: 1;
+  }
+  78% {
+    transform: translate3d(0, -18px, 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, -32px, 0) scale(0.92);
+    opacity: 0;
+  }
+}
+
+.animate-mj-win-float {
+  will-change: transform, opacity;
+  animation: mjWinFloatUp 0.92s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes mjMultGlow {
+  0%, 100% {
+    transform: scale(1.12);
+    text-shadow: 0 0 8px rgba(251, 146, 60, 0.7);
+  }
+  50% {
+    transform: scale(1.24);
+    text-shadow: 0 0 18px rgba(254, 240, 138, 1), 0 0 8px rgba(249, 115, 22, 0.95);
+  }
+}
+
+.animate-mj-mult-glow {
+  animation: mjMultGlow 0.95s ease-in-out infinite;
+}
+

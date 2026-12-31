@@ -12,7 +12,6 @@ import {
   Square,
   Volume2,
   VolumeX,
-  Wallet as WalletIcon,
   X,
   Zap
 } from 'lucide-react';
@@ -32,6 +31,7 @@ import {
   MAHJONG_SYMBOLS,
   MahjongHistoryEntry,
   MahjongSpinOutcome,
+  MahjongSymbolId,
   MahjongTileCell,
   mahjongSlotService
 } from '../services/mahjongSlotService';
@@ -50,7 +50,6 @@ import {
   computeRoundLostAssets,
   convertBetweenGameCurrencies,
   convertGameCurrencyToIdr,
-  formatGameBalanceText,
   formatGameMoneyWithUnit,
   getAvailableBalanceInCurrency,
   getGameCurrencyMeta,
@@ -82,6 +81,69 @@ const BET_STEPS_IDR = [
   400, 800, 1000, 2000, 4000, 5000, 10000, 20000, 50000, 100000, 250000, 500000, 1000000
 ];
 const BUY_FS_MULT = 100;
+
+// Pre-built static reel strips for ultra-smooth 60fps GPU vertical scrolling (ZERO re-renders while spinning!)
+const STATIC_SPIN_STRIP_SYMS: MahjongSymbolId[][] = [
+  ['WAN8', 'BAM5', 'FA', 'DOT2', 'ZHONG', 'BAIBAN', 'DOT5', 'BAM2'],
+  ['DOT5', 'ZHONG', 'BAM2', 'BAIBAN', 'FA', 'WAN8', 'DOT2', 'BAM5', 'SCATTER', 'FA'],
+  ['BAM2', 'FA', 'ZHONG', 'WAN8', 'DOT5', 'BAM5', 'BAIBAN', 'DOT2', 'ZHONG', 'SCATTER'],
+  ['BAIBAN', 'DOT2', 'BAM5', 'FA', 'WAN8', 'ZHONG', 'DOT5', 'BAM2', 'FA', 'DOT5'],
+  ['ZHONG', 'WAN8', 'DOT5', 'BAIBAN', 'BAM5', 'DOT2', 'FA', 'BAM2']
+];
+
+// Ambient drifting golden dust motes for lively temple feel
+const DUST_MOTES = [
+  { left: '8%', bottom: '18%', dur: '5.6s', delay: '0s', dx: '12px', size: 3 },
+  { left: '19%', bottom: '10%', dur: '6.8s', delay: '1.2s', dx: '-10px', size: 4 },
+  { left: '32%', bottom: '22%', dur: '5.2s', delay: '2.4s', dx: '16px', size: 3 },
+  { left: '48%', bottom: '14%', dur: '7.1s', delay: '0.6s', dx: '-14px', size: 3 },
+  { left: '63%', bottom: '20%', dur: '6.0s', delay: '1.9s', dx: '10px', size: 4 },
+  { left: '78%', bottom: '12%', dur: '5.5s', delay: '3.1s', dx: '-12px', size: 3 },
+  { left: '90%', bottom: '25%', dur: '6.5s', delay: '0.9s', dx: '-8px', size: 3 },
+  { left: '14%', bottom: '45%', dur: '7.4s', delay: '2.1s', dx: '14px', size: 2.5 },
+  { left: '84%', bottom: '48%', dur: '6.9s', delay: '1.5s', dx: '-14px', size: 2.5 }
+];
+
+// Lightweight memoized scrolling reel strip (pure GPU translate3d loop)
+const SpinningReelStrip: React.FC<{
+  reelIdx: number;
+  fast: boolean;
+  isAnticipation: boolean;
+}> = React.memo(({ reelIdx, fast, isAnticipation }) => {
+  const syms = STATIC_SPIN_STRIP_SYMS[reelIdx];
+  const doubled = useMemo(() => [...syms, ...syms], [syms]);
+  const isOuter = MAHJONG_REEL_HEIGHTS[reelIdx] === 4;
+  const visibleCount = isOuter ? 4 : 5;
+  // Each tile takes (100 / visibleCount)% of viewport height; doubled list scrolls smoothly -50% -> 0%
+  const stripHeightPct = (doubled.length / visibleCount) * 100;
+
+  return (
+    <div
+      className={`relative w-full h-full overflow-hidden rounded-lg ${
+        isAnticipation ? 'animate-mj-anticipation ring-2 ring-[#fde047]' : ''
+      }`}
+    >
+      <div
+        className={`flex flex-col gap-[3px] w-full ${
+          fast || isAnticipation ? 'animate-mj-reel-scroll-fast' : 'animate-mj-reel-scroll'
+        }`}
+        style={{ height: `${stripHeightPct}%` }}
+      >
+        {doubled.map((sym, i) => (
+          <div key={i} className="flex-1 min-h-0 w-full">
+            <MahjongTileArt
+              symbol={sym}
+              goldPlated={reelIdx >= 1 && reelIdx <= 3 && (i + reelIdx) % 4 === 0}
+              compact
+            />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+});
+
+SpinningReelStrip.displayName = 'SpinningReelStrip';
 
 export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
   isOpen,
@@ -313,18 +375,18 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
   useEffect(() => {
     if (!isOpen) {
       mahjongAudioService.stopAll();
+      setShowCurrencyMenu(false);
       return;
     }
     setPhase('LOADING');
-    setLoadProgress(6);
+    setLoadProgress(10);
     setLoadReady(false);
 
     const steps = [
-      { p: 24, d: 180 },
-      { p: 48, d: 390 },
-      { p: 73, d: 630 },
-      { p: 92, d: 880 },
-      { p: 100, d: 1120 }
+      { p: 30, d: 150 },
+      { p: 58, d: 340 },
+      { p: 84, d: 560 },
+      { p: 100, d: 780 }
     ];
     const timers = steps.map(s =>
       window.setTimeout(() => {
@@ -408,16 +470,6 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
     setBetAmount(roundGameCurrencyAmount(clamped, currencyMode, betMeta.defaultBet));
   };
 
-  const formatSaldo = (val: number) => {
-    if (currencyMode === 'IDR' || currencyMode === 'DEMO') {
-      return `Rp${Math.max(0, val).toLocaleString('id-ID', {
-        minimumFractionDigits: 0,
-        maximumFractionDigits: 0
-      })}`;
-    }
-    return formatGameBalanceText(val, currencyMode);
-  };
-
   const formatMoney = (val: number) => {
     if (currencyMode === 'IDR' || currencyMode === 'DEMO') {
       return `Rp${Math.max(0, val).toLocaleString('id-ID', {
@@ -428,17 +480,21 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
     return formatGameMoneyWithUnit(val, currencyMode);
   };
 
-  // Board & Gameplay State
+  // Board & Animation State
   const [grid, setGrid] = useState<MahjongTileCell[][]>(() =>
     mahjongSlotService.buildSampleOpeningGrid()
   );
   const [spinningReels, setSpinningReels] = useState<boolean[]>([false, false, false, false, false]);
+  const [stoppedBounceReels, setStoppedBounceReels] = useState<boolean[]>([false, false, false, false, false]);
+  const [anticipationActive, setAnticipationActive] = useState(false);
   const [winningKeys, setWinningKeys] = useState<Set<string>>(() => new Set());
+  const [shatteringKeys, setShatteringKeys] = useState<Set<string>>(() => new Set());
   const [transformKeys, setTransformKeys] = useState<Set<string>>(() => new Set());
   const [scatterHighlightKeys, setScatterHighlightKeys] = useState<Set<string>>(() => new Set());
+  const [cascadeDropKey, setCascadeDropKey] = useState(0);
   const [activeMultiplier, setActiveMultiplier] = useState<number>(1);
   const [roundWinDisplay, setRoundWinDisplay] = useState<number>(0);
-  const [cascadeBanner, setCascadeBanner] = useState<string>('');
+  const [floatingWinTag, setFloatingWinTag] = useState<{ text: string; key: number } | null>(null);
   const [boardShake, setBoardShake] = useState(false);
 
   const [isSpinning, setIsSpinning] = useState(false);
@@ -456,7 +512,6 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
   const inFreeSpinsRef = useRef(false);
   const [freeSpinsLeft, setFreeSpinsLeft] = useState(0);
   const freeSpinsLeftRef = useRef(0);
-  const [freeSpinsTotalWin, setFreeSpinsTotalWin] = useState(0);
   const freeSpinsTotalWinRef = useRef(0);
   const [freeSpinsBet, setFreeSpinsBet] = useState(0);
 
@@ -478,42 +533,24 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
     mahjongSlotService.loadHistory()
   );
 
-  // Ticker strip cycling messages
-  const tickerMessages = useMemo(
+  // Marquee text
+  const tickerString = useMemo(
     () =>
       isId
-        ? [
-            'Simbol berlapis emas di gulungan 2–4 berubah menjadi WILD saat menang!',
-            '3 Scatter 胡 memicu 10 Putaran Gratis · Pengganda hingga ×10!',
-            'Selama Putaran Gratis, semua simbol di Gulungan 3 berlapis Emas!',
-            `RTP Terhubung Slot Engine · ${effectivePolicy.rtpPercent.toFixed(1)}% · 2000 Ways`
-          ]
-        : [
-            'Gold-plated symbols on reels 2–4 transform into WILD on win!',
-            '3 胡 Scatters award 10 Free Spins · Multipliers up to ×10!',
-            'During Free Spins, ALL symbols on Reel 3 are Gold-Plated!',
-            `Unified Slot Engine RTP · ${effectivePolicy.rtpPercent.toFixed(1)}% · 2000 Ways`
-          ],
+        ? `★ Simbol berlapis emas di gulungan 2–4 berubah jadi WILD saat menang!  •  3 Scatter 胡 memicu 10 Putaran Gratis · Pengganda hingga ×10!  •  Putaran Gratis: semua simbol Gulungan 3 berlapis Emas!  •  RTP Slot Engine ${effectivePolicy.rtpPercent.toFixed(1)}% · 2000 Ways  `
+        : `★ Gold-plated tiles on reels 2–4 transform into WILD on win!  •  3 胡 Scatters award 10 Free Spins · Multipliers up to ×10!  •  Free Spins: ALL Reel-3 tiles are Gold-Plated!  •  Slot Engine RTP ${effectivePolicy.rtpPercent.toFixed(1)}% · 2000 Ways  `,
     [isId, effectivePolicy.rtpPercent]
   );
-  const [tickerIdx, setTickerIdx] = useState(0);
-  useEffect(() => {
-    if (!isOpen || phase !== 'PLAYING') return;
-    const id = window.setInterval(() => {
-      setTickerIdx(i => (i + 1) % tickerMessages.length);
-    }, 3600);
-    return () => window.clearInterval(id);
-  }, [isOpen, phase, tickerMessages.length]);
 
   const sleep = (ms: number) => new Promise<void>(resolve => window.setTimeout(resolve, ms));
-  const speedFactor = turboMode ? 0.45 : 1;
+  const speedFactor = turboMode ? 0.48 : 1;
 
   const stopAutoSpin = useCallback(() => {
     autoSpinsLeftRef.current = 0;
     setAutoSpinsLeft(0);
   }, []);
 
-  // Run one full spin round
+  // Run one full spin round with smooth GPU reel scrolling & lively cascade choreography
   const runSpin = useCallback(
     async (opts?: { buyFs?: boolean; isFreeSpinRound?: boolean }) => {
       if (isSpinningRef.current || !mountedRef.current) return;
@@ -596,9 +633,12 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
       isSpinningRef.current = true;
       setIsSpinning(true);
       setWinningKeys(new Set());
+      setShatteringKeys(new Set());
       setTransformKeys(new Set());
       setScatterHighlightKeys(new Set());
-      setCascadeBanner('');
+      setAnticipationActive(false);
+      setFloatingWinTag(null);
+      setCascadeDropKey(0);
       setRoundWinDisplay(0);
       setActiveMultiplier(isFs ? MAHJONG_FS_MULTIPLIERS[0] : MAHJONG_BASE_MULTIPLIERS[0]);
 
@@ -640,7 +680,7 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
       const currentNonce = nonce;
       setNonce(n => n + 1);
 
-      const outcome: MahjongSpinOutcome = await mahjongSlotService.executeSpin({
+      const outcomePromise = mahjongSlotService.executeSpin({
         userAddress: activeAccount?.address || 'guest',
         currency: currencyMode,
         betAmount: activeBet,
@@ -651,25 +691,23 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
         userStats: userStatsRef.current
       });
 
-      // Rolling blur reel visual across all 5 reels
+      // Start all 5 smooth GPU-accelerated reel strips simultaneously!
+      setStoppedBounceReels([false, false, false, false, false]);
       setSpinningReels([true, true, true, true, true]);
 
-      // Clean rapid staggered spin blur -> stop left-to-right with authentic ivory clacks!
-      const blurFrames = turboMode ? 2 : 3;
-      for (let f = 0; f < blurFrames; f++) {
-        if (!mountedRef.current) break;
-        setGrid(mahjongSlotService.buildRandomSpinBlurGrid());
-        await sleep(Math.round(90 * speedFactor));
-      }
+      const [outcome] = await Promise.all([
+        outcomePromise,
+        sleep(Math.round(360 * speedFactor))
+      ]);
 
+      // Stop reels cleanly left-to-right with elastic bounce settle & authentic ivory tile clacks
       let scattersSeen = 0;
       const scHighlight = new Set<string>();
 
       for (let r = 0; r < MAHJONG_REEL_COUNT; r++) {
         if (!mountedRef.current) break;
-        // Extend suspense slightly if 2 scatters already landed!
-        const extraDelay = scattersSeen >= 2 ? Math.round(280 * speedFactor) : 0;
-        await sleep(Math.round(95 * speedFactor) + extraDelay);
+        const suspenseDelay = scattersSeen >= 2 ? Math.round(380 * speedFactor) : Math.round(115 * speedFactor);
+        if (r > 0) await sleep(suspenseDelay);
 
         setGrid(prev => {
           const next = [...prev];
@@ -679,6 +717,11 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
         setSpinningReels(prev => {
           const next = [...prev];
           next[r] = false;
+          return next;
+        });
+        setStoppedBounceReels(prev => {
+          const next = [...prev];
+          next[r] = true;
           return next;
         });
 
@@ -696,55 +739,72 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
         if (scHighlight.size > 0) {
           setScatterHighlightKeys(new Set(scHighlight));
         }
+        if (scattersSeen >= 2 && r < MAHJONG_REEL_COUNT - 1) {
+          setAnticipationActive(true);
+        }
       }
-      mahjongAudioService.stopAnticipationDrum();
-      await sleep(Math.round(180 * speedFactor));
 
-      // Play cascades with gold->WILD transform & ascending multiplier rail
+      setAnticipationActive(false);
+      mahjongAudioService.stopAnticipationDrum();
+      await sleep(Math.round(220 * speedFactor));
+      setStoppedBounceReels([false, false, false, false, false]);
+
+      // Play cascades with tile pop -> ceramic shatter -> 3D gold-to-WILD flip -> elastic gravity drop!
       let runningWin = 0;
       for (let i = 0; i < outcome.cascades.length; i++) {
         if (!mountedRef.current) break;
         const step = outcome.cascades[i];
         const winSet = new Set(step.winningCoords.map(c => `${c.reel}-${c.row}`));
         const txSet = new Set(step.transformedCoords.map(c => `${c.reel}-${c.row}`));
+        const shatterOnly = new Set(
+          step.winningCoords
+            .filter(c => !txSet.has(`${c.reel}-${c.row}`))
+            .map(c => `${c.reel}-${c.row}`)
+        );
 
         setActiveMultiplier(step.multiplier);
         if (i > 0) {
           mahjongAudioService.playMultiplierUp(step.multiplier);
         }
 
-        // Highlight winning tiles
+        // 1. Golden pulse highlight on matched tiles + floating win popup
         setWinningKeys(winSet);
-        setCascadeBanner(
-          `${isId ? 'KOMBO' : 'COMBO'} ×${step.multiplier}  +${formatMoney(
-            activeBet * step.stepTotalMult
-          )}`
-        );
+        setFloatingWinTag({
+          text: `×${step.multiplier}  +${formatMoney(activeBet * step.stepTotalMult)}`,
+          key: Date.now() + i
+        });
         mahjongAudioService.playWinMatch(step.step);
         NativeBridge.hapticFeedback('light');
-        await sleep(Math.round(420 * speedFactor));
+        await sleep(Math.round(360 * speedFactor));
 
-        // Transform gold-plated winners into WILD ingots!
+        // 2. Transform gold-plated winners with 3D flip & shatter non-gold winners
+        setWinningKeys(new Set());
         if (txSet.size > 0) {
           setGrid(step.gridAfterTransform);
           setTransformKeys(txSet);
           mahjongAudioService.playGoldToWild();
-          await sleep(Math.round(320 * speedFactor));
         }
-
-        setWinningKeys(new Set());
-        setTransformKeys(new Set());
+        if (shatterOnly.size > 0) {
+          setShatteringKeys(shatterOnly);
+        }
         setBoardShake(step.step >= 2);
+        await sleep(Math.round(txSet.size > 0 ? 410 * speedFactor : 260 * speedFactor));
+
+        setShatteringKeys(new Set());
+        setTransformKeys(new Set());
+        setBoardShake(false);
 
         runningWin += activeBet * step.stepTotalMult;
         setRoundWinDisplay(Number(runningWin.toFixed(8)));
 
-        // Drop refilled tiles
+        // 3. Elastic gravity cascade drop
+        setCascadeDropKey(k => k + 1);
         setGrid(step.gridAfterDrop);
         mahjongAudioService.playTileStop(2);
-        await sleep(Math.round(280 * speedFactor));
-        setBoardShake(false);
+        await sleep(Math.round(330 * speedFactor));
       }
+
+      setCascadeDropKey(0);
 
       // Highlight final scatters if >= 3
       const finalScatterSet = new Set<string>();
@@ -768,11 +828,10 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
         setRoundWinDisplay(outcome.payoutAmount);
         if (isFs) {
           freeSpinsTotalWinRef.current += outcome.payoutAmount;
-          setFreeSpinsTotalWin(freeSpinsTotalWinRef.current);
         }
       }
 
-      // Record unified Slot Engine stats + Live Player Monitor activity
+      // Unified Slot Engine stats & live player monitor reporting
       const toIdr = (v: number) => convertGameCurrencyToIdr(v, currencyMode, idrPerUsd);
       const betIdr = currencyMode === 'DEMO' ? 0 : toIdr(debitCost);
       const payIdr = currencyMode === 'DEMO' ? 0 : toIdr(outcome.payoutAmount);
@@ -835,7 +894,7 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
           });
       }
 
-      // Save History
+      // History
       const entry: MahjongHistoryEntry = {
         id: outcome.id,
         timestamp: outcome.timestamp,
@@ -876,7 +935,7 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
         mahjongAudioService.playBigWinCelebration(tier);
         try {
           confetti({
-            particleCount: tier === 'max' ? 120 : tier === 'super' ? 95 : tier === 'mega' ? 68 : 42,
+            particleCount: tier === 'max' ? 110 : tier === 'super' ? 88 : tier === 'mega' ? 60 : 38,
             spread: 85,
             colors: ['#facc15', '#fbbf24', '#10b981', '#ef4444', '#fffbeb'],
             origin: { y: 0.55 }
@@ -884,19 +943,19 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
         } catch {
           // ignore
         }
-        const animSteps = 22;
+        const animSteps = 20;
         for (let s = 1; s <= animSteps; s++) {
           if (!mountedRef.current || celebrationSkipRef.current) break;
           setWinCelebration(prev =>
             prev ? { ...prev, displayAmount: (outcome.payoutAmount * s) / animSteps } : null
           );
-          await sleep(65);
+          await sleep(60);
         }
         setWinCelebration(prev =>
           prev ? { ...prev, displayAmount: outcome.payoutAmount } : null
         );
         if (!celebrationSkipRef.current) {
-          await sleep(1400);
+          await sleep(1300);
         }
         mahjongAudioService.stopCoinShower();
         if (mountedRef.current) setWinCelebration(null);
@@ -911,7 +970,6 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
           setFreeSpinsBet(activeBet);
           setFreeSpinsPlayedCount(0);
           freeSpinsTotalWinRef.current = 0;
-          setFreeSpinsTotalWin(0);
           freeSpinsLeftRef.current = outcome.awardedFreeSpins;
           setFreeSpinsLeft(outcome.awardedFreeSpins);
           setFsIntroModal({ spins: outcome.awardedFreeSpins, scatters: outcome.scatterCount });
@@ -919,22 +977,19 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
           setIsSpinning(false);
           return;
         } else {
-          // Retrigger inside Free Spins
           freeSpinsLeftRef.current += outcome.awardedFreeSpins;
           setFreeSpinsLeft(freeSpinsLeftRef.current);
-          setCascadeBanner(
-            isId
-              ? `+${outcome.awardedFreeSpins} PUTARAN GRATIS!`
-              : `+${outcome.awardedFreeSpins} FREE SPINS!`
-          );
-          await sleep(900);
+          setFloatingWinTag({
+            text: `+${outcome.awardedFreeSpins} ${isId ? 'PUTARAN GRATIS' : 'FREE SPINS'}!`,
+            key: Date.now()
+          });
+          await sleep(800);
         }
       }
 
       isSpinningRef.current = false;
       setIsSpinning(false);
 
-      // End of Free Spins check
       if (isFs && freeSpinsLeftRef.current <= 0) {
         inFreeSpinsRef.current = false;
         setInFreeSpins(false);
@@ -962,12 +1017,11 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
       settleGameTreasuryTransfer,
       showToast,
       speedFactor,
-      stopAutoSpin,
-      turboMode
+      stopAutoSpin
     ]
   );
 
-  // Drive Free Spins or Auto Spin loop safely
+  // Auto / Free Spins loop
   useEffect(() => {
     if (!isOpen || phase !== 'PLAYING' || isSpinning || fsIntroModal || fsSummaryModal || winCelebration) {
       return;
@@ -975,7 +1029,7 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
     if (inFreeSpins && freeSpinsLeft > 0) {
       const t = window.setTimeout(() => {
         void runSpin({ isFreeSpinRound: true });
-      }, turboMode ? 280 : 620);
+      }, turboMode ? 240 : 540);
       return () => window.clearTimeout(t);
     }
     if (autoSpinsLeft > 0) {
@@ -984,7 +1038,7 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
         autoSpinsLeftRef.current -= 1;
         setAutoSpinsLeft(autoSpinsLeftRef.current);
         void runSpin();
-      }, turboMode ? 240 : 520);
+      }, turboMode ? 200 : 460);
       return () => window.clearTimeout(t);
     }
   }, [
@@ -1015,9 +1069,9 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
       : 'BIG WIN';
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/95 backdrop-blur-sm select-none">
-      {/* Portrait mobile-first stage framed cleanly on desktop too */}
-      <div className="relative w-full h-full sm:w-[420px] sm:h-[92vh] sm:max-h-[860px] sm:rounded-3xl overflow-hidden bg-[#062922] shadow-[0_0_60px_rgba(0,0,0,0.85)] border-0 sm:border sm:border-amber-500/40 flex flex-col">
+    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/95 select-none">
+      {/* Portrait mobile-first stage framed cleanly on desktop */}
+      <div className="relative w-full h-full sm:w-[420px] sm:h-[92vh] sm:max-h-[860px] sm:rounded-3xl overflow-hidden bg-[#062922] shadow-[0_0_50px_rgba(0,0,0,0.85)] border-0 sm:border sm:border-amber-500/40 flex flex-col">
         {/* ==================== LOADING SCREEN ==================== */}
         {phase === 'LOADING' && (
           <div className="relative flex-1 flex flex-col items-center justify-between overflow-hidden">
@@ -1029,10 +1083,9 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
             />
             <div
               aria-hidden="true"
-              className="absolute inset-0 bg-gradient-to-b from-[#04231d]/40 via-transparent to-[#041f1a]/95"
+              className="absolute inset-0 bg-gradient-to-b from-[#04231d]/35 via-transparent to-[#041f1a]/95"
             />
 
-            {/* Top bar */}
             <div className="relative z-10 w-full flex items-center justify-between p-3.5">
               <span className="text-[10px] font-black tracking-[0.2em] uppercase text-amber-200 drop-shadow">
                 ROCKY ORIGINALS
@@ -1047,27 +1100,23 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
               </button>
             </div>
 
-            {/* Center title */}
-            <div className="relative z-10 px-6 text-center mt-auto mb-5">
-              <div className="font-poster-display text-[38px] leading-[0.92] font-black tracking-tight text-transparent bg-clip-text bg-gradient-to-b from-[#fffbeb] via-[#fde047] to-[#d97706] drop-shadow-[0_4px_12px_rgba(0,0,0,0.8)]">
+            <div className="relative z-10 px-6 text-center mt-auto mb-5 animate-divine-title">
+              <div className="font-poster-display text-[40px] leading-[0.9] font-black tracking-tight text-transparent bg-clip-text bg-gradient-to-b from-[#fffbeb] via-[#fde047] to-[#d97706]">
                 MAHJONG
               </div>
               <div className="flex items-center justify-center gap-2 mt-0.5">
-                <span className="text-[20px] font-black tracking-[0.14em] text-[#fef08a] drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)]">
+                <span className="text-[20px] font-black tracking-[0.14em] text-[#fef08a]">
                   FORTUNE
                 </span>
-                <span className="text-[26px] font-black text-emerald-300 drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
-                  2
-                </span>
+                <span className="text-[26px] font-black text-emerald-300">2</span>
               </div>
-              <p className="mt-2.5 text-xs font-bold text-amber-100/95 drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)] leading-snug max-w-[290px] mx-auto">
+              <p className="mt-2.5 text-xs font-bold text-amber-100/95 leading-snug max-w-[290px] mx-auto">
                 {isId
                   ? 'Putaran Gratis: Semua simbol Gulungan 3 berlapis Emas & berubah menjadi WILD!'
                   : 'Free Spins: All Reel-3 symbols are Gold-Plated & transform into WILD!'}
               </p>
             </div>
 
-            {/* Bottom Progress & GET STARTED */}
             <div className="relative z-10 w-full px-6 pb-8 space-y-3.5">
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-[11px] font-bold text-amber-100 tabular-nums">
@@ -1094,13 +1143,19 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
                 type="button"
                 disabled={!loadReady}
                 onClick={handleStartGame}
-                className={`w-full min-h-[48px] rounded-xl font-black text-base tracking-[0.12em] uppercase transition-all border-2 ${
+                className={`relative w-full min-h-[48px] rounded-xl font-black text-base tracking-[0.12em] uppercase overflow-hidden transition-transform border-2 ${
                   loadReady
                     ? 'bg-gradient-to-b from-[#fbbf24] via-[#f59e0b] to-[#c2410c] border-[#fef08a] text-[#2d1200] shadow-[0_6px_24px_rgba(245,158,11,0.55)] active:scale-[0.97] cursor-pointer'
                     : 'bg-black/40 border-white/15 text-amber-100/40 cursor-wait'
                 }`}
               >
-                {isId ? 'MULAI BERMAIN' : 'GET STARTED'}
+                {loadReady && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-white/45 to-transparent animate-gold-shimmer pointer-events-none"
+                  />
+                )}
+                <span className="relative z-10">{isId ? 'MULAI BERMAIN' : 'GET STARTED'}</span>
               </button>
             </div>
           </div>
@@ -1109,7 +1164,7 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
         {/* ==================== MAIN GAMEPLAY STAGE ==================== */}
         {phase === 'PLAYING' && (
           <div className="relative flex-1 flex flex-col justify-between overflow-hidden">
-            {/* Ornate temple background artwork */}
+            {/* Temple background */}
             <img
               src={templeBgImg}
               alt=""
@@ -1119,11 +1174,32 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
             />
             <div
               aria-hidden="true"
-              className="absolute inset-0 bg-gradient-to-b from-[#03211b]/30 via-[#042b23]/25 to-[#1f0f04]/92 pointer-events-none"
+              className="absolute inset-0 bg-gradient-to-b from-[#03211b]/35 via-[#042b23]/22 to-[#1f0f04]/92 pointer-events-none"
             />
 
-            {/* Top Header Bar */}
-            <div className="relative z-20 flex items-center justify-between px-3 pt-2.5 pb-1">
+            {/* Floating ambient golden dust particles */}
+            <div aria-hidden="true" className="absolute inset-0 pointer-events-none overflow-hidden z-10">
+              {DUST_MOTES.map((m, i) => (
+                <span
+                  key={i}
+                  className="absolute rounded-full bg-[#fde047]/70 animate-mj-dust"
+                  style={
+                    {
+                      left: m.left,
+                      bottom: m.bottom,
+                      width: `${m.size}px`,
+                      height: `${m.size}px`,
+                      '--dur': m.dur,
+                      '--dx': m.dx,
+                      animationDelay: m.delay
+                    } as React.CSSProperties
+                  }
+                />
+              ))}
+            </div>
+
+            {/* Top Header Bar with VISIBLE GameCurrencySelector (fixes stuck dropdown bug!) */}
+            <div className="relative z-30 flex items-center justify-between gap-2 px-3 pt-2.5 pb-1">
               <div className="flex items-center gap-1.5 min-w-0">
                 <button
                   type="button"
@@ -1132,16 +1208,16 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
                     mahjongAudioService.stopAll();
                     onClose();
                   }}
-                  className="w-9 h-9 rounded-full bg-[#062922]/85 border border-amber-400/50 text-amber-100 flex items-center justify-center active:scale-95 cursor-pointer shrink-0"
+                  className="w-9 h-9 rounded-full bg-[#062922]/90 border border-amber-400/50 text-amber-100 flex items-center justify-center active:scale-95 cursor-pointer shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
                 <div className="leading-tight min-w-0">
-                  <div className="text-[11px] font-black tracking-wide text-amber-200 truncate">
-                    MAHJONG FORTUNE 2
+                  <div className="text-[10.5px] font-black tracking-wide text-amber-200 truncate">
+                    MAHJONG 2
                   </div>
-                  <div className="text-[9.5px] font-bold text-emerald-300 tabular-nums whitespace-nowrap">
-                    2000 WAYS · RTP {effectivePolicy.rtpPercent.toFixed(1)}%
+                  <div className="text-[9px] font-bold text-emerald-300 tabular-nums whitespace-nowrap">
+                    2000 WAYS · RTP {effectivePolicy.rtpPercent.toFixed(0)}%
                   </div>
                 </div>
               </div>
@@ -1151,277 +1227,39 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
                   type="button"
                   aria-label="Toggle SFX"
                   onClick={toggleMute}
-                  className="w-9 h-9 rounded-full bg-[#062922]/85 border border-amber-400/40 text-amber-200 flex items-center justify-center active:scale-95 cursor-pointer"
+                  className="w-8 h-8 rounded-full bg-[#062922]/90 border border-amber-400/40 text-amber-200 flex items-center justify-center active:scale-95 cursor-pointer"
                 >
-                  {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
+                  {muted ? <VolumeX className="w-3.5 h-3.5 text-rose-400" /> : <Volume2 className="w-3.5 h-3.5" />}
                 </button>
                 <button
                   type="button"
                   aria-label="Toggle Music"
                   onClick={toggleMusic}
-                  className="w-9 h-9 rounded-full bg-[#062922]/85 border border-amber-400/40 text-amber-200 flex items-center justify-center active:scale-95 cursor-pointer"
+                  className="w-8 h-8 rounded-full bg-[#062922]/90 border border-amber-400/40 text-amber-200 flex items-center justify-center active:scale-95 cursor-pointer"
                 >
-                  <Music className={`w-4 h-4 ${musicOn && !muted ? 'text-emerald-300' : 'text-slate-400'}`} />
+                  <Music className={`w-3.5 h-3.5 ${musicOn && !muted ? 'text-emerald-300' : 'text-slate-400'}`} />
                 </button>
                 <button
                   type="button"
                   aria-label="Paytable"
                   onClick={() => setOverlay('paytable')}
-                  className="w-9 h-9 rounded-full bg-[#062922]/85 border border-amber-400/40 text-amber-200 flex items-center justify-center active:scale-95 cursor-pointer"
+                  className="w-8 h-8 rounded-full bg-[#062922]/90 border border-amber-400/40 text-amber-200 flex items-center justify-center active:scale-95 cursor-pointer"
                 >
-                  <BookOpen className="w-4 h-4" />
+                  <BookOpen className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
                   aria-label="History"
                   onClick={() => setOverlay('history')}
-                  className="w-9 h-9 rounded-full bg-[#062922]/85 border border-amber-400/40 text-amber-200 flex items-center justify-center active:scale-95 cursor-pointer"
+                  className="w-8 h-8 rounded-full bg-[#062922]/90 border border-amber-400/40 text-amber-200 flex items-center justify-center active:scale-95 cursor-pointer"
                 >
-                  <History className="w-4 h-4" />
+                  <History className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
 
-            {/* Free Spins Badge Banner (only visible in Free Spins) */}
-            {inFreeSpins && (
-              <div className="relative z-20 mx-auto my-0.5 px-4 py-1 rounded-full bg-gradient-to-r from-[#7f1d1d] via-[#b91c1c] to-[#7f1d1d] border border-[#fde047] shadow-[0_0_16px_rgba(250,204,21,0.5)] flex items-center gap-2">
-                <Sparkles className="w-3.5 h-3.5 text-yellow-300" />
-                <span className="text-[11px] font-black tracking-wider text-yellow-200 uppercase tabular-nums whitespace-nowrap">
-                  {isId ? 'PUTARAN GRATIS' : 'FREE SPINS'}: {freeSpinsLeft}
-                </span>
-              </div>
-            )}
-
-            {/* Multiplier Rail: x1 x2 x3 x5 (or x2 x4 x6 x10 in Free Spins) */}
-            <div className="relative z-20 px-4 pt-1 pb-1.5 flex items-center justify-center gap-2.5">
-              <div
-                className={`flex items-center justify-center gap-3 px-4 py-1 rounded-full border shadow-inner ${
-                  inFreeSpins
-                    ? 'bg-[#450a0a]/90 border-yellow-400/70'
-                    : 'bg-[#052922]/90 border-amber-400/50'
-                }`}
-              >
-                {multRail.map(m => {
-                  const isActive = activeMultiplier === m;
-                  return (
-                    <span
-                      key={m}
-                      className={`font-poster-display transition-all duration-200 tabular-nums ${
-                        isActive
-                          ? 'text-[22px] font-black text-[#fef08a] scale-110 drop-shadow-[0_0_10px_rgba(251,146,60,0.95)]'
-                          : 'text-[14px] font-bold text-amber-100/45'
-                      }`}
-                    >
-                      ×{m}
-                    </span>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* 5-Reel 4-5-5-5-4 Cascading Mahjong Grid */}
-            <div
-              className={`relative z-20 flex-1 min-h-0 px-3 flex flex-col justify-center ${
-                boardShake ? 'animate-[bounce_0.16s_ease-in-out_2]' : ''
-              }`}
-            >
-              {/* Floating cascade win callout */}
-              {cascadeBanner && (
-                <div className="absolute -top-2 inset-x-0 z-30 flex justify-center pointer-events-none">
-                  <div className="px-3.5 py-0.5 rounded-full bg-gradient-to-r from-amber-700 via-amber-500 to-amber-700 border border-yellow-200 text-[#2d1200] font-black text-xs shadow-lg tabular-nums whitespace-nowrap">
-                    {cascadeBanner}
-                  </div>
-                </div>
-              )}
-
-              <div className="relative w-full aspect-[5/5.05] max-h-[430px] mx-auto rounded-2xl bg-[#04231d]/78 border-2 border-amber-400/65 shadow-[inset_0_0_26px_rgba(0,0,0,0.65),0_6px_20px_rgba(0,0,0,0.55)] p-1.5 flex items-center gap-[4px]">
-                {grid.map((col, rIdx) => {
-                  const isOuter = MAHJONG_REEL_HEIGHTS[rIdx] === 4;
-                  const isReelSpinning = spinningReels[rIdx];
-                  return (
-                    <div
-                      key={rIdx}
-                      className={`flex-1 h-full flex flex-col justify-center gap-[4px] ${
-                        isOuter ? 'py-[9%]' : ''
-                      } ${isReelSpinning ? 'opacity-85 blur-[0.8px]' : ''} transition-all duration-150`}
-                    >
-                      {col.map((cell, rowIdx) => {
-                        const key = `${rIdx}-${rowIdx}`;
-                        const isWin = winningKeys.has(key);
-                        const isTx = transformKeys.has(key);
-                        const isScHi = scatterHighlightKeys.has(key);
-                        return (
-                          <div
-                            key={`${cell.id}_${rIdx}_${rowIdx}`}
-                            className={`flex-1 min-h-0 transition-transform duration-200 ${
-                              isReelSpinning ? 'translate-y-1' : 'translate-y-0'
-                            }`}
-                          >
-                            <MahjongTileArt
-                              symbol={cell.symbol}
-                              goldPlated={cell.goldPlated}
-                              isWinning={isWin}
-                              isTransforming={isTx}
-                              justTransformed={cell.justTransformed}
-                              isScatterHighlight={isScHi}
-                            />
-                          </div>
-                        );
-                      })}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Scrolling gold info ticker strip */}
-              <div className="mt-2 mx-1 px-3 py-1.5 rounded-full bg-gradient-to-r from-[#5c1111]/92 via-[#8c1d18]/92 to-[#5c1111]/92 border border-amber-400/65 text-center shadow-md">
-                <p className="text-[11px] font-bold text-[#fef08a] truncate">
-                  {tickerMessages[tickerIdx]}
-                </p>
-              </div>
-            </div>
-
-            {/* Bottom HUD & Controls */}
-            <div className="relative z-20 px-3 pt-2 pb-3 bg-gradient-to-t from-[#160b04] via-[#261408]/95 to-transparent space-y-2.5">
-              {/* Balance / Win / Bet bar */}
-              <div className="grid grid-cols-3 gap-1.5 bg-[#120903]/85 border border-amber-500/35 rounded-xl px-2 py-1.5">
-                <button
-                  type="button"
-                  onClick={() => setShowCurrencyMenu(true)}
-                  className="flex flex-col items-start min-w-0 cursor-pointer text-left"
-                >
-                  <span className="text-[9px] font-bold uppercase text-amber-300/80 flex items-center gap-1 whitespace-nowrap">
-                    <WalletIcon className="w-2.5 h-2.5" />
-                    {currencyMode}
-                  </span>
-                  <span className="text-[11px] font-black text-white font-mono tabular-nums truncate w-full">
-                    {formatSaldo(activeBalance)}
-                  </span>
-                </button>
-
-                <div className="flex flex-col items-center border-x border-amber-500/20 px-1 min-w-0">
-                  <span className="text-[9px] font-bold uppercase text-emerald-300/85 whitespace-nowrap">
-                    {isId ? 'MENANG' : 'WIN'}
-                  </span>
-                  <span className="text-[11px] font-black text-[#fde047] font-mono tabular-nums truncate w-full text-center">
-                    {roundWinDisplay > 0 ? formatMoney(roundWinDisplay) : '0'}
-                  </span>
-                </div>
-
-                <div className="flex flex-col items-end min-w-0">
-                  <span className="text-[9px] font-bold uppercase text-amber-300/80 whitespace-nowrap">
-                    {isId ? 'TARUHAN' : 'BET'}
-                  </span>
-                  <span className="text-[11px] font-black text-amber-200 font-mono tabular-nums truncate w-full text-right">
-                    {formatMoney(inFreeSpins && freeSpinsBet > 0 ? freeSpinsBet : betAmount)}
-                  </span>
-                </div>
-              </div>
-
-              {/* Action Controls Row */}
-              <div className="flex items-center justify-between gap-1.5">
-                {/* Turbo */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    NativeBridge.hapticFeedback('light');
-                    setTurboMode(v => !v);
-                  }}
-                  className={`flex flex-col items-center justify-center w-11 h-11 rounded-full border text-[8px] font-black uppercase cursor-pointer active:scale-95 ${
-                    turboMode
-                      ? 'bg-amber-500 border-yellow-200 text-[#2d1200] shadow-[0_0_12px_rgba(251,191,36,0.6)]'
-                      : 'bg-[#1c1006] border-amber-500/40 text-amber-200'
-                  }`}
-                >
-                  <Zap className="w-4 h-4" />
-                  <span>Turbo</span>
-                </button>
-
-                {/* Minus Bet */}
-                <button
-                  type="button"
-                  disabled={isSpinning || inFreeSpins}
-                  onClick={() => stepBet(-1)}
-                  className="w-10 h-10 rounded-full bg-[#1c1006] border border-amber-500/45 text-amber-200 flex items-center justify-center active:scale-95 disabled:opacity-40 cursor-pointer"
-                >
-                  <Minus className="w-4 h-4" />
-                </button>
-
-                {/* Main Big Circular Jade/Gold Spin Button */}
-                <button
-                  type="button"
-                  disabled={isSpinning && autoSpinsLeft <= 0 && !inFreeSpins}
-                  onClick={() => {
-                    if (autoSpinsLeft > 0) {
-                      stopAutoSpin();
-                      return;
-                    }
-                    if (!isSpinning && !inFreeSpins) {
-                      void runSpin();
-                    }
-                  }}
-                  className={`relative w-[68px] h-[68px] rounded-full flex items-center justify-center border-[3px] transition-transform active:scale-95 cursor-pointer shadow-[0_4px_22px_rgba(16,185,129,0.55)] ${
-                    inFreeSpins
-                      ? 'bg-gradient-to-b from-[#ef4444] via-[#b91c1c] to-[#7f1d1d] border-[#fde047]'
-                      : autoSpinsLeft > 0
-                      ? 'bg-gradient-to-b from-[#f59e0b] to-[#b45309] border-[#fef08a]'
-                      : 'bg-gradient-to-b from-[#34d399] via-[#059669] to-[#064e3b] border-[#fde047]'
-                  }`}
-                >
-                  {inFreeSpins ? (
-                    <div className="text-center leading-none">
-                      <div className="text-xl font-black text-[#fef08a] tabular-nums">{freeSpinsLeft}</div>
-                      <div className="text-[8px] font-bold text-amber-100 uppercase">FREE</div>
-                    </div>
-                  ) : autoSpinsLeft > 0 ? (
-                    <div className="flex flex-col items-center leading-none text-[#2d1200]">
-                      <Square className="w-4 h-4 fill-current mb-0.5" />
-                      <span className="text-[11px] font-black tabular-nums">{autoSpinsLeft}</span>
-                    </div>
-                  ) : (
-                    <RotateCw
-                      className={`w-8 h-8 text-[#fef08a] drop-shadow ${
-                        isSpinning ? 'animate-spin' : ''
-                      }`}
-                    />
-                  )}
-                </button>
-
-                {/* Plus Bet */}
-                <button
-                  type="button"
-                  disabled={isSpinning || inFreeSpins}
-                  onClick={() => stepBet(1)}
-                  className="w-10 h-10 rounded-full bg-[#1c1006] border border-amber-500/45 text-amber-200 flex items-center justify-center active:scale-95 disabled:opacity-40 cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                </button>
-
-                {/* Auto Spin / Buy FS pair */}
-                <div className="flex flex-col gap-1">
-                  <button
-                    type="button"
-                    disabled={inFreeSpins}
-                    onClick={() => setOverlay('auto')}
-                    className="min-w-[46px] h-[22px] px-2 rounded-full bg-[#1c1006] border border-amber-500/45 text-amber-200 text-[9px] font-black uppercase flex items-center justify-center gap-0.5 cursor-pointer disabled:opacity-40"
-                  >
-                    <Play className="w-2.5 h-2.5 fill-current" />
-                    AUTO
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isSpinning || inFreeSpins}
-                    onClick={() => setOverlay('buy_fs')}
-                    className="min-w-[46px] h-[22px] px-2 rounded-full bg-gradient-to-r from-amber-600 to-red-700 border border-yellow-300/70 text-[#fef9c3] text-[9px] font-black uppercase flex items-center justify-center cursor-pointer disabled:opacity-40"
-                  >
-                    BUY FS
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* ==================== CURRENCY SELECTOR ==================== */}
-            <div className={showCurrencyMenu ? 'relative z-[100]' : 'hidden'}>
+            {/* Visible Centered Currency & Balance Bar right under header — opens dropdown cleanly centered in viewport */}
+            <div className="relative z-30 flex items-center justify-center px-3 pb-1">
               <GameCurrencySelector
                 currencyMode={currencyMode}
                 fundingSource={fundingSource}
@@ -1445,15 +1283,249 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
                 }}
                 onActionWalletButton={() => {
                   setShowCurrencyMenu(false);
-                  onOpenDeposit?.();
+                  if (currencyMode === 'DEMO') {
+                    setDemoBalanceIdr(DEFAULT_DEMO_IDR);
+                  } else {
+                    onOpenDeposit?.();
+                  }
                 }}
               />
+            </div>
+
+            {/* Free Spins badge */}
+            {inFreeSpins && (
+              <div className="relative z-20 mx-auto my-0.5 px-4 py-0.5 rounded-full bg-gradient-to-r from-[#7f1d1d] via-[#b91c1c] to-[#7f1d1d] border border-[#fde047] flex items-center gap-1.5">
+                <Sparkles className="w-3 h-3 text-yellow-300" />
+                <span className="text-[10.5px] font-black tracking-wider text-yellow-200 uppercase tabular-nums whitespace-nowrap">
+                  {isId ? 'PUTARAN GRATIS' : 'FREE SPINS'}: {freeSpinsLeft}
+                </span>
+              </div>
+            )}
+
+            {/* Multiplier Rail */}
+            <div className="relative z-20 px-4 pb-1 flex items-center justify-center">
+              <div
+                className={`flex items-center justify-center gap-3.5 px-5 py-0.5 rounded-full border ${
+                  inFreeSpins
+                    ? 'bg-[#450a0a]/90 border-yellow-400/75'
+                    : 'bg-[#052922]/90 border-amber-400/55'
+                }`}
+              >
+                {multRail.map(m => {
+                  const isActive = activeMultiplier === m;
+                  return (
+                    <span
+                      key={m}
+                      className={`font-poster-display transition-all duration-200 tabular-nums ${
+                        isActive
+                          ? 'text-[22px] font-black text-[#fef08a] animate-mj-mult-glow'
+                          : 'text-[14px] font-bold text-amber-100/40'
+                      }`}
+                    >
+                      ×{m}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 5-Reel 4-5-5-5-4 GPU-Accelerated Board */}
+            <div
+              className={`relative z-20 flex-1 min-h-0 px-2.5 flex flex-col justify-center ${
+                boardShake ? 'animate-grid-shake' : ''
+              }`}
+            >
+              {/* Floating animated cascade win callout */}
+              {floatingWinTag && (
+                <div
+                  key={floatingWinTag.key}
+                  className="absolute top-1/3 inset-x-0 z-40 flex justify-center pointer-events-none animate-mj-win-float"
+                >
+                  <div className="px-4 py-1 rounded-full bg-gradient-to-b from-[#fef08a] via-[#f59e0b] to-[#b45309] border-2 border-white text-[#2d1200] font-black text-sm shadow-xl tabular-nums whitespace-nowrap">
+                    {floatingWinTag.text}
+                  </div>
+                </div>
+              )}
+
+              <div className="relative w-full aspect-[5/5.0] max-h-[420px] mx-auto rounded-2xl bg-[#04231d]/82 border-2 border-amber-400/70 shadow-[inset_0_0_24px_rgba(0,0,0,0.68),0_6px_18px_rgba(0,0,0,0.5)] p-1.5 flex items-center gap-[4px] overflow-hidden">
+                {grid.map((col, rIdx) => {
+                  const isOuter = MAHJONG_REEL_HEIGHTS[rIdx] === 4;
+                  const isReelSpinning = spinningReels[rIdx];
+                  const isBouncingStop = stoppedBounceReels[rIdx];
+                  return (
+                    <div
+                      key={rIdx}
+                      className={`flex-1 h-full flex flex-col justify-center overflow-hidden ${
+                        isOuter ? 'py-[9%]' : ''
+                      }`}
+                    >
+                      {isReelSpinning ? (
+                        <SpinningReelStrip
+                          reelIdx={rIdx}
+                          fast={turboMode}
+                          isAnticipation={anticipationActive}
+                        />
+                      ) : (
+                        <div
+                          className={`flex flex-col gap-[4px] w-full h-full ${
+                            isBouncingStop ? 'animate-mj-reel-stop' : ''
+                          }`}
+                        >
+                          {col.map((cell, rowIdx) => {
+                            const key = `${rIdx}-${rowIdx}`;
+                            return (
+                              <div key={`${cell.id}_${cascadeDropKey}`} className="flex-1 min-h-0">
+                                <MahjongTileArt
+                                  symbol={cell.symbol}
+                                  goldPlated={cell.goldPlated}
+                                  isWinning={winningKeys.has(key)}
+                                  isShattering={shatteringKeys.has(key)}
+                                  isTransforming={transformKeys.has(key)}
+                                  justTransformed={cell.justTransformed}
+                                  isDropping={cascadeDropKey > 0}
+                                  dropDelayMs={rIdx * 24 + (col.length - rowIdx) * 18}
+                                  isScatterHighlight={scatterHighlightKeys.has(key)}
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Smooth Scrolling Gold Marquee Ticker */}
+              <div className="mt-1.5 mx-0.5 h-7 rounded-full bg-gradient-to-r from-[#5c1111]/95 via-[#8c1d18]/95 to-[#5c1111]/95 border border-amber-400/65 flex items-center overflow-hidden shadow-md">
+                <div className="animate-mj-marquee whitespace-nowrap text-[11px] font-bold text-[#fef08a]">
+                  <span>{tickerString}</span>
+                  <span>{tickerString}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Bottom HUD & Controls */}
+            <div className="relative z-20 px-3 pt-1.5 pb-3 bg-gradient-to-t from-[#160b04] via-[#261408]/95 to-transparent space-y-2">
+              {/* Win / Bet strip (balance selector is cleanly visible up top!) */}
+              <div className="grid grid-cols-2 gap-2 bg-[#120903]/88 border border-amber-500/35 rounded-xl px-3 py-1.5">
+                <div className="flex items-center justify-between min-w-0 pr-2 border-r border-amber-500/20">
+                  <span className="text-[10px] font-bold uppercase text-emerald-300/90 whitespace-nowrap">
+                    {isId ? 'MENANG' : 'WIN'}
+                  </span>
+                  <span className="text-xs font-black text-[#fde047] font-mono tabular-nums truncate ml-1.5">
+                    {roundWinDisplay > 0 ? formatMoney(roundWinDisplay) : '0'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between min-w-0 pl-1">
+                  <span className="text-[10px] font-bold uppercase text-amber-300/90 whitespace-nowrap">
+                    {isId ? 'TARUHAN' : 'BET'}
+                  </span>
+                  <span className="text-xs font-black text-amber-200 font-mono tabular-nums truncate ml-1.5">
+                    {formatMoney(inFreeSpins && freeSpinsBet > 0 ? freeSpinsBet : betAmount)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Action Controls Row */}
+              <div className="flex items-center justify-between gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    NativeBridge.hapticFeedback('light');
+                    setTurboMode(v => !v);
+                  }}
+                  className={`flex flex-col items-center justify-center w-11 h-11 rounded-full border text-[8px] font-black uppercase cursor-pointer active:scale-95 transition-colors ${
+                    turboMode
+                      ? 'bg-amber-500 border-yellow-200 text-[#2d1200] shadow-[0_0_12px_rgba(251,191,36,0.6)]'
+                      : 'bg-[#1c1006] border-amber-500/40 text-amber-200'
+                  }`}
+                >
+                  <Zap className="w-4 h-4" />
+                  <span>Turbo</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isSpinning || inFreeSpins}
+                  onClick={() => stepBet(-1)}
+                  className="w-10 h-10 rounded-full bg-[#1c1006] border border-amber-500/45 text-amber-200 flex items-center justify-center active:scale-95 disabled:opacity-40 cursor-pointer"
+                >
+                  <Minus className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isSpinning && autoSpinsLeft <= 0 && !inFreeSpins}
+                  onClick={() => {
+                    if (autoSpinsLeft > 0) {
+                      stopAutoSpin();
+                      return;
+                    }
+                    if (!isSpinning && !inFreeSpins) {
+                      void runSpin();
+                    }
+                  }}
+                  className={`relative w-[68px] h-[68px] rounded-full flex items-center justify-center border-[3px] transition-transform active:scale-92 cursor-pointer shadow-[0_4px_20px_rgba(16,185,129,0.55)] ${
+                    inFreeSpins
+                      ? 'bg-gradient-to-b from-[#ef4444] via-[#b91c1c] to-[#7f1d1d] border-[#fde047]'
+                      : autoSpinsLeft > 0
+                      ? 'bg-gradient-to-b from-[#f59e0b] to-[#b45309] border-[#fef08a]'
+                      : 'bg-gradient-to-b from-[#34d399] via-[#059669] to-[#064e3b] border-[#fde047]'
+                  }`}
+                >
+                  {inFreeSpins ? (
+                    <div className="text-center leading-none">
+                      <div className="text-xl font-black text-[#fef08a] tabular-nums">{freeSpinsLeft}</div>
+                      <div className="text-[8px] font-bold text-amber-100 uppercase">FREE</div>
+                    </div>
+                  ) : autoSpinsLeft > 0 ? (
+                    <div className="flex flex-col items-center leading-none text-[#2d1200]">
+                      <Square className="w-4 h-4 fill-current mb-0.5" />
+                      <span className="text-[11px] font-black tabular-nums">{autoSpinsLeft}</span>
+                    </div>
+                  ) : (
+                    <RotateCw
+                      className={`w-8 h-8 text-[#fef08a] ${isSpinning ? 'animate-spin' : ''}`}
+                    />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isSpinning || inFreeSpins}
+                  onClick={() => stepBet(1)}
+                  className="w-10 h-10 rounded-full bg-[#1c1006] border border-amber-500/45 text-amber-200 flex items-center justify-center active:scale-95 disabled:opacity-40 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+
+                <div className="flex flex-col gap-1">
+                  <button
+                    type="button"
+                    disabled={inFreeSpins}
+                    onClick={() => setOverlay('auto')}
+                    className="min-w-[46px] h-[22px] px-2 rounded-full bg-[#1c1006] border border-amber-500/45 text-amber-200 text-[9px] font-black uppercase flex items-center justify-center gap-0.5 cursor-pointer disabled:opacity-40"
+                  >
+                    <Play className="w-2.5 h-2.5 fill-current" />
+                    AUTO
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSpinning || inFreeSpins}
+                    onClick={() => setOverlay('buy_fs')}
+                    className="min-w-[46px] h-[22px] px-2 rounded-full bg-gradient-to-r from-amber-600 to-red-700 border border-yellow-300/70 text-[#fef9c3] text-[9px] font-black uppercase flex items-center justify-center cursor-pointer disabled:opacity-40"
+                  >
+                    BUY FS
+                  </button>
+                </div>
+              </div>
             </div>
 
             {/* ==================== AUTO SPIN SELECTOR ==================== */}
             {overlay === 'auto' && (
               <div className="absolute inset-0 z-40 bg-black/75 flex items-end justify-center p-3">
-                <div className="w-full bg-[#1a0f06] border-2 border-amber-400/60 rounded-2xl p-4 space-y-3">
+                <div className="w-full bg-[#1a0f06] border-2 border-amber-400/60 rounded-2xl p-4 space-y-3 animate-slide-down">
                   <div className="flex items-center justify-between">
                     <h4 className="text-sm font-black text-[#fde047] uppercase tracking-wide">
                       {isId ? 'Putar Otomatis' : 'Auto Spin'}
@@ -1500,7 +1572,7 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
             {/* ==================== BUY FREE SPINS MODAL ==================== */}
             {overlay === 'buy_fs' && (
               <div className="absolute inset-0 z-40 bg-black/80 flex items-center justify-center p-4">
-                <div className="w-full bg-gradient-to-b from-[#450a0a] to-[#1a0a04] border-2 border-yellow-400/80 rounded-2xl p-5 text-center space-y-3 shadow-2xl">
+                <div className="w-full bg-gradient-to-b from-[#450a0a] to-[#1a0a04] border-2 border-yellow-400/80 rounded-2xl p-5 text-center space-y-3 shadow-2xl animate-mega-win-slam">
                   <Sparkles className="w-8 h-8 text-yellow-300 mx-auto" />
                   <h4 className="text-lg font-black text-[#fde047] uppercase">
                     {isId ? 'BELI PUTARAN GRATIS' : 'BUY FREE SPINS'}
@@ -1538,7 +1610,7 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
 
             {/* ==================== PAYTABLE & RULES ==================== */}
             {overlay === 'paytable' && (
-              <div className="absolute inset-0 z-40 bg-black/88 flex flex-col p-4 overflow-y-auto">
+              <div className="absolute inset-0 z-40 bg-black/90 flex flex-col p-4 overflow-y-auto">
                 <div className="flex items-center justify-between pb-3 border-b border-amber-500/30">
                   <h4 className="text-sm font-black text-[#fde047] uppercase">
                     {isId ? 'Tabel Pembayaran & Aturan' : 'Paytable & Rules'}
@@ -1553,7 +1625,9 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
                 </div>
                 <div className="py-3 space-y-2.5 text-xs text-amber-100/90">
                   <div className="p-3 rounded-xl bg-[#052922] border border-emerald-500/35 space-y-1">
-                    <div className="font-black text-emerald-300">2000 WAYS · RTP {effectivePolicy.rtpPercent.toFixed(1)}%</div>
+                    <div className="font-black text-emerald-300">
+                      2000 WAYS · RTP {effectivePolicy.rtpPercent.toFixed(1)}%
+                    </div>
                     <p className="text-[11px] leading-snug">
                       {isId
                         ? 'Kemenangan dibayar dari kiri ke kanan pada gulungan berurutan (4-5-5-5-4). Simbol emas di gulungan 2–4 yang menang akan berubah menjadi WILD. 3+ Scatter 胡 memicu 10 Putaran Gratis (+2 tiap tambahan Scatter).'
@@ -1590,7 +1664,7 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
 
             {/* ==================== HISTORY ==================== */}
             {overlay === 'history' && (
-              <div className="absolute inset-0 z-40 bg-black/90 flex flex-col p-4 overflow-y-auto">
+              <div className="absolute inset-0 z-40 bg-black/92 flex flex-col p-4 overflow-y-auto">
                 <div className="flex items-center justify-between pb-3 border-b border-amber-500/30">
                   <h4 className="text-sm font-black text-[#fde047] uppercase">
                     {isId ? 'Riwayat Putaran' : 'Spin History'}
@@ -1641,11 +1715,11 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
             {/* ==================== FREE SPINS INTRO OVERLAY ==================== */}
             {fsIntroModal && (
               <div className="absolute inset-0 z-50 bg-black/82 flex items-center justify-center p-5">
-                <div className="w-full rounded-3xl bg-gradient-to-b from-[#991b1b] via-[#7f1d1d] to-[#2e0909] border-2 border-[#fde047] p-6 text-center shadow-[0_0_50px_rgba(250,204,21,0.5)] space-y-3">
+                <div className="w-full rounded-3xl bg-gradient-to-b from-[#991b1b] via-[#7f1d1d] to-[#2e0909] border-2 border-[#fde047] p-6 text-center shadow-[0_0_50px_rgba(250,204,21,0.5)] space-y-3 animate-mega-win-slam">
                   <div className="text-xs font-black tracking-[0.2em] uppercase text-yellow-200">
                     {fsIntroModal.scatters} SCATTER 胡
                   </div>
-                  <div className="font-poster-display text-5xl font-black text-[#fef08a] drop-shadow-[0_4px_12px_rgba(0,0,0,0.8)] tabular-nums">
+                  <div className="font-poster-display text-5xl font-black text-[#fef08a] tabular-nums">
                     {fsIntroModal.spins}
                   </div>
                   <div className="text-lg font-black uppercase tracking-wider text-white">
@@ -1680,16 +1754,25 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
                 onClick={() => {
                   celebrationSkipRef.current = true;
                 }}
-                className="absolute inset-0 z-50 bg-black/78 flex flex-col items-center justify-center p-6 cursor-pointer"
+                className="absolute inset-0 z-50 bg-black/80 flex flex-col items-center justify-center p-6 cursor-pointer overflow-hidden"
               >
-                <div className="w-full rounded-3xl bg-gradient-to-b from-[#064e3b]/95 via-[#062922]/95 to-[#1f1004]/98 border-2 border-[#fde047] px-5 py-8 text-center shadow-[0_0_65px_rgba(250,204,21,0.75)] space-y-3">
+                {/* Rotating golden sunbeam burst */}
+                <div
+                  aria-hidden="true"
+                  className="absolute w-[520px] h-[520px] rounded-full animate-sunray-spin opacity-35 pointer-events-none"
+                  style={{
+                    background:
+                      'repeating-conic-gradient(from 0deg, rgba(250,204,21,0.55) 0deg 12deg, transparent 12deg 30deg)'
+                  }}
+                />
+                <div className="relative z-10 w-full rounded-3xl bg-gradient-to-b from-[#064e3b]/95 via-[#062922]/95 to-[#1f1004]/98 border-2 border-[#fde047] px-5 py-8 text-center shadow-[0_0_60px_rgba(250,204,21,0.75)] space-y-3 animate-mega-win-slam">
                   <div className="text-xs font-black tracking-[0.22em] uppercase text-emerald-300">
                     {winCelebration.multiplier.toFixed(1)}× BET
                   </div>
-                  <div className="font-poster-display text-5xl leading-none font-black uppercase text-transparent bg-clip-text bg-gradient-to-b from-[#fffbeb] via-[#fde047] to-[#ea580c] drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)]">
+                  <div className="font-poster-display text-5xl leading-none font-black uppercase text-transparent bg-clip-text bg-gradient-to-b from-[#fffbeb] via-[#fde047] to-[#ea580c]">
                     {winTierTitle}
                   </div>
-                  <div className="text-3xl font-black font-mono text-[#fef08a] tabular-nums drop-shadow-[0_3px_10px_rgba(0,0,0,0.8)]">
+                  <div className="text-3xl font-black font-mono text-[#fef08a] tabular-nums">
                     {formatMoney(winCelebration.displayAmount)}
                   </div>
                   <div className="text-[11px] font-bold text-amber-200/75 uppercase tracking-wider pt-2">
@@ -1702,7 +1785,7 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
             {/* ==================== FREE SPINS SUMMARY OVERLAY ==================== */}
             {fsSummaryModal && (
               <div className="absolute inset-0 z-50 bg-black/84 flex items-center justify-center p-5">
-                <div className="w-full rounded-3xl bg-gradient-to-b from-[#065f46] via-[#042f2e] to-[#0b1f1c] border-2 border-[#fde047] p-6 text-center shadow-[0_0_55px_rgba(250,204,21,0.55)] space-y-3">
+                <div className="w-full rounded-3xl bg-gradient-to-b from-[#065f46] via-[#042f2e] to-[#0b1f1c] border-2 border-[#fde047] p-6 text-center shadow-[0_0_55px_rgba(250,204,21,0.55)] space-y-3 animate-mega-win-slam">
                   <div className="text-xs font-black uppercase tracking-[0.2em] text-amber-200">
                     {isId ? 'TOTAL KEMENANGAN' : 'TOTAL WIN'}
                   </div>

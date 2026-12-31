@@ -344,7 +344,13 @@ export const GameCurrencySelector: React.FC<GameCurrencySelectorProps> = ({
     if (isOpenMenu) {
       if (triggerRef.current) {
         const rect = triggerRef.current.getBoundingClientRect();
-        setDropdownTop(Math.max(52, Math.round(rect.bottom + 8)));
+        const maxTop = Math.max(52, window.innerHeight - 410);
+        const preferredTop = Math.round(rect.bottom + 8);
+        const clampedTop =
+          preferredTop > maxTop
+            ? Math.max(52, Math.round(rect.top - 360))
+            : Math.max(52, preferredTop);
+        setDropdownTop(Math.min(maxTop, clampedTop));
       }
     } else {
       setSearchQuery('');
@@ -664,7 +670,7 @@ export const GameCurrencySelector: React.FC<GameCurrencySelectorProps> = ({
               aria-hidden="true"
             />
             <div
-              style={{ top: `${dropdownTop}px` }}
+              style={{ top: `${dropdownTop}px`, maxHeight: 'calc(100vh - 72px)' }}
               className={`fixed left-1/2 -translate-x-1/2 w-[min(352px,calc(100vw-24px))] border rounded-2xl shadow-2xl z-[9995] overflow-hidden flex flex-col ${dropdownBg}`}
             >
               {/* Search Input */}

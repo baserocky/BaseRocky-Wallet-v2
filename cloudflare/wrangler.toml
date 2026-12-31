@@ -1,0 +1,22 @@
+name = "baserocky-api"
+main = "worker.ts"
+compatibility_date = "2026-01-01"
+
+# Cloudflare Workers KV (GRATIS 100% tanpa kartu kredit!)
+# Setelah membuat KV Namespace di Dashboard Cloudflare:
+# Workers & Pages -> KV -> Create namespace -> beri nama: BASEROCKY_KV
+# Lalu ganti "GANTI_DENGAN_KV_NAMESPACE_ID" di bawah dengan ID KV Anda.
+[[kv_namespaces]]
+binding = "BASEROCKY_KV"
+id = "GANTI_DENGAN_KV_NAMESPACE_ID"
+
+[vars]
+ALLOWED_ORIGINS = "https://baserocky.com,https://www.baserocky.com"
+FIREBASE_PROJECT_ID = "gen-lang-client-0572903414"
+FIREBASE_DATABASE_ID = "ai-studio-baserockywallet-ca9e1749-4981-4833-b281-65e87c03c072"
+
+# Secret wajib diset lewat Dashboard Cloudflare (Settings -> Variables and Secrets)
+# atau CLI: npx wrangler secret put ADMIN_PASSCODE
+#          npx wrangler secret put ADMIN_SESSION_SECRET
+# 1. ADMIN_PASSCODE       (sandi login Developer Control Hub, minimal 6 karakter)
+# 2. ADMIN_SESSION_SECRET (string acak panjang untuk menandatangani token sesi)

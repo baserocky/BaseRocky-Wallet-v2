@@ -274,6 +274,56 @@ async function saveGlobalConfigPatch(env: Env, patch: Record<string, any>): Prom
   return next;
 }
 
+function isP2POrderVisibleToAddress(order: any, addrLower: string): boolean {
+  if (!order || !addrLower) return false;
+  return (
+    String(order.buyerAddress || '').toLowerCase() === addrLower ||
+    String(order.sellerAddress || '').toLowerCase() === addrLower ||
+    String(order.creatorAddress || '').toLowerCase() === addrLower
+  );
+}
+
+async function getKvWalletBalancesMap(env: Env): Promise<Record<string, Record<string, Record<string, number>>>> {
+  return kvGet<Record<string, Record<string, Record<string, number>>>>(env, 'state:account_balances', {});
+}
+
+function readWalletBalanceFromMap(
+  map: Record<string, Record<string, Record<string, number>>>,
+  address: string,
+  networkId: string,
+  symbol: string
+): number {
+  const a = address.trim().toLowerCase();
+  const n = networkId.trim().toLowerCase();
+  const s = symbol.trim().toUpperCase();
+  const val = Number(map?.[a]?.[n]?.[s] ?? 0);
+  return Number.isFinite(val) ? val : 0;
+}
+
+async function adjustKvWalletBalance(
+  env: Env,
+  address: string,
+  networkId: string,
+  symbol: string,
+  delta: number
+): Promise<{ address: string; networkId: string; symbol: string; balance: number }> {
+  const a = address.trim().toLowerCase();
+  const n = networkId.trim().toLowerCase();
+  const s = symbol.trim().toUpperCase();
+  const map = await getKvWalletBalancesMap(env);
+  if (!map[a]) map[a] = {};
+  if (!map[a][n]) map[a][n] = {};
+  const prev = Number(map[a][n][s] ?? 0);
+  const next = Math.max(0, Math.round((prev + delta) * 1e6) / 1e6);
+  map[a][n][s] = next;
+  await kvSet(env, 'state:account_balances', map);
+  return { address: a, networkId: n, symbol: s, balance: next };
+}
+
+function getSystemFeaturesFromConfig(cfg: Record<string, any>): Record<string, any> {
+  return cfg.systemFeatures && typeof cfg.systemFeatures === 'object' ? cfg.systemFeatures : {};
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     if (req.method === 'OPTIONS') {
@@ -793,6 +843,776 @@ export default {
         const addr = (url.searchParams.get('address') || url.searchParams.get('userAddress') || '').trim().toLowerCase();
         const orders = admin ? all : (addr ? all.filter(o => String(o.userAddress || '').toLowerCase() === addr) : []);
         return json(req, env, { success: true, orders });
+      }
+
+      // 6b. Balances lookup (used by P2P escrow balance sync)
+      if (path === '/api/balances' && method === 'GET') {
+        const addr = (url.searchParams.get('address') || url.searchParams.get('userAddress') || '').trim().toLowerCase();
+        if (!addr) return json(req, env, { success: true, balances: {} });
+        const map = await getKvWalletBalancesMap(env);
+        return json(req, env, { success: true, address: addr, balances: map[addr] || {} });
+      }
+
+      // 6c. P2P & Universal Rekber Escrow (100% Global via Cloudflare KV)
+      if (path === '/api/p2p/stream' && method === 'GET') {
+        const admin = await isAdminAuthorized(req, env);
+        const qAddr = (url.searchParams.get('userAddress') || url.searchParams.get('address') || '').trim().toLowerCase();
+        const [offers, allOrders, merchants, cfg] = await Promise.all([
+          kvGet<any[]>(env, 'state:p2p_offers', []),
+          kvGet<any[]>(env, 'state:p2p_orders', []),
+          kvGet<any[]>(env, 'state:p2p_merchants', []),
+          loadGlobalConfig(env)
+        ]);
+        const sys = getSystemFeaturesFromConfig(cfg);
+        const orders = admin ? allOrders : (qAddr ? allOrders.filter(o => isP2POrderVisibleToAddress(o, qAddr)) : []);
+        const payload = {
+          offers,
+          orders,
+          merchants,
+          rekberFeePercent: Number(sys.rekberFeePercent || 0),
+          rekberEscrowConfig: sys.rekberEscrowConfig || {},
+          serverTime: Date.now()
+        };
+        const headers = buildCorsHeaders(req, env);
+        headers['Content-Type'] = 'text/event-stream; charset=utf-8';
+        headers['Cache-Control'] = 'no-cache, no-transform';
+        return new Response(`event: init\ndata: ${JSON.stringify(payload)}\n\n`, { status: 200, headers });
+      }
+
+      if (path === '/api/p2p/sync' && method === 'GET') {
+        const admin = await isAdminAuthorized(req, env);
+        const qAddr = (url.searchParams.get('userAddress') || url.searchParams.get('address') || '').trim().toLowerCase();
+        const [offers, allOrders, merchants, cfg] = await Promise.all([
+          kvGet<any[]>(env, 'state:p2p_offers', []),
+          kvGet<any[]>(env, 'state:p2p_orders', []),
+          kvGet<any[]>(env, 'state:p2p_merchants', []),
+          loadGlobalConfig(env)
+        ]);
+        const sys = getSystemFeaturesFromConfig(cfg);
+        const orders = admin ? allOrders : (qAddr ? allOrders.filter(o => isP2POrderVisibleToAddress(o, qAddr)) : []);
+        return json(req, env, {
+          success: true,
+          offers,
+          orders,
+          merchants,
+          rekberFeePercent: Number(sys.rekberFeePercent || 0),
+          rekberEscrowConfig: sys.rekberEscrowConfig || {}
+        });
+      }
+
+      if (path === '/api/p2p/merchants' && method === 'GET') {
+        const merchants = await kvGet<any[]>(env, 'state:p2p_merchants', []);
+        return json(req, env, { success: true, merchants });
+      }
+
+      if (path === '/api/p2p/merchants' && method === 'POST') {
+        if (!(await isAdminAuthorized(req, env))) return unauthorized(req, env);
+        const merchant = await readJson(req);
+        if (!merchant || !merchant.walletAddress) {
+          return json(req, env, { success: false, error: 'Alamat wallet merchant wajib diisi' }, 400);
+        }
+        const cleanAddr = String(merchant.walletAddress).toLowerCase().trim();
+        const merchants = await kvGet<any[]>(env, 'state:p2p_merchants', []);
+        const idx = merchants.findIndex(m => String(m.walletAddress || '').toLowerCase().trim() === cleanAddr);
+        const record = {
+          walletAddress: String(merchant.walletAddress).trim(),
+          name: String(merchant.name || 'Merchant Mandiri').trim().slice(0, 80),
+          badge: merchant.badge || 'blue',
+          depositBondUsd: Number(merchant.depositBondUsd || 500),
+          completionRate: Number(merchant.completionRate ?? 100.0),
+          ordersCompleted: Number(merchant.ordersCompleted ?? 1),
+          isActive: merchant.isActive !== false,
+          joinedAt: merchant.joinedAt || Date.now()
+        };
+        if (idx !== -1) merchants[idx] = { ...merchants[idx], ...record };
+        else merchants.unshift(record);
+        await kvSet(env, 'state:p2p_merchants', merchants);
+        const cfg = await loadGlobalConfig(env);
+        await saveGlobalConfigPatch(env, {
+          systemFeatures: { ...getSystemFeaturesFromConfig(cfg), p2pVerifiedMerchants: merchants }
+        });
+        return json(req, env, { success: true, merchant: record, merchants });
+      }
+
+      const merchantDelMatch = path.match(/^\/api\/p2p\/merchants\/([^/]+)$/);
+      if (merchantDelMatch && method === 'DELETE') {
+        if (!(await isAdminAuthorized(req, env))) return unauthorized(req, env);
+        const cleanAddr = decodeURIComponent(merchantDelMatch[1]).toLowerCase().trim();
+        const merchants = (await kvGet<any[]>(env, 'state:p2p_merchants', []))
+          .filter(m => String(m.walletAddress || '').toLowerCase().trim() !== cleanAddr);
+        await kvSet(env, 'state:p2p_merchants', merchants);
+        const cfg = await loadGlobalConfig(env);
+        await saveGlobalConfigPatch(env, {
+          systemFeatures: { ...getSystemFeaturesFromConfig(cfg), p2pVerifiedMerchants: merchants }
+        });
+        return json(req, env, { success: true, message: 'Merchant berhasil dihapus', merchants });
+      }
+
+      if (path === '/api/admin/p2p/fee' && method === 'POST') {
+        if (!(await isAdminAuthorized(req, env))) return unauthorized(req, env);
+        const b = await readJson(req);
+        const rawFee = Number(String(b?.rekberFeePercent ?? '').trim().replace(',', '.'));
+        if (!Number.isFinite(rawFee) || rawFee < 0 || rawFee > 10) {
+          return json(req, env, { success: false, error: 'Biaya Rekber harus antara 0% hingga 10%' }, 400);
+        }
+        const fee = Math.round(rawFee * 100) / 100;
+        const cfg = await loadGlobalConfig(env);
+        const nextSys = { ...getSystemFeaturesFromConfig(cfg), rekberFeePercent: fee };
+        await saveGlobalConfigPatch(env, { systemFeatures: nextSys });
+        return json(req, env, { success: true, rekberFeePercent: fee, systemFeatures: nextSys });
+      }
+
+      if (path === '/api/admin/p2p/escrow-config' && method === 'POST') {
+        if (!(await isAdminAuthorized(req, env))) return unauthorized(req, env);
+        const b = await readJson(req);
+        const raw = b?.rekberEscrowConfig || b || {};
+        if (!raw || typeof raw !== 'object') {
+          return json(req, env, { success: false, error: 'Konfigurasi Escrow tidak valid' }, 400);
+        }
+        const qrisImageUrl = String(raw.qrisImageUrl || '').trim();
+        if (qrisImageUrl.length > 450_000) {
+          return json(req, env, { success: false, error: 'Ukuran gambar QRIS Escrow terlalu besar (maks ~300KB)' }, 400);
+        }
+        const cleanStr = (v: unknown, maxLen = 160) => String(v ?? '').trim().slice(0, maxLen);
+        const cfg = await loadGlobalConfig(env);
+        const sys = getSystemFeaturesFromConfig(cfg);
+        const current = (sys.rekberEscrowConfig || {}) as Record<string, any>;
+        const nextEscrowConfig = {
+          escrowWalletAddress: cleanStr(raw.escrowWalletAddress ?? current.escrowWalletAddress ?? '', 120),
+          escrowWalletNetwork: cleanStr(raw.escrowWalletNetwork ?? current.escrowWalletNetwork ?? 'Base / BSC / ETH (USDT / ETH / USDC)', 120),
+          escrowSolanaAddress: cleanStr(raw.escrowSolanaAddress ?? current.escrowSolanaAddress ?? '', 120),
+          bankName: cleanStr(raw.bankName ?? current.bankName ?? '', 80),
+          bankAccountNumber: cleanStr(raw.bankAccountNumber ?? current.bankAccountNumber ?? '', 64),
+          bankAccountHolder: cleanStr(raw.bankAccountHolder ?? current.bankAccountHolder ?? '', 100),
+          ewalletProvider: cleanStr(raw.ewalletProvider ?? current.ewalletProvider ?? '', 80),
+          ewalletNumber: cleanStr(raw.ewalletNumber ?? current.ewalletNumber ?? '', 64),
+          ewalletHolder: cleanStr(raw.ewalletHolder ?? current.ewalletHolder ?? '', 100),
+          qrisMerchantName: cleanStr(raw.qrisMerchantName ?? current.qrisMerchantName ?? 'BaseRocky Escrow Official', 100),
+          qrisImageUrl,
+          qrisPayload: cleanStr(raw.qrisPayload ?? current.qrisPayload ?? '', 1200),
+          paymentInstructions: cleanStr(raw.paymentInstructions ?? current.paymentInstructions ?? '', 600),
+          updatedAt: Date.now()
+        };
+        const nextSys = { ...sys, rekberEscrowConfig: nextEscrowConfig };
+        const patch: Record<string, any> = { systemFeatures: nextSys };
+        if (nextEscrowConfig.escrowWalletAddress) {
+          patch.protocolFee = { ...(cfg.protocolFee || {}), feeRecipientAddress: nextEscrowConfig.escrowWalletAddress };
+        }
+        await saveGlobalConfigPatch(env, patch);
+        return json(req, env, { success: true, rekberEscrowConfig: nextEscrowConfig, systemFeatures: nextSys });
+      }
+
+      if (path === '/api/p2p/offers' && method === 'GET') {
+        const offers = await kvGet<any[]>(env, 'state:p2p_offers', []);
+        return json(req, env, { success: true, offers });
+      }
+
+      if (path === '/api/p2p/offers' && method === 'POST') {
+        const rawOffer = await readJson(req);
+        if (!rawOffer || typeof rawOffer !== 'object') {
+          return json(req, env, { success: false, error: 'Payload offer tidak valid' }, 400);
+        }
+        const creatorAddress = String(rawOffer.creatorAddress || '').trim();
+        const pricePerUnit = Number(rawOffer.pricePerUnit);
+        const category = String(rawOffer.listingCategory || 'crypto').trim();
+        const title = String(rawOffer.title || '').trim();
+        const cryptoAsset = String(rawOffer.cryptoAsset || (category === 'crypto' ? 'USDT' : 'REKBER')).trim();
+        if (!creatorAddress || !Number.isFinite(pricePerUnit) || pricePerUnit <= 0 || (!title && !rawOffer.cryptoAsset)) {
+          return json(req, env, { success: false, error: 'Data iklan toko/jasa atau penawaran belum lengkap' }, 400);
+        }
+        if (typeof rawOffer.productImageUrl === 'string' && rawOffer.productImageUrl.length > 450_000) {
+          return json(req, env, { success: false, error: 'Ukuran gambar produk terlalu besar (maks ~300KB)' }, 400);
+        }
+        const creatorAddrLower = creatorAddress.toLowerCase();
+        const [cfg, merchants, offers] = await Promise.all([
+          loadGlobalConfig(env),
+          kvGet<any[]>(env, 'state:p2p_merchants', []),
+          kvGet<any[]>(env, 'state:p2p_offers', [])
+        ]);
+        const sys = getSystemFeaturesFromConfig(cfg);
+        const admin = await isAdminAuthorized(req, env);
+        if (sys.p2pWhitelistOnly && category === 'crypto' && !admin) {
+          const wl = (Array.isArray(sys.p2pWhitelistedWallets) ? sys.p2pWhitelistedWallets : [])
+            .map((w: any) => String(w || '').toLowerCase().trim());
+          const isVerified = merchants.some(m => m.isActive && String(m.walletAddress || '').toLowerCase().trim() === creatorAddrLower);
+          if (!wl.includes(creatorAddrLower) && !isVerified) {
+            return json(req, env, { success: false, error: 'Wallet belum terdaftar di Whitelist Maker Crypto P2P' }, 403);
+          }
+        }
+        const offer: any = {
+          ...rawOffer,
+          id: String(rawOffer.id || `offer-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`),
+          creatorAddress,
+          creatorName: String(rawOffer.creatorName || rawOffer.storeName || 'Toko BaseRocky').trim().slice(0, 80),
+          storeName: String(rawOffer.storeName || rawOffer.creatorName || 'Toko BaseRocky').trim().slice(0, 80),
+          listingCategory: category,
+          title: title.slice(0, 120),
+          description: String(rawOffer.description || '').trim().slice(0, 1500),
+          deliverables: String(rawOffer.deliverables || '').trim().slice(0, 800),
+          unitLabel: String(rawOffer.unitLabel || (category === 'crypto' ? cryptoAsset : 'Unit')).trim().slice(0, 32),
+          locationOrDelivery: String(rawOffer.locationOrDelivery || '').trim().slice(0, 80),
+          warrantyHours: Math.max(0, Math.min(720, Number(rawOffer.warrantyHours || 24) || 0)),
+          settlementMode: rawOffer.settlementMode || (category === 'crypto' ? 'manual_transfer' : 'both'),
+          escrowAsset: rawOffer.escrowAsset === 'USDT' ? 'USDT' : 'IDR',
+          isPublicGlobal: rawOffer.isPublicGlobal !== false,
+          cryptoAsset,
+          cryptoSymbol: String(rawOffer.cryptoSymbol || cryptoAsset),
+          pricePerUnit,
+          availableAmount: Math.max(1, Number(rawOffer.availableAmount || 1) || 1),
+          minLimitFiat: Math.max(1, Number(rawOffer.minLimitFiat || pricePerUnit) || pricePerUnit),
+          maxLimitFiat: Math.max(1, Number(rawOffer.maxLimitFiat || pricePerUnit) || pricePerUnit),
+          status: rawOffer.status || 'active',
+          createdAt: Number(rawOffer.createdAt || Date.now())
+        };
+        const verifiedMatch = merchants.find(
+          m => m.isActive && String(m.walletAddress || '').toLowerCase().trim() === creatorAddrLower
+        );
+        if (verifiedMatch) {
+          offer.isMerchant = true;
+          offer.verificationBadge = verifiedMatch.badge || 'gold';
+        } else if (offer.isMerchant && (!offer.verificationBadge || offer.verificationBadge === 'none')) {
+          offer.verificationBadge = 'blue';
+        }
+        const existingIdx = offers.findIndex(o => o.id === offer.id);
+        if (existingIdx !== -1) offers[existingIdx] = offer;
+        else offers.unshift(offer);
+        await kvSet(env, 'state:p2p_offers', offers);
+        return json(req, env, { success: true, offer });
+      }
+
+      if (path === '/api/p2p/offers/purge-simulation' && method === 'POST') {
+        if (!(await isAdminAuthorized(req, env))) return unauthorized(req, env);
+        const offers = await kvGet<any[]>(env, 'state:p2p_offers', []);
+        const filtered = offers.filter(o => {
+          const id = String(o?.id || '').toLowerCase();
+          const name = String(o?.creatorName || '').toLowerCase();
+          return !(
+            id.startsWith('offer-usdt-rockyexpress') ||
+            id.startsWith('offer-usdt-garuda') ||
+            id.startsWith('offer-eth-sultan') ||
+            id.startsWith('offer-sell-usdt-cashout') ||
+            id.startsWith('offer-sell-brock-buyback') ||
+            id.startsWith('offer-brock-official') ||
+            name.includes('rockyexpress') ||
+            name.includes('garudacrypto') ||
+            name.includes('sultancrypto') ||
+            name.includes('cashoutindo') ||
+            name.includes('buyback desk')
+          );
+        });
+        await kvSet(env, 'state:p2p_offers', filtered);
+        return json(req, env, { success: true, removedCount: offers.length - filtered.length, remainingOffers: filtered.length });
+      }
+
+      const offerIdMatch = path.match(/^\/api\/p2p\/offers\/([^/]+)$/);
+      if (offerIdMatch && method === 'DELETE') {
+        const id = decodeURIComponent(offerIdMatch[1]);
+        const offers = await kvGet<any[]>(env, 'state:p2p_offers', []);
+        const offer = offers.find(o => o.id === id);
+        if (!offer) return json(req, env, { success: false, error: 'Iklan tidak ditemukan' }, 404);
+        const b = await readJson(req);
+        const callerAddress = String(url.searchParams.get('callerAddress') || b?.callerAddress || '').trim().toLowerCase();
+        const isOwner = callerAddress && String(offer.creatorAddress || '').toLowerCase().trim() === callerAddress;
+        if (!(await isAdminAuthorized(req, env)) && !isOwner) {
+          return json(req, env, { success: false, error: 'Hanya pemilik iklan atau Admin yang dapat menghapus iklan ini' }, 403);
+        }
+        await kvSet(env, 'state:p2p_offers', offers.filter(o => o.id !== id));
+        return json(req, env, { success: true, message: 'Iklan berhasil dihapus' });
+      }
+
+      if (offerIdMatch && method === 'PUT') {
+        const id = decodeURIComponent(offerIdMatch[1]);
+        const updates = await readJson(req);
+        const offers = await kvGet<any[]>(env, 'state:p2p_offers', []);
+        const idx = offers.findIndex(o => o.id === id);
+        if (idx === -1) return json(req, env, { success: false, error: 'Offer tidak ditemukan' }, 404);
+        const callerAddress = String(url.searchParams.get('callerAddress') || updates.callerAddress || '').trim().toLowerCase();
+        const isOwner = callerAddress && String(offers[idx].creatorAddress || '').toLowerCase().trim() === callerAddress;
+        if (!(await isAdminAuthorized(req, env)) && !isOwner) {
+          return json(req, env, { success: false, error: 'Hanya pemilik iklan atau Admin yang dapat mengubah iklan ini' }, 403);
+        }
+        const {
+          callerAddress: _omitCaller,
+          id: _omitId,
+          creatorAddress: _omitCreator,
+          createdAt: _omitCreatedAt,
+          isVerifiedMerchant: _omitVerified,
+          merchantBadge: _omitBadge,
+          completedOrders: _omitCompleted,
+          completionRate: _omitRate,
+          ...safeUpdates
+        } = updates;
+        offers[idx] = { ...offers[idx], ...safeUpdates };
+        await kvSet(env, 'state:p2p_offers', offers);
+        return json(req, env, { success: true, offer: offers[idx] });
+      }
+
+      if (path === '/api/p2p/orders' && method === 'GET') {
+        const orders = await kvGet<any[]>(env, 'state:p2p_orders', []);
+        const userAddress = (url.searchParams.get('userAddress') || '').trim().toLowerCase();
+        if (userAddress) {
+          return json(req, env, { success: true, orders: orders.filter(o => isP2POrderVisibleToAddress(o, userAddress)) });
+        }
+        if (await isAdminAuthorized(req, env)) {
+          return json(req, env, { success: true, orders });
+        }
+        return json(req, env, { success: true, orders: [] });
+      }
+
+      if (path === '/api/p2p/orders' && method === 'POST') {
+        const rawOrder = await readJson(req);
+        if (!rawOrder || !rawOrder.id) {
+          return json(req, env, { success: false, error: 'Data pesanan tidak valid' }, 400);
+        }
+        const [cfg, orders] = await Promise.all([
+          loadGlobalConfig(env),
+          kvGet<any[]>(env, 'state:p2p_orders', [])
+        ]);
+        const sys = getSystemFeaturesFromConfig(cfg);
+        const now = Date.now();
+        const feePct = Math.max(0, Math.min(10, Number(sys.rekberFeePercent || 0)));
+        const isUniversal = Boolean(rawOrder.listingCategory && rawOrder.listingCategory !== 'crypto');
+        const baseAmt =
+          String(rawOrder.escrowCurrency || rawOrder.fiatCurrency || 'IDR').toUpperCase() === 'USDT'
+            ? Number(rawOrder.cryptoAmount || 0)
+            : Number(rawOrder.fiatAmount || 0);
+        const feeAmt = isUniversal && feePct > 0 ? Math.round((baseAmt * feePct) / 100 * 10000) / 10000 : 0;
+        const inviteCode =
+          String(rawOrder.customInviteCode || '').trim().toUpperCase() ||
+          `RKB-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+        const order: any = {
+          ...rawOrder,
+          status: rawOrder.status || 'pending_payment',
+          escrowStatus: rawOrder.escrowStatus || 'locked',
+          customInviteCode: inviteCode,
+          rekberFeePercent: rawOrder.rekberFeePercent ?? (isUniversal ? feePct : 0),
+          rekberFeeAmount: rawOrder.rekberFeeAmount ?? feeAmt,
+          createdAt: Number(rawOrder.createdAt || now),
+          messages: Array.isArray(rawOrder.messages) ? rawOrder.messages : []
+        };
+        const existingIdx = orders.findIndex(o => o.id === order.id);
+        if (existingIdx !== -1) orders[existingIdx] = order;
+        else orders.unshift(order);
+        await kvSet(env, 'state:p2p_orders', orders);
+        return json(req, env, { success: true, order });
+      }
+
+      if (path === '/api/p2p/orders/join-by-code' && method === 'POST') {
+        const b = await readJson(req);
+        const code = String(b?.code || '').trim().toUpperCase();
+        const callerAddress = String(b?.callerAddress || '').trim();
+        const callerName = String(b?.callerName || 'Pengguna BaseRocky').trim().slice(0, 80);
+        if (!code || !callerAddress) {
+          return json(req, env, { success: false, error: 'Kode Rekber dan alamat dompet wajib diisi' }, 400);
+        }
+        const orders = await kvGet<any[]>(env, 'state:p2p_orders', []);
+        const order = orders.find(
+          o =>
+            String(o.customInviteCode || '').toUpperCase() === code ||
+            String(o.orderNumber || '').toUpperCase() === code
+        );
+        if (!order) {
+          return json(req, env, { success: false, error: `Room Rekber dengan kode "${code}" tidak ditemukan.` }, 404);
+        }
+        const callerLower = callerAddress.toLowerCase();
+        const buyerLower = String(order.buyerAddress || '').toLowerCase();
+        const sellerLower = String(order.sellerAddress || '').toLowerCase();
+        let joinedNewRole = false;
+        if (buyerLower === 'open_invite' || !buyerLower) {
+          if (sellerLower === callerLower) return json(req, env, { success: true, order, role: 'seller' });
+          order.buyerAddress = callerAddress;
+          order.buyerName = callerName;
+          joinedNewRole = true;
+        } else if (sellerLower === 'open_invite' || !sellerLower) {
+          if (buyerLower === callerLower) return json(req, env, { success: true, order, role: 'buyer' });
+          order.sellerAddress = callerAddress;
+          order.sellerName = callerName;
+          joinedNewRole = true;
+        } else if (buyerLower !== callerLower && sellerLower !== callerLower && !(await isAdminAuthorized(req, env))) {
+          return json(req, env, { success: false, error: 'Room Rekber ini sudah terkunci untuk Pembeli dan Penjual lain.' }, 403);
+        }
+        if (joinedNewRole) {
+          order.messages = order.messages || [];
+          order.messages.push({
+            id: `msg-${Date.now()}-join`,
+            senderAddress: 'system',
+            senderName: 'Sistem Rekber BaseRocky',
+            text: `${callerName} (${callerAddress.slice(0, 8)}...) telah bergabung ke Room Rekber menggunakan kode ${code}.`,
+            timestamp: Date.now(),
+            isSystem: true
+          });
+          await kvSet(env, 'state:p2p_orders', orders);
+        }
+        return json(req, env, { success: true, order });
+      }
+
+      const p2pActionMatch = path.match(/^\/api\/p2p\/orders\/([^/]+)\/(lock-wallet-escrow|mark-paid|deliver|release|cancel|dispute|chat)$/);
+      if (p2pActionMatch && method === 'POST') {
+        const id = decodeURIComponent(p2pActionMatch[1]);
+        const action = p2pActionMatch[2];
+        const b = await readJson(req);
+        const orders = await kvGet<any[]>(env, 'state:p2p_orders', []);
+        const order = orders.find(o => o.id === id);
+        if (!order) return json(req, env, { success: false, error: 'Pesanan tidak ditemukan' }, 404);
+        const admin = await isAdminAuthorized(req, env);
+        const now = Date.now();
+
+        if (action === 'lock-wallet-escrow') {
+          const callerAddress = String(b?.callerAddress || '').trim();
+          const networkId = String(b?.networkId || 'base-mainnet').trim();
+          if (!callerAddress || callerAddress.toLowerCase() !== String(order.buyerAddress || '').toLowerCase()) {
+            return json(req, env, { success: false, error: 'Hanya Pembeli yang dapat mengunci dana ke Escrow' }, 403);
+          }
+          if (order.status !== 'pending_payment' || order.walletEscrowLocked) {
+            return json(req, env, { success: false, error: 'Dana Escrow pesanan ini sudah dikunci atau diproses sebelumnya' }, 409);
+          }
+          const currency = String(order.escrowCurrency || order.fiatCurrency || 'IDR').toUpperCase();
+          const lockAmount = currency === 'USDT' ? Number(order.cryptoAmount || 0) : Number(order.fiatAmount || 0);
+          if (!Number.isFinite(lockAmount) || lockAmount <= 0) {
+            return json(req, env, { success: false, error: 'Nominal escrow tidak valid' }, 400);
+          }
+          const balMap = await getKvWalletBalancesMap(env);
+          let effectiveNet = networkId;
+          let serverBal = readWalletBalanceFromMap(balMap, callerAddress, effectiveNet, currency);
+          if (serverBal < lockAmount) {
+            for (const netCand of ['base-mainnet', 'ethereum', 'bsc', 'arbitrum', 'polygon', 'solana']) {
+              const candBal = readWalletBalanceFromMap(balMap, callerAddress, netCand, currency);
+              if (candBal >= lockAmount) {
+                effectiveNet = netCand;
+                serverBal = candBal;
+                break;
+              }
+            }
+          }
+          let balanceUpdated: any = null;
+          if (serverBal >= lockAmount) {
+            balanceUpdated = await adjustKvWalletBalance(env, callerAddress, effectiveNet, currency, -lockAmount);
+          }
+          order.settlementMode = 'wallet_escrow';
+          order.escrowCurrency = currency;
+          order.walletEscrowLocked = true;
+          order.walletEscrowAmount = lockAmount;
+          order.walletEscrowNetworkId = effectiveNet;
+          order.status = 'paid_pending_release';
+          order.escrowStatus = 'locked';
+          order.paidAt = now;
+          order.messages = order.messages || [];
+          order.messages.push({
+            id: `msg-${now}-lock`,
+            senderAddress: 'system',
+            senderName: 'Brankas Escrow BaseRocky',
+            text: `DANA TERKUNCI AMAN DI REKBER! Pembeli telah mengunci ${currency === 'IDR' ? `IDR ${lockAmount.toLocaleString('id-ID')}` : `${lockAmount} ${currency}`} ke brankas Escrow. Penjual silakan kirim akun / kerjakan jasa sekarang.`,
+            timestamp: now,
+            isSystem: true
+          });
+          await kvSet(env, 'state:p2p_orders', orders);
+          return json(req, env, { success: true, order, balanceUpdated });
+        }
+
+        if (action === 'mark-paid') {
+          const { proofImageUrl, note, callerAddress } = b || {};
+          if (callerAddress && String(callerAddress).toLowerCase() !== String(order.buyerAddress || '').toLowerCase() && !admin) {
+            return json(req, env, { success: false, error: 'Hanya Pembeli yang dapat mengonfirmasi pembayaran' }, 403);
+          }
+          if (order.status !== 'pending_payment') {
+            return json(req, env, { success: false, error: 'Status pesanan sudah berubah dari menunggu pembayaran' }, 409);
+          }
+          if (typeof proofImageUrl === 'string' && proofImageUrl.length > 450_000) {
+            return json(req, env, { success: false, error: 'Ukuran bukti foto terlalu besar' }, 400);
+          }
+          order.status = 'paid_pending_release';
+          order.paidAt = now;
+          if (proofImageUrl) order.paymentProofImageUrl = proofImageUrl;
+          order.messages = order.messages || [];
+          order.messages.push({
+            id: `msg-${now}-paid`,
+            senderAddress: 'system',
+            senderName: 'Sistem Escrow',
+            text:
+              order.listingCategory && order.listingCategory !== 'crypto'
+                ? 'Pembeli telah menandai pembayaran SELESAI & bukti dikirim. Penjual silakan verifikasi pembayaran lalu serahkan akun/produk/jasa di room ini.'
+                : 'Pembeli telah menandai pembayaran SELESAI. Penjual diwajibkan memeriksa mutasi rekening dan melepaskan aset kripto.',
+            timestamp: now,
+            isSystem: true
+          });
+          if (note) {
+            order.messages.push({
+              id: `msg-${now}-note`,
+              senderAddress: order.buyerAddress,
+              senderName: order.buyerName,
+              text: `Catatan pembayaran: ${String(note).slice(0, 500)}`,
+              timestamp: now + 10
+            });
+          }
+          await kvSet(env, 'state:p2p_orders', orders);
+          return json(req, env, { success: true, order });
+        }
+
+        if (action === 'deliver') {
+          const { callerAddress, deliveryPayloadText, deliveryProofImageUrl } = b || {};
+          if (!callerAddress || String(callerAddress).toLowerCase() !== String(order.sellerAddress || '').toLowerCase()) {
+            return json(req, env, { success: false, error: 'Hanya Penjual pada transaksi ini yang dapat menyerahkan akun/jasa' }, 403);
+          }
+          if (order.status !== 'paid_pending_release') {
+            return json(req, env, { success: false, error: 'Dana Escrow belum terkunci atau pengiriman sudah dilakukan' }, 409);
+          }
+          const cleanText = String(deliveryPayloadText || '').trim().slice(0, 4000);
+          if (!cleanText && !deliveryProofImageUrl) {
+            return json(req, env, { success: false, error: 'Isi detail penyerahan akun/jasa/resi atau unggah bukti' }, 400);
+          }
+          if (typeof deliveryProofImageUrl === 'string' && deliveryProofImageUrl.length > 450_000) {
+            return json(req, env, { success: false, error: 'Ukuran gambar bukti terlalu besar' }, 400);
+          }
+          order.status = 'delivered_pending_inspection';
+          order.deliverySubmittedAt = now;
+          order.deliveryPayloadText = cleanText;
+          if (deliveryProofImageUrl) order.deliveryProofImageUrl = deliveryProofImageUrl;
+          order.messages = order.messages || [];
+          order.messages.push({
+            id: `msg-${now}-deliv`,
+            senderAddress: 'system',
+            senderName: 'Sistem Rekber BaseRocky',
+            text: 'PENJUAL TELAH MENGIRIM PESANAN! Pembeli silakan periksa data akun / hasil jasa / barang pada panel Pengiriman di room ini. Jika sudah sesuai, klik "Konfirmasi Terima & Cairkan Dana" agar dana Escrow dilepas ke Penjual.',
+            timestamp: now,
+            isSystem: true
+          });
+          await kvSet(env, 'state:p2p_orders', orders);
+          return json(req, env, { success: true, order });
+        }
+
+        if (action === 'release') {
+          const callerAddress = String(b?.callerAddress || '').trim().toLowerCase();
+          if (order.status === 'completed' || order.escrowStatus === 'released') {
+            return json(req, env, { success: false, error: 'Dana Escrow sudah dilepaskan sebelumnya' }, 409);
+          }
+          if (order.status === 'cancelled' || order.escrowStatus === 'refunded') {
+            return json(req, env, { success: false, error: 'Pesanan sudah dibatalkan' }, 409);
+          }
+          const isUniversalRekber = Boolean(
+            (order.listingCategory && order.listingCategory !== 'crypto') ||
+            order.settlementMode === 'wallet_escrow'
+          );
+          if (!admin && callerAddress) {
+            if (isUniversalRekber && callerAddress !== String(order.buyerAddress || '').toLowerCase()) {
+              return json(req, env, { success: false, error: 'Hanya Pembeli yang dapat mengonfirmasi penerimaan dan mencairkan dana Rekber ke Penjual' }, 403);
+            }
+            if (!isUniversalRekber && callerAddress !== String(order.sellerAddress || '').toLowerCase()) {
+              return json(req, env, { success: false, error: 'Hanya Penjual yang dapat melepaskan aset kripto pada P2P' }, 403);
+            }
+          }
+          const cfg = await loadGlobalConfig(env);
+          const sys = getSystemFeaturesFromConfig(cfg);
+          let sellerCredited: any = null;
+          const feePct = Math.max(0, Math.min(10, Number(order.rekberFeePercent ?? sys.rekberFeePercent ?? 0)));
+          if (order.walletEscrowLocked && order.sellerAddress && order.sellerAddress !== 'OPEN_INVITE') {
+            const sym = String(order.escrowCurrency || order.fiatCurrency || 'IDR').toUpperCase();
+            const netId = String(order.walletEscrowNetworkId || 'base-mainnet');
+            const gross = Number(order.walletEscrowAmount || (sym === 'USDT' ? order.cryptoAmount : order.fiatAmount) || 0);
+            const feeAmt = feePct > 0 ? (gross * feePct) / 100 : 0;
+            const netToSeller = Math.max(0, gross - feeAmt);
+            order.rekberFeePercent = feePct;
+            order.rekberFeeAmount = feeAmt;
+            sellerCredited = await adjustKvWalletBalance(env, order.sellerAddress, netId, sym, netToSeller);
+            if (feeAmt > 0) {
+              const treasury = String(
+                sys.rekberEscrowConfig?.escrowWalletAddress ||
+                cfg.protocolFee?.feeRecipientAddress ||
+                '0xd6192B52cFdFD3774027f88F2dd6a729800bB435'
+              ).trim();
+              if (treasury) await adjustKvWalletBalance(env, treasury, netId, sym, feeAmt);
+            }
+          }
+          order.status = 'completed';
+          order.escrowStatus = 'released';
+          order.completedAt = now;
+          order.messages = order.messages || [];
+          order.messages.push({
+            id: `msg-${now}-rel`,
+            senderAddress: 'system',
+            senderName: 'Sistem Escrow',
+            text: isUniversalRekber
+              ? `REKBER SELESAI! Pembeli telah mengonfirmasi pesanan sesuai. Dana Escrow telah resmi DICAIRKAN ke Penjual (${order.sellerName}).`
+              : `Escrow DILEPASKAN! Aset kripto ${order.cryptoAmount} ${order.cryptoSymbol} telah berhasil ditransfer ke pembeli.`,
+            timestamp: now,
+            isSystem: true
+          });
+          await kvSet(env, 'state:p2p_orders', orders);
+          const offers = await kvGet<any[]>(env, 'state:p2p_offers', []);
+          const linkedOffer = offers.find(o => o.id === order.offerId);
+          if (linkedOffer && linkedOffer.listingCategory && linkedOffer.listingCategory !== 'crypto') {
+            linkedOffer.creatorOrdersCompleted = Number(linkedOffer.creatorOrdersCompleted || 0) + 1;
+            if (Number(linkedOffer.availableAmount || 0) > 1) {
+              linkedOffer.availableAmount = Number(linkedOffer.availableAmount) - 1;
+            }
+            await kvSet(env, 'state:p2p_offers', offers);
+          }
+          return json(req, env, { success: true, order, sellerCredited });
+        }
+
+        if (action === 'cancel') {
+          const { reason, callerAddress } = b || {};
+          if (order.status === 'completed' || order.status === 'cancelled') {
+            return json(req, env, { success: false, error: 'Pesanan sudah selesai atau dibatalkan sebelumnya' }, 409);
+          }
+          const cleanCaller = String(callerAddress || '').trim().toLowerCase();
+          const isBuyer = cleanCaller && cleanCaller === String(order.buyerAddress || '').toLowerCase();
+          const isSeller = cleanCaller && cleanCaller === String(order.sellerAddress || '').toLowerCase();
+          if (!admin && cleanCaller && !isBuyer && !isSeller) {
+            return json(req, env, { success: false, error: 'Anda tidak memiliki akses pada pesanan ini' }, 403);
+          }
+          if (order.status === 'delivered_pending_inspection' && isBuyer && !admin) {
+            return json(req, env, { success: false, error: 'Penjual sudah mengirim pesanan. Gunakan Ajukan Sengketa jika akun/barang bermasalah.' }, 409);
+          }
+          if (order.walletEscrowLocked && order.buyerAddress && order.buyerAddress !== 'OPEN_INVITE') {
+            const sym = String(order.escrowCurrency || order.fiatCurrency || 'IDR').toUpperCase();
+            const netId = String(order.walletEscrowNetworkId || 'base-mainnet');
+            const refundAmt = Number(order.walletEscrowAmount || (sym === 'USDT' ? order.cryptoAmount : order.fiatAmount) || 0);
+            if (refundAmt > 0) await adjustKvWalletBalance(env, order.buyerAddress, netId, sym, refundAmt);
+          }
+          order.status = 'cancelled';
+          order.escrowStatus = 'refunded';
+          order.cancelledAt = now;
+          order.messages = order.messages || [];
+          order.messages.push({
+            id: `msg-${now}-cancel`,
+            senderAddress: 'system',
+            senderName: 'Sistem Escrow',
+            text: `Pesanan dibatalkan (${String(reason || 'Dibatalkan oleh pengguna').slice(0, 200)}). Dana Escrow dikembalikan secara aman.`,
+            timestamp: now,
+            isSystem: true
+          });
+          await kvSet(env, 'state:p2p_orders', orders);
+          return json(req, env, { success: true, order });
+        }
+
+        if (action === 'dispute') {
+          const { reason, callerAddress } = b || {};
+          if (order.status === 'completed' || order.status === 'cancelled') {
+            return json(req, env, { success: false, error: 'Pesanan sudah ditutup' }, 409);
+          }
+          const cleanCaller = String(callerAddress || '').trim().toLowerCase();
+          const isParticipant =
+            cleanCaller &&
+            (cleanCaller === String(order.buyerAddress || '').toLowerCase() ||
+              cleanCaller === String(order.sellerAddress || '').toLowerCase());
+          if (!admin && cleanCaller && !isParticipant) {
+            return json(req, env, { success: false, error: 'Hanya pihak transaksi yang dapat mengajukan sengketa' }, 403);
+          }
+          order.status = 'disputed';
+          order.disputedAt = now;
+          order.disputeReason = String(reason || 'Sengketa diajukan').slice(0, 600);
+          order.messages = order.messages || [];
+          order.messages.push({
+            id: `msg-${now}-disp`,
+            senderAddress: 'system',
+            senderName: 'Sistem Mediasi Sengketa',
+            text: `SENGKETA DIAJUKAN: "${order.disputeReason}". Dana/aset Escrow DIBEKUKAN sementara. Admin Mediasi BaseRocky akan meninjau bukti transaksi dan data pengiriman.`,
+            timestamp: now,
+            isSystem: true
+          });
+          await kvSet(env, 'state:p2p_orders', orders);
+          return json(req, env, { success: true, order });
+        }
+
+        if (action === 'chat') {
+          if (!b || (!b.text && !b.proofImageUrl)) {
+            return json(req, env, { success: false, error: 'Pesan tidak boleh kosong' }, 400);
+          }
+          const senderLower = String(b.senderAddress || '').trim().toLowerCase();
+          const isParticipant =
+            senderLower === String(order.buyerAddress || '').toLowerCase() ||
+            senderLower === String(order.sellerAddress || '').toLowerCase();
+          if (!admin && !isParticipant) {
+            return json(req, env, { success: false, error: 'Hanya Pembeli, Penjual, atau Admin yang dapat mengirim pesan di room ini' }, 403);
+          }
+          if (typeof b.proofImageUrl === 'string' && b.proofImageUrl.length > 450_000) {
+            return json(req, env, { success: false, error: 'Gambar lampiran terlalu besar' }, 400);
+          }
+          const cleanMsg = {
+            id: String(b.id || `msg-${now}-${Math.random().toString(36).slice(2, 6)}`),
+            senderAddress: admin && b.senderAddress === 'admin' ? 'admin' : String(b.senderAddress || ''),
+            senderName: String(b.senderName || 'Pengguna').slice(0, 80),
+            text: String(b.text || '').slice(0, 2000),
+            proofImageUrl: b.proofImageUrl || undefined,
+            timestamp: Number(b.timestamp || now),
+            isSystem: Boolean(b.isSystem && admin)
+          };
+          order.messages = order.messages || [];
+          if (!order.messages.some((m: any) => m.id === cleanMsg.id)) {
+            order.messages.push(cleanMsg);
+          }
+          await kvSet(env, 'state:p2p_orders', orders);
+          return json(req, env, { success: true, message: cleanMsg, order });
+        }
+      }
+
+      const p2pResolveMatch = path.match(/^\/api\/admin\/p2p\/orders\/([^/]+)\/resolve$/);
+      if (p2pResolveMatch && method === 'POST') {
+        if (!(await isAdminAuthorized(req, env))) return unauthorized(req, env);
+        const id = decodeURIComponent(p2pResolveMatch[1]);
+        const { resolution, adminAddress, notes } = await readJson(req);
+        const orders = await kvGet<any[]>(env, 'state:p2p_orders', []);
+        const order = orders.find(o => o.id === id);
+        if (!order) return json(req, env, { success: false, error: 'Pesanan tidak ditemukan' }, 404);
+        if (order.status === 'completed' || order.status === 'cancelled') {
+          return json(req, env, { success: false, error: 'Pesanan sudah diselesaikan sebelumnya' }, 409);
+        }
+        const releaseDecision = resolution === 'release_to_buyer' || resolution === 'release_to_seller';
+        const now = Date.now();
+        const sym = String(order.escrowCurrency || order.fiatCurrency || 'IDR').toUpperCase();
+        const netId = String(order.walletEscrowNetworkId || 'base-mainnet');
+        const cfg = await loadGlobalConfig(env);
+        const sys = getSystemFeaturesFromConfig(cfg);
+        if (releaseDecision) {
+          if (order.walletEscrowLocked && order.sellerAddress && order.sellerAddress !== 'OPEN_INVITE') {
+            const gross = Number(order.walletEscrowAmount || (sym === 'USDT' ? order.cryptoAmount : order.fiatAmount) || 0);
+            const feePct = Math.max(0, Math.min(10, Number(order.rekberFeePercent ?? sys.rekberFeePercent ?? 0)));
+            const feeAmt = feePct > 0 ? (gross * feePct) / 100 : 0;
+            const netToSeller = Math.max(0, gross - feeAmt);
+            await adjustKvWalletBalance(env, order.sellerAddress, netId, sym, netToSeller);
+            if (feeAmt > 0) {
+              const treasury = String(
+                sys.rekberEscrowConfig?.escrowWalletAddress ||
+                cfg.protocolFee?.feeRecipientAddress ||
+                '0xd6192B52cFdFD3774027f88F2dd6a729800bB435'
+              ).trim();
+              if (treasury) await adjustKvWalletBalance(env, treasury, netId, sym, feeAmt);
+            }
+          }
+          order.status = 'completed';
+          order.escrowStatus = 'released';
+          order.completedAt = now;
+          order.disputeResolvedBy = adminAddress || 'Admin BaseRocky';
+          order.messages = order.messages || [];
+          order.messages.push({
+            id: `msg-${now}-admin-rel`,
+            senderAddress: 'admin',
+            senderName: 'Admin Rekber BaseRocky',
+            text: `KEPUTUSAN ADMIN: Dana/Aset Escrow resmi DILEPASKAN ke pihak penerima yang sah (${resolution === 'release_to_seller' ? order.sellerName : order.buyerName}). Catatan: ${notes || 'Bukti terverifikasi sah'}`,
+            timestamp: now,
+            isSystem: true
+          });
+        } else {
+          if (order.walletEscrowLocked && order.buyerAddress && order.buyerAddress !== 'OPEN_INVITE') {
+            const refundAmt = Number(order.walletEscrowAmount || (sym === 'USDT' ? order.cryptoAmount : order.fiatAmount) || 0);
+            if (refundAmt > 0) await adjustKvWalletBalance(env, order.buyerAddress, netId, sym, refundAmt);
+          }
+          order.status = 'cancelled';
+          order.escrowStatus = 'refunded';
+          order.cancelledAt = now;
+          order.disputeResolvedBy = adminAddress || 'Admin BaseRocky';
+          order.messages = order.messages || [];
+          order.messages.push({
+            id: `msg-${now}-admin-ref`,
+            senderAddress: 'admin',
+            senderName: 'Admin Rekber BaseRocky',
+            text: `KEPUTUSAN ADMIN: Pesanan dibatalkan dan Dana Escrow DIKEMBALIKAN (Refund) ke Pembeli / Pemilik awal. Catatan: ${notes || 'Dana dikembalikan'}`,
+            timestamp: now,
+            isSystem: true
+          });
+        }
+        await kvSet(env, 'state:p2p_orders', orders);
+        return json(req, env, { success: true, order });
       }
 
       // 7. Live Anti-CORS Proxies (DexScreener, CoinGecko, EVM RPC Inspector)

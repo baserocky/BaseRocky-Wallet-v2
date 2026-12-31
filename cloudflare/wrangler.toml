@@ -3,12 +3,9 @@ main = "worker.ts"
 compatibility_date = "2026-01-01"
 
 # Cloudflare Workers KV (GRATIS 100% tanpa kartu kredit!)
-# Setelah membuat KV Namespace di Dashboard Cloudflare:
-# Workers & Pages -> KV -> Create namespace -> beri nama: BASEROCKY_KV
-# Lalu ganti "GANTI_DENGAN_KV_NAMESPACE_ID" di bawah dengan ID KV Anda.
 [[kv_namespaces]]
 binding = "BASEROCKY_KV"
-id = "GANTI_DENGAN_KV_NAMESPACE_ID"
+id = "b641ae4b272c4078acddca1a8c40409a"
 
 [vars]
 ALLOWED_ORIGINS = "https://baserocky.com,https://www.baserocky.com"

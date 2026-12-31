@@ -456,6 +456,14 @@ export const REGISTERED_SLOT_GAMES: SlotHubGameDefinition[] = [
     mechanic: 'Cascade + Golden Squares + Rainbow Hook',
     defaultMaxWinMult: 15000,
     activeInHub: true
+  },
+  {
+    id: 'mahjong_fortune',
+    title: 'Mahjong Fortune 2',
+    grid: '4-5-5-5-4 (2000 Ways)',
+    mechanic: 'Gold→Wild + Scatter Free Spins (×10)',
+    defaultMaxWinMult: 10000,
+    activeInHub: true
   }
 ];
 

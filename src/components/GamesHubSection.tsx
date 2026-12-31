@@ -10,11 +10,13 @@ import limboCoverImg from '../assets/images/stake_poster_limbo_1796388594388.jpg
 import chickenCoverImg from '../assets/images/stake_poster_chicken_1796723342590.jpg';
 import leRockyPosterImg from '../assets/images/le_rocky_poster_1797488916883.jpg';
 import hiloCoverImg from '../assets/images/stake_poster_hilo_1798175285371.jpg';
+import mahjongCoverImg from '../assets/images/mahjong_poster_cover_1798714644967.jpg';
 
 interface GamesHubSectionProps {
   isId: boolean;
   compact?: boolean;
   onOpenLeRocky?: () => void;
+  onOpenMahjong?: () => void;
   onOpenPulseGame?: () => void;
   onOpenKeno?: () => void;
   onOpenPlinko?: () => void;
@@ -27,7 +29,7 @@ type HubCategoryFilter = 'all' | 'instant' | 'multiplier';
 type HubSortOption = 'popular' | 'max_win' | 'az';
 
 interface HubGameEntry {
-  id: 'lerocky' | 'limbo' | 'pulse' | 'keno' | 'plinko' | 'chicken' | 'hilo';
+  id: 'lerocky' | 'mahjong' | 'limbo' | 'pulse' | 'keno' | 'plinko' | 'chicken' | 'hilo';
   posterTitle: string;
   publisherLabel: string;
   category: 'instant' | 'multiplier';
@@ -46,6 +48,7 @@ export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
   isId,
   compact = false,
   onOpenLeRocky,
+  onOpenMahjong,
   onOpenPulseGame,
   onOpenKeno,
   onOpenPlinko,
@@ -165,6 +168,21 @@ export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
       onClick: onOpenLeRocky
     },
     {
+      id: 'mahjong',
+      posterTitle: 'MAHJONG',
+      publisherLabel: 'ROCKY ORIGINALS',
+      category: 'multiplier',
+      popularityRank: 1,
+      maxMultiplierVal: 10_000,
+      maxWinLabel: isId ? '10.000×' : '10,000×',
+      coverSrc: mahjongCoverImg,
+      coverAlt: 'Mahjong Fortune 2 Rocky Originals',
+      fallbackGradient: 'from-[#10b981] via-[#047857] to-[#022c22]',
+      bottomScrimClass: 'from-[#022c22]/95 via-[#065f46]/65 to-transparent',
+      icon: Sparkles,
+      onClick: onOpenMahjong
+    },
+    {
       id: 'hilo',
       posterTitle: 'HILO',
       publisherLabel: 'ROCKY ORIGINALS',
@@ -184,7 +202,7 @@ export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
   const availableGames = useMemo(
     () => gameEntries.filter(g => typeof g.onClick === 'function'),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isId, onOpenLeRocky, onOpenPulseGame, onOpenKeno, onOpenPlinko, onOpenLimbo, onOpenChicken, onOpenHiLo]
+    [isId, onOpenLeRocky, onOpenMahjong, onOpenPulseGame, onOpenKeno, onOpenPlinko, onOpenLimbo, onOpenChicken, onOpenHiLo]
   );
 
   const visibleGames = useMemo(() => {

@@ -64,7 +64,7 @@ import {
   ReceiptText
 } from 'lucide-react';
 
-export type ArcadeGameTarget = 'lerocky' | 'pulse' | 'keno' | 'plinko' | 'limbo' | 'chicken' | 'hilo';
+export type ArcadeGameTarget = 'lerocky' | 'mahjong' | 'pulse' | 'keno' | 'plinko' | 'limbo' | 'chicken' | 'hilo';
 
 interface KenoGameModalProps {
   isOpen: boolean;

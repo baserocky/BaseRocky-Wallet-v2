@@ -118,7 +118,11 @@ function getAllowedCorsOrigin(req: Request, env: Env): string | null {
   } catch {
     return null;
   }
-  const defaults = ['https://baserocky.com', 'https://www.baserocky.com'];
+  const defaults = [
+    'https://baserocky.com',
+    'https://www.baserocky.com',
+    'https://baserocky-wallet-v2.defibonk.workers.dev'
+  ];
   const extra = (env.ALLOWED_ORIGINS || '')
     .split(',')
     .map(s => s.trim())
@@ -127,6 +131,7 @@ function getAllowedCorsOrigin(req: Request, env: Env): string | null {
   if (
     allowedSet.has(origin) ||
     host.endsWith('.pages.dev') ||
+    host.endsWith('-baserocky-wallet-v2.defibonk.workers.dev') ||
     host === 'localhost' ||
     host === '127.0.0.1'
   ) {

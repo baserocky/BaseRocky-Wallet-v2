@@ -17,3 +17,4 @@ FIREBASE_DATABASE_ID = "ai-studio-baserockywallet-ca9e1749-4981-4833-b281-65e87c
 #          npx wrangler secret put ADMIN_SESSION_SECRET
 # 1. ADMIN_PASSCODE       (sandi login Developer Control Hub, minimal 6 karakter)
 # 2. ADMIN_SESSION_SECRET (string acak panjang untuk menandatangani token sesi)
+# deploy

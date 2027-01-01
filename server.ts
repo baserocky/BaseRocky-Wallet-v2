@@ -1799,6 +1799,41 @@ function isGenericAccountBalanceKey(addr: string): boolean {
   );
 }
 
+function isProtectedRealBalanceSource(src?: string): boolean {
+  const s = String(src || '').trim().toLowerCase();
+  return (
+    s === 'admin_inject' ||
+    s === 'manual_adjust' ||
+    s === 'gateway_qris' ||
+    s === 'deposit_approve' ||
+    s === 'loan_disburse' ||
+    s === 'referral_bonus' ||
+    s === 'onchain' ||
+    s === 'rpc_sync' ||
+    s === 'solana_rpc' ||
+    s === 'withdraw_reject'
+  );
+}
+
+function isSimulatedLegacyBalanceEntry(
+  upperSym: string,
+  valStr: string,
+  normNet?: string,
+  lastSource?: string
+): boolean {
+  if (isProtectedRealBalanceSource(lastSource)) return false;
+  const num = parseFloat(String(valStr ?? '0').replace(/,/g, ''));
+  if (!Number.isFinite(num) || num <= 0) return false;
+  const net = String(normNet || '').trim().toLowerCase();
+  if (upperSym === 'BROCK' && num === 50000) return true;
+  if (upperSym === 'ETH' && num === 0.5) return true;
+  if (upperSym === 'BNB' && num === 0.5) return true;
+  if (upperSym === 'USDC' && (num === 50 || num === 64412 || (net === 'solana' && num === 150))) return true;
+  if (upperSym === 'USDT' && (num === 25 || num === 180000)) return true;
+  if (upperSym === 'SOL' && num === 2.5) return true;
+  return false;
+}
+
 function sanitizeAccountBalances(rawBalances: Record<string, any>): Record<string, any> {
   if (!rawBalances || typeof rawBalances !== 'object') return {};
   const cleaned: Record<string, any> = {};
@@ -1808,6 +1843,7 @@ function sanitizeAccountBalances(rawBalances: Record<string, any>): Record<strin
       const cleanedNets: Record<string, any> = {};
       Object.entries(netMap).forEach(([net, tokMap]: [string, any]) => {
         if (String(net || '').toLowerCase() === 'all') return; // Reject legacy fake 'all' bucket balances
+        const normNet = normalizeServerGameNetworkId(net);
         if (tokMap && typeof tokMap === 'object') {
           const cleanedToks: Record<string, any> = {};
           const entries = Object.entries(tokMap).sort(([a], [b]) => {
@@ -1819,13 +1855,8 @@ function sanitizeAccountBalances(rawBalances: Record<string, any>): Record<strin
             const upperSym = String(sym || '').toUpperCase().trim();
             if (!upperSym) return;
             const valStr = String(val);
-            if (
-              (upperSym === 'BROCK' && (valStr === '50000.0000' || valStr === '50000')) ||
-              (upperSym === 'ETH' && (valStr === '0.5000' || valStr === '0.5')) ||
-              (upperSym === 'BNB' && (valStr === '0.5000' || valStr === '0.5')) ||
-              (upperSym === 'USDC' && (valStr === '50.0000' || valStr === '50' || valStr === '64412.00' || valStr === '64412')) ||
-              (upperSym === 'USDT' && (valStr === '25.0000' || valStr === '25' || valStr === '180000.00' || valStr === '180000'))
-            ) {
+            const meta = getServerBalanceMetaRecord(addr, normNet, upperSym);
+            if (isSimulatedLegacyBalanceEntry(upperSym, valStr, normNet, meta?.lastSource)) {
               return;
             }
             cleanedToks[upperSym] = valStr;
@@ -2121,11 +2152,17 @@ function resolveServerIdrBalanceInfo(
   // pre-withdrawal ledger balances can NEVER resurrect when a new deposit is approved!
   const RECONCILE_META_SOURCES = new Set([
     'withdraw_create',
+    'withdraw_approve',
+    'withdraw_complete',
     'withdraw_reject',
     'wallet_adjust',
     'admin_purge',
     'deposit_approve',
-    'gateway_qris'
+    'gateway_qris',
+    'game_delta',
+    'trade_debit',
+    'futures_margin',
+    'loan_repay'
   ]);
   let bestMeta: { balance: number; updatedAt: number; lastSource: string; key: string } | null = null;
   lowerSet.forEach((lk) => {
@@ -11059,6 +11096,7 @@ async function startServer() {
       };
     };
 
+    let purgedSimCount = 0;
     Object.entries(serverAccountBalances || {}).forEach(([rawAddr, netTree]) => {
       if (!netTree || typeof netTree !== 'object') return;
       const w = ensureWallet(rawAddr, 'Ledger Saldo');
@@ -11070,17 +11108,25 @@ async function startServer() {
         Object.entries(tokMap as Record<string, any>).forEach(([rawSym, rawVal]) => {
           const upperSym = String(rawSym || '').toUpperCase().trim();
           if (!upperSym || upperSym === 'IDR') return;
-          const num = parseFloat(String(rawVal ?? '0').replace(/,/g, ''));
-          if (!Number.isFinite(num) || num <= 0) return;
+          const valStr = String(rawVal ?? '0');
           const meta = getServerBalanceMetaRecord(lower, normNet, upperSym) || getMetaInfo(lower, normNet, upperSym);
           if (meta?.lastSource === 'admin_purge') return;
+          if (isSimulatedLegacyBalanceEntry(upperSym, valStr, normNet, meta?.lastSource)) {
+            delete (tokMap as Record<string, any>)[rawSym];
+            purgedSimCount += 1;
+            return;
+          }
+          const num = parseFloat(valStr.replace(/,/g, ''));
+          if (!Number.isFinite(num) || num <= 0) return;
           const aKey = `${normNet}::${upperSym}`;
           const prev = w.assetMap.get(aKey);
-          if (!prev || num > prev.amount || meta.updatedAt > prev.updatedAt) {
+          // Latest timestamp wins — never keep stale larger balance after trading, gaming, or withdrawal!
+          const isNewer = !prev || meta.updatedAt > prev.updatedAt || (meta.updatedAt === prev.updatedAt && num < prev.amount);
+          if (isNewer) {
             w.assetMap.set(aKey, {
               networkId: normNet,
               symbol: upperSym,
-              amount: prev ? Math.max(prev.amount, num) : num,
+              amount: num,
               updatedAt: meta.updatedAt,
               ...(meta.lastSource ? { lastSource: meta.lastSource } : {})
             });
@@ -11089,6 +11135,9 @@ async function startServer() {
         });
       });
     });
+    if (purgedSimCount > 0) {
+      serverAccountBalances = sanitizeAccountBalances(serverAccountBalances);
+    }
 
     Object.entries(serverOffChainIdrLedger || {}).forEach(([rawAddr, rec]: [string, any]) => {
       const ts = Number(rec?.updatedAt || 0);

@@ -914,8 +914,9 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
           setCelebrationCount(0);
           try {
             confetti({
-              particleCount: tier === 'epic' ? 95 : tier === 'mega' ? 65 : 40,
-              spread: 75,
+              particleCount: tier === 'epic' ? 46 : tier === 'mega' ? 32 : 22,
+              spread: 70,
+              disableForReducedMotion: true,
               origin: { y: 0.56 }
             });
           } catch {
@@ -2011,7 +2012,7 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
             OVERLAY 1: HAMBURGER MENU 2x3 GRID (Screenshot 4)
            ============================================================ */}
         {overlay === 'menu' && (
-          <div className="absolute inset-0 z-30 bg-black/80 backdrop-blur-sm flex flex-col justify-between p-4">
+          <div className="absolute inset-0 z-30 bg-black/90 flex flex-col justify-between p-4">
             <div className="my-auto w-full max-w-md mx-auto grid grid-cols-2 gap-2.5">
               {/* RIWAYAT */}
               <button
@@ -2136,7 +2137,7 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
             OVERLAY 2: AUTOPLAY SETTINGS (Screenshot 5)
            ============================================================ */}
         {overlay === 'autoplay' && (
-          <div className="absolute inset-0 z-30 bg-black/82 backdrop-blur-sm flex flex-col justify-between p-4">
+          <div className="absolute inset-0 z-30 bg-black/90 flex flex-col justify-between p-4">
             <div className="w-full max-w-md mx-auto pt-4 space-y-5">
               {/* Top Row: AUTOPLAY + LANJUTKAN cyan pill */}
               <div className="flex items-center justify-between">
@@ -2246,7 +2247,7 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
             OVERLAY 3: PEMBELIAN BONUS MODAL (Screenshot 6)
            ============================================================ */}
         {overlay === 'buy_bonus' && (
-          <div className="absolute inset-0 z-30 bg-black/82 backdrop-blur-sm flex flex-col p-3.5 overflow-y-auto">
+          <div className="absolute inset-0 z-30 bg-black/90 flex flex-col p-3.5 overflow-y-auto">
             <div className="w-full max-w-md mx-auto space-y-3 pb-6">
               <div className="flex items-center justify-between pt-1">
                 <div className="w-8" />
@@ -2339,7 +2340,7 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
             OVERLAY 4: INFO / PAYTABLE & RULES MODAL
            ============================================================ */}
         {overlay === 'info' && (
-          <div className="absolute inset-0 z-30 bg-[#0d1820]/95 backdrop-blur-sm flex flex-col p-4 overflow-y-auto">
+          <div className="absolute inset-0 z-30 bg-[#0d1820]/98 flex flex-col p-4 overflow-y-auto">
             <div className="w-full max-w-md mx-auto space-y-4 pb-8 text-slate-200">
               <div className="flex items-center justify-between border-b border-white/10 pb-3">
                 <h2 className="text-base font-black uppercase tracking-wide text-white">
@@ -2399,7 +2400,7 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
             OVERLAY 5: RIWAYAT / SPIN HISTORY MODAL
            ============================================================ */}
         {overlay === 'history' && (
-          <div className="absolute inset-0 z-30 bg-[#0d1820]/95 backdrop-blur-sm flex flex-col p-4 overflow-y-auto">
+          <div className="absolute inset-0 z-30 bg-[#0d1820]/98 flex flex-col p-4 overflow-y-auto">
             <div className="w-full max-w-md mx-auto space-y-3 pb-8">
               <div className="flex items-center justify-between border-b border-white/10 pb-3">
                 <h2 className="text-base font-black uppercase tracking-wide text-white">

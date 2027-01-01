@@ -635,8 +635,9 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
       if (roePct >= 40) {
         try {
           confetti({
-            particleCount: 45,
+            particleCount: 28,
             spread: 55,
+            disableForReducedMotion: true,
             origin: { y: 0.55 },
             colors: ['#00c46c', '#5ce1e6', '#ffffff']
           });
@@ -844,7 +845,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
       const wrap = canvasWrapRef.current;
       if (canvas && wrap) {
         const rect = wrap.getBoundingClientRect();
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.35);
         const w = Math.max(280, Math.floor(rect.width));
         const h = Math.max(210, Math.floor(rect.height));
 
@@ -1071,14 +1072,10 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
               ctx.fillText(`BUST ${pos.bustPrice.toFixed(2)}`, 8, Math.max(10, Math.min(h - 8, bustY - 7)));
             }
 
-            // 6. Main Glowing White Spline Curve
+            // 6. Main Glowing White Spline Curve (fast dual-stroke glow without shadowBlur)
             ctx.save();
-            ctx.strokeStyle = '#ffffff';
-            ctx.lineWidth = 2.4;
             ctx.lineCap = 'round';
             ctx.lineJoin = 'round';
-            ctx.shadowColor = 'rgba(255, 255, 255, 0.35)';
-            ctx.shadowBlur = 8;
             ctx.beginPath();
             ctx.moveTo(coords[0].x, coords[0].y);
             for (let i = 1; i < coords.length; i++) {
@@ -1087,6 +1084,11 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
               ctx.quadraticCurveTo(coords[i - 1].x, coords[i - 1].y, xc, yc);
             }
             ctx.lineTo(coords[coords.length - 1].x, coords[coords.length - 1].y);
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+            ctx.lineWidth = 6.2;
+            ctx.stroke();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 2.4;
             ctx.stroke();
             ctx.restore();
 
@@ -1647,7 +1649,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
 
                 {/* Live Floating Active Position P&L Overlay */}
                 {activePosition && livePosMetrics && (
-                  <div className="absolute top-2.5 left-2.5 z-10 px-2.5 py-1.5 rounded-xl bg-[#071318]/90 border border-[#1b3a46] backdrop-blur-sm flex items-center gap-2.5 shadow-lg">
+                  <div className="absolute top-2.5 left-2.5 z-10 px-2.5 py-1.5 rounded-xl bg-[#071318]/95 border border-[#1b3a46] flex items-center gap-2.5 shadow-lg">
                     <span
                       className={`text-[11px] font-black px-1.5 py-0.5 rounded ${
                         activePosition.direction === 'up'
@@ -1677,7 +1679,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
                 {/* Settled Outcome Toast Inside Chart */}
                 {lastOutcomeBanner && !activePosition && (
                   <div
-                    className={`absolute top-2.5 left-2.5 z-10 px-3 py-1.5 rounded-xl border backdrop-blur-sm shadow-lg text-xs font-mono font-extrabold tabular-nums ${
+                    className={`absolute top-2.5 left-2.5 z-10 px-3 py-1.5 rounded-xl border shadow-lg text-xs font-mono font-extrabold tabular-nums ${
                       lastOutcomeBanner.pnl >= 0
                         ? 'bg-[#08241d]/95 border-[#00c46c]/60 text-[#1ee088]'
                         : 'bg-[#2a0f18]/95 border-[#ef234d]/60 text-[#ff4d70]'

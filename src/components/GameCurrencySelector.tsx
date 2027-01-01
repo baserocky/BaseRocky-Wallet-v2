@@ -665,7 +665,7 @@ export const GameCurrencySelector: React.FC<GameCurrencySelectorProps> = ({
         createPortal(
           <>
             <div
-              className="fixed inset-0 z-[9990] bg-black/45 backdrop-blur-[1px]"
+              className="fixed inset-0 z-[9990] bg-black/60"
               onClick={onCloseMenu}
               aria-hidden="true"
             />
@@ -826,7 +826,7 @@ export const GameCurrencySelector: React.FC<GameCurrencySelectorProps> = ({
       {showWalletSettings &&
         typeof document !== 'undefined' &&
         createPortal(
-          <div className="fixed inset-0 z-[9999] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-[9999] bg-black/82 flex items-center justify-center p-4">
             <div
               className="fixed inset-0"
               onClick={() => {

@@ -946,8 +946,9 @@ export const HiLoGameModal: React.FC<HiLoGameModalProps> = ({
     if (currentMultiplier >= 2.5) {
       try {
         confetti({
-          particleCount: 55,
-          spread: 70,
+          particleCount: 30,
+          spread: 65,
+          disableForReducedMotion: true,
           origin: { y: 0.45 },
           colors: ['#00e701', '#06b6d4', '#f59e0b', '#ffffff']
         });
@@ -1535,7 +1536,7 @@ export const HiLoGameModal: React.FC<HiLoGameModalProps> = ({
       {/* Currency & Source Modal */}
       {showCurrencyMenu && (
         <div
-          className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm flex items-end justify-center"
+          className="fixed inset-0 z-[80] bg-black/82 flex items-end justify-center"
           onClick={() => setShowCurrencyMenu(false)}
         >
           <div
@@ -1638,7 +1639,7 @@ export const HiLoGameModal: React.FC<HiLoGameModalProps> = ({
       {/* Provably Fair Modal */}
       {showFairnessModal && (
         <div
-          className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-[80] bg-black/82 flex items-center justify-center p-4"
           onClick={() => setShowFairnessModal(false)}
         >
           <div
@@ -1700,7 +1701,7 @@ export const HiLoGameModal: React.FC<HiLoGameModalProps> = ({
       {/* History Modal */}
       {showHistoryModal && (
         <div
-          className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm flex items-end justify-center"
+          className="fixed inset-0 z-[80] bg-black/82 flex items-end justify-center"
           onClick={() => setShowHistoryModal(false)}
         >
           <div

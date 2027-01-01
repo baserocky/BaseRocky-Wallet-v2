@@ -695,8 +695,9 @@ export const LimboGameModal: React.FC<LimboGameModalProps> = ({
         NativeBridge.hapticFeedback('success');
         try {
           confetti({
-            particleCount: 55,
-            spread: 68,
+            particleCount: 30,
+            spread: 62,
+            disableForReducedMotion: true,
             origin: { y: 0.45 },
             colors: ['#00e701', '#38bdf8', '#fbbf24', '#ffffff']
           });

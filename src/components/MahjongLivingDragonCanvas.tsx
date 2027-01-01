@@ -65,7 +65,7 @@ export const MahjongLivingDragonCanvas: React.FC<MahjongLivingDragonCanvasProps>
       if (!parent) return;
       const w = Math.max(1, parent.clientWidth);
       const h = Math.max(1, parent.clientHeight);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.35);
       canvas.width = Math.round(w * dpr);
       canvas.height = Math.round(h * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -100,7 +100,7 @@ export const MahjongLivingDragonCanvas: React.FC<MahjongLivingDragonCanvasProps>
     let lastRoarBurst = 0;
 
     const emitParticle = (p: SparkParticle) => {
-      if (particles.length < 220) {
+      if (particles.length < 110) {
         particles.push(p);
       }
     };
@@ -397,9 +397,10 @@ export const MahjongLivingDragonCanvas: React.FC<MahjongLivingDragonCanvasProps>
       const blinkWave = Math.sin(timeSec * 2.7);
       const eyeH = blinkWave > 0.96 ? 0.8 : 4.2;
       for (const ex of [-9.5, 9.5]) {
-        ctx.save();
-        ctx.shadowColor = '#34d399';
-        ctx.shadowBlur = 12;
+        ctx.fillStyle = 'rgba(52, 211, 153, 0.32)';
+        ctx.beginPath();
+        ctx.ellipse(ex, -7, 7.6, eyeH + 2.8, 0, 0, Math.PI * 2);
+        ctx.fill();
         ctx.fillStyle = '#fff';
         ctx.beginPath();
         ctx.ellipse(ex, -7, 4.6, eyeH, 0, 0, Math.PI * 2);
@@ -414,7 +415,6 @@ export const MahjongLivingDragonCanvas: React.FC<MahjongLivingDragonCanvasProps>
           ctx.arc(ex - 0.8, -8, 1.1, 0, Math.PI * 2);
           ctx.fill();
         }
-        ctx.restore();
       }
 
       // Flowing dynamic golden whiskers streaming behind the snout
@@ -707,7 +707,7 @@ export const MahjongLivingDragonCanvas: React.FC<MahjongLivingDragonCanvasProps>
           : 0.08;
 
       // Emit golden & jade energy trail sparks from body, wings, and roaring jaw
-      if (now - lastEmit > 26) {
+      if (now - lastEmit > 42) {
         lastEmit = now;
         const tail = spine[SEGMENTS - 1];
         emitParticle({
@@ -978,7 +978,7 @@ export const MahjongAmbientDragonCanvas: React.FC = React.memo(() => {
       if (!p) return { w: 390, h: 760 };
       const w = Math.max(1, p.clientWidth);
       const h = Math.max(1, p.clientHeight);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.35);
       canvas.width = Math.round(w * dpr);
       canvas.height = Math.round(h * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1028,7 +1028,7 @@ export const MahjongAmbientDragonCanvas: React.FC = React.memo(() => {
         c.r = 10.5 * (1 - u * 0.72) + 2.2;
       }
 
-      if (now - lastEmit > 45 && wisps.length < 70) {
+      if (now - lastEmit > 72 && wisps.length < 36) {
         lastEmit = now;
         const tail = nodes[count - 1];
         wisps.push({

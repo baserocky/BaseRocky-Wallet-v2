@@ -294,14 +294,39 @@ function isGenericAccountBalanceKey(key?: string): boolean {
   );
 }
 
-function isFakeLegacyBalanceValue(upperSym: string, valStr: string): boolean {
+function isProtectedRealSource(src?: string): boolean {
+  const s = String(src || '').trim().toLowerCase();
   return (
-    (upperSym === 'BROCK' && (valStr === '50000.0000' || valStr === '50000')) ||
-    (upperSym === 'ETH' && (valStr === '0.5000' || valStr === '0.5')) ||
-    (upperSym === 'BNB' && (valStr === '0.5000' || valStr === '0.5')) ||
-    (upperSym === 'USDC' && (valStr === '50.0000' || valStr === '50' || valStr === '64412.00' || valStr === '64412')) ||
-    (upperSym === 'USDT' && (valStr === '25.0000' || valStr === '25' || valStr === '180000.00' || valStr === '180000'))
+    s === 'admin_inject' ||
+    s === 'manual_adjust' ||
+    s === 'gateway_qris' ||
+    s === 'deposit_approve' ||
+    s === 'loan_disburse' ||
+    s === 'referral_bonus' ||
+    s === 'onchain' ||
+    s === 'rpc_sync' ||
+    s === 'solana_rpc' ||
+    s === 'withdraw_reject'
   );
+}
+
+function isFakeLegacyBalanceValue(
+  upperSym: string,
+  valStr: string,
+  normNet?: string,
+  lastSource?: string
+): boolean {
+  if (isProtectedRealSource(lastSource)) return false;
+  const num = parseFloat(String(valStr ?? '0').replace(/,/g, ''));
+  if (!Number.isFinite(num) || num <= 0) return false;
+  const net = String(normNet || '').trim().toLowerCase();
+  if (upperSym === 'BROCK' && num === 50000) return true;
+  if (upperSym === 'ETH' && num === 0.5) return true;
+  if (upperSym === 'BNB' && num === 0.5) return true;
+  if (upperSym === 'USDC' && (num === 50 || num === 64412 || (net === 'solana' && num === 150))) return true;
+  if (upperSym === 'USDT' && (num === 25 || num === 180000)) return true;
+  if (upperSym === 'SOL' && num === 2.5) return true;
+  return false;
 }
 
 function normalizeSyncNetworkId(raw: any): string {
@@ -362,9 +387,11 @@ function sanitizeAndMergeAccountBalances(
         entries.forEach(([sym, bal]) => {
           const upperSym = String(sym || '').toUpperCase().trim();
           const valStr = String(bal);
-          if (!upperSym || isFakeLegacyBalanceValue(upperSym, valStr)) return;
+          const metaRec = checkIncomingProtection
+            ? getIncomingMetaRecord(incomingBalanceMeta, accKey, normNet, upperSym)
+            : null;
+          if (!upperSym || isFakeLegacyBalanceValue(upperSym, valStr, normNet, metaRec?.lastSource)) return;
           if (checkIncomingProtection) {
-            const metaRec = getIncomingMetaRecord(incomingBalanceMeta, accKey, normNet, upperSym);
             const incAssetTs = metaRec?.updatedAt || getIncomingBalanceAssetMetaTs(incomingBalanceMeta, accKey, normNet, upperSym);
             if (metaRec?.lastSource === 'admin_purge') {
               const lowerAcc = accKey.trim().toLowerCase();

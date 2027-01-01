@@ -1081,8 +1081,9 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
       NativeBridge.hapticFeedback('success');
       try {
         confetti({
-          particleCount: 55,
-          spread: 70,
+          particleCount: 30,
+          spread: 65,
+          disableForReducedMotion: true,
           origin: { y: 0.45 },
           colors: ['#00e701', '#38bdf8', '#fbbf24', '#ffffff']
         });
@@ -1167,8 +1168,9 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
       NativeBridge.hapticFeedback('success');
       try {
         confetti({
-          particleCount: 75,
-          spread: 75,
+          particleCount: 40,
+          spread: 70,
+          disableForReducedMotion: true,
           origin: { y: 0.45 },
           colors: ['#00e701', '#38bdf8', '#fbbf24', '#ffffff']
         });
@@ -1423,7 +1425,7 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
     const updateSize = () => {
       const rect = canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const dpr = Math.min(1.35, window.devicePixelRatio || 1);
       canvasSizeRef.current = {
         width: rect.width,
         height: rect.height,
@@ -2294,7 +2296,7 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
             <div className="bg-[#181e24] border border-[#24333f] rounded-2xl overflow-hidden shadow-2xl relative">
               {/* Top status strip inside canvas */}
               <div className="absolute top-2.5 left-3 right-3 z-10 flex items-center justify-between gap-2 pointer-events-none">
-                <span className="px-2.5 py-1 rounded-full bg-[#0f172a]/85 backdrop-blur-sm border border-white/10 text-[11px] font-bold font-mono tabular-nums text-slate-200">
+                <span className="px-2.5 py-1 rounded-full bg-[#0f172a]/94 border border-white/10 text-[11px] font-bold font-mono tabular-nums text-slate-200">
                   {isId ? diffMeta.labelId : diffMeta.labelEn} ·{' '}
                   {currentStep}/{diffMeta.maxSteps} ·{' '}
                   <strong className="text-[#00e701]">{formatChickenMultiplier(activeStepMult)}</strong>

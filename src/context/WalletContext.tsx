@@ -4564,28 +4564,27 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           changed = true;
           return;
         }
-        ['base-mainnet', 'ethereum', 'bsc'].forEach(net => {
-          if (parsed[k]?.[net]) {
-            if (parsed[k][net]['BROCK'] === '50000.0000' || parsed[k][net]['BROCK'] === '50000') {
-              delete parsed[k][net]['BROCK'];
+        ['base-mainnet', 'ethereum', 'bsc', 'solana'].forEach(net => {
+          const netMap = parsed[k]?.[net];
+          if (!netMap || typeof netMap !== 'object') return;
+          const checkNum = (sym: string, target: number) => {
+            if (netMap[sym] === undefined) return;
+            const n = parseFloat(String(netMap[sym] ?? '').replace(/,/g, ''));
+            if (Number.isFinite(n) && n === target) {
+              delete netMap[sym];
               changed = true;
             }
-            if (parsed[k][net]['ETH'] === '0.5000' || parsed[k][net]['ETH'] === '0.5') {
-              delete parsed[k][net]['ETH'];
-              changed = true;
-            }
-            if (parsed[k][net]['USDC'] === '50.0000' || parsed[k][net]['USDC'] === '50') {
-              delete parsed[k][net]['USDC'];
-              changed = true;
-            }
-            if (parsed[k][net]['USDT'] === '25.0000' || parsed[k][net]['USDT'] === '25') {
-              delete parsed[k][net]['USDT'];
-              changed = true;
-            }
-            if (parsed[k][net]['BNB'] === '0.5000' || parsed[k][net]['BNB'] === '0.5') {
-              delete parsed[k][net]['BNB'];
-              changed = true;
-            }
+          };
+          checkNum('BROCK', 50000);
+          checkNum('ETH', 0.5);
+          checkNum('USDC', 50);
+          checkNum('USDC', 64412);
+          checkNum('USDT', 25);
+          checkNum('USDT', 180000);
+          checkNum('BNB', 0.5);
+          if (net === 'solana') {
+            checkNum('SOL', 2.5);
+            checkNum('USDC', 150);
           }
         });
       });

@@ -6,24 +6,18 @@ import {
 } from './MahjongLivingDragonCanvas';
 
 const LOADING_SPARKS = [
-  { left: '12%', bottom: '18%', size: 4, dur: '4.8s', delay: '0s', dx: '14px', color: '#fef08a' },
-  { left: '24%', bottom: '28%', size: 3, dur: '5.6s', delay: '0.9s', dx: '-10px', color: '#6ee7b7' },
-  { left: '37%', bottom: '22%', size: 4.5, dur: '4.3s', delay: '1.7s', dx: '18px', color: '#fde047' },
-  { left: '51%', bottom: '26%', size: 3.5, dur: '5.2s', delay: '0.4s', dx: '-12px', color: '#fffbeb' },
-  { left: '64%', bottom: '20%', size: 4, dur: '4.6s', delay: '2.1s', dx: '12px', color: '#fde047' },
-  { left: '76%', bottom: '30%', size: 3, dur: '5.9s', delay: '1.3s', dx: '-16px', color: '#34d399' },
-  { left: '88%', bottom: '22%', size: 4, dur: '4.9s', delay: '2.5s', dx: '-10px', color: '#fef08a' },
-  { left: '30%', bottom: '52%', size: 3.5, dur: '6.1s', delay: '0.7s', dx: '14px', color: '#fde047' },
-  { left: '70%', bottom: '56%', size: 3.5, dur: '5.4s', delay: '1.8s', dx: '-14px', color: '#fef08a' }
+  { left: '16%', bottom: '20%', size: 4, dur: '4.8s', delay: '0s', dx: '12px', color: '#fef08a' },
+  { left: '34%', bottom: '24%', size: 3.5, dur: '5.2s', delay: '1.2s', dx: '-10px', color: '#6ee7b7' },
+  { left: '54%', bottom: '26%', size: 4, dur: '4.6s', delay: '0.5s', dx: '12px', color: '#fde047' },
+  { left: '72%', bottom: '22%', size: 3.5, dur: '5.4s', delay: '1.8s', dx: '-12px', color: '#34d399' },
+  { left: '84%', bottom: '28%', size: 3.5, dur: '4.9s', delay: '2.3s', dx: '-8px', color: '#fef08a' }
 ];
 
 const PILLAR_EMBERS = [
-  { side: 'left-[3%]', bottom: '26%', size: 3.5, dur: '4.4s', delay: '0s', dx: '8px', color: '#fde047' },
-  { side: 'left-[7%]', bottom: '42%', size: 3, dur: '5.1s', delay: '1.4s', dx: '6px', color: '#fb923c' },
-  { side: 'left-[4%]', bottom: '58%', size: 3.5, dur: '4.8s', delay: '2.6s', dx: '10px', color: '#6ee7b7' },
-  { side: 'right-[3%]', bottom: '28%', size: 3.5, dur: '4.6s', delay: '0.7s', dx: '-8px', color: '#fde047' },
-  { side: 'right-[7%]', bottom: '44%', size: 3, dur: '5.3s', delay: '1.9s', dx: '-6px', color: '#fb923c' },
-  { side: 'right-[4%]', bottom: '60%', size: 3.5, dur: '4.9s', delay: '3.0s', dx: '-10px', color: '#6ee7b7' }
+  { side: 'left-[3%]', bottom: '28%', size: 3.5, dur: '4.6s', delay: '0s', dx: '8px', color: '#fde047' },
+  { side: 'left-[5%]', bottom: '52%', size: 3, dur: '5.1s', delay: '1.8s', dx: '8px', color: '#6ee7b7' },
+  { side: 'right-[3%]', bottom: '30%', size: 3.5, dur: '4.8s', delay: '0.9s', dx: '-8px', color: '#fde047' },
+  { side: 'right-[5%]', bottom: '54%', size: 3, dur: '5.2s', delay: '2.4s', dx: '-8px', color: '#6ee7b7' }
 ];
 
 // Living animated background for the Mahjong Fortune 2 loading screen with a real-time gliding golden dragon
@@ -37,12 +31,12 @@ export const MahjongDragonLoadingStage: React.FC = React.memo(() => (
       className="absolute inset-0 w-full h-full object-cover animate-mj-dragon-breathe"
     />
 
-    {/* Rotating golden sunbeam rays behind the dragon */}
+    {/* Soft golden crown backlight (static radial gradient avoids heavy full-screen rotation) */}
     <div
-      className="absolute -top-24 left-1/2 -translate-x-1/2 w-[560px] h-[560px] rounded-full opacity-25 animate-sunray-spin"
+      className="absolute -top-16 left-1/2 -translate-x-1/2 w-[420px] h-[420px] rounded-full opacity-22 pointer-events-none"
       style={{
         background:
-          'repeating-conic-gradient(from 0deg, rgba(254,240,138,0.45) 0deg 10deg, transparent 10deg 26deg)'
+          'radial-gradient(circle, rgba(254,240,138,0.5) 0%, rgba(245,158,11,0.18) 42%, transparent 72%)'
       }}
     />
 

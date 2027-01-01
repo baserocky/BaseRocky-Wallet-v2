@@ -668,8 +668,9 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
         NativeBridge.hapticFeedback('success');
         try {
           confetti({
-            particleCount: 50,
-            spread: 60,
+            particleCount: 28,
+            spread: 58,
+            disableForReducedMotion: true,
             origin: { y: 0.55 },
             colors: ['#00e701', '#9634ff', '#00f0ff', '#ffffff']
           });

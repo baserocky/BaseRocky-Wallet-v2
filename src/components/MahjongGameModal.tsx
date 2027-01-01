@@ -955,8 +955,9 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
         mahjongAudioService.playBigWinCelebration(tier);
         try {
           confetti({
-            particleCount: tier === 'max' ? 110 : tier === 'super' ? 88 : tier === 'mega' ? 60 : 38,
-            spread: 85,
+            particleCount: tier === 'max' ? 48 : tier === 'super' ? 38 : tier === 'mega' ? 28 : 18,
+            spread: 75,
+            disableForReducedMotion: true,
             colors: ['#facc15', '#fbbf24', '#10b981', '#ef4444', '#fffbeb'],
             origin: { y: 0.55 }
           });

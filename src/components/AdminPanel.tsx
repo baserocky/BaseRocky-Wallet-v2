@@ -2987,7 +2987,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [registeredWallets, setRegisteredWallets] = useState<RegisteredWalletRow[]>([]);
   const [isLoadingRegisteredWallets, setIsLoadingRegisteredWallets] = useState<boolean>(false);
   const [registeredWalletSearch, setRegisteredWalletSearch] = useState<string>('');
-  const [registeredWalletFilter, setRegisteredWalletFilter] = useState<'all' | 'with_balance' | 'with_idr'>('all');
+  const [registeredWalletFilter, setRegisteredWalletFilter] = useState<'with_balance' | 'with_idr'>('with_balance');
   const [registeredWalletSyncNote, setRegisteredWalletSyncNote] = useState<string>('');
   const [expandedWalletAddr, setExpandedWalletAddr] = useState<string | null>(null);
   const [confirmPurgeWalletAddr, setConfirmPurgeWalletAddr] = useState<string | null>(null);
@@ -3089,29 +3089,68 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         return row;
       };
 
+      const isProtectedSource = (src?: string): boolean => {
+        const s = String(src || '').trim().toLowerCase();
+        return (
+          s === 'admin_inject' ||
+          s === 'manual_adjust' ||
+          s === 'gateway_qris' ||
+          s === 'deposit_approve' ||
+          s === 'loan_disburse' ||
+          s === 'referral_bonus' ||
+          s === 'onchain' ||
+          s === 'rpc_sync' ||
+          s === 'solana_rpc' ||
+          s === 'withdraw_reject'
+        );
+      };
+
+      const isSimulatedSeedAsset = (normNet: string, upperSym: string, amt: number, lastSource?: string): boolean => {
+        if (isProtectedSource(lastSource)) return false;
+        if (upperSym === 'BROCK' && amt === 50000) return true;
+        if (upperSym === 'ETH' && amt === 0.5) return true;
+        if (upperSym === 'BNB' && amt === 0.5) return true;
+        if (upperSym === 'USDC' && (amt === 50 || amt === 64412 || (normNet === 'solana' && amt === 150))) return true;
+        if (upperSym === 'USDT' && (amt === 25 || amt === 180000)) return true;
+        if (upperSym === 'SOL' && amt === 2.5) return true;
+        return false;
+      };
+
       const upsertAsset = (row: RegisteredWalletRow, netId: string, sym: string, amt: number, updatedAt?: number, lastSource?: string) => {
         const upperSym = String(sym || '').toUpperCase().trim();
-        if (!upperSym || upperSym === 'IDR' || !Number.isFinite(amt) || amt <= 0) return;
+        if (!upperSym || upperSym === 'IDR' || !Number.isFinite(amt)) return;
         const normNet = normalizeAdminWalletNetId(netId);
+        const ts = Number(updatedAt || 0) || 0;
         if (lastSource === 'admin_purge') return;
+        if (amt > 0 && isSimulatedSeedAsset(normNet, upperSym, amt, lastSource)) return;
         const purgeTs = getPurgeTombstoneTs(row.address.toLowerCase(), normNet, upperSym);
-        if (purgeTs > 0 && Number(updatedAt || 0) <= purgeTs) return;
+        if (purgeTs > 0 && ts <= purgeTs) return;
         const idx = row.assets.findIndex(a => a.networkId === normNet && a.symbol === upperSym);
+        if (amt <= 0) {
+          // Newer zero balance (e.g. spent in trading, Game Hub, or withdrawn) removes stale positive entry!
+          if (idx >= 0 && ts >= (row.assets[idx].updatedAt || 0)) {
+            row.assets.splice(idx, 1);
+          }
+          return;
+        }
         if (idx >= 0) {
           const prev = row.assets[idx];
-          row.assets[idx] = {
-            networkId: normNet,
-            symbol: upperSym,
-            amount: Math.max(prev.amount, amt),
-            updatedAt: Math.max(prev.updatedAt || 0, updatedAt || 0),
-            lastSource: (updatedAt || 0) >= (prev.updatedAt || 0) ? (lastSource || prev.lastSource) : prev.lastSource
-          };
+          const takeIncoming = ts > (prev.updatedAt || 0) || (ts === (prev.updatedAt || 0) && amt < prev.amount);
+          if (takeIncoming) {
+            row.assets[idx] = {
+              networkId: normNet,
+              symbol: upperSym,
+              amount: amt,
+              updatedAt: ts,
+              lastSource: lastSource || prev.lastSource
+            };
+          }
         } else {
           row.assets.push({
             networkId: normNet,
             symbol: upperSym,
             amount: amt,
-            updatedAt: updatedAt || 0,
+            updatedAt: ts,
             ...(lastSource ? { lastSource } : {})
           });
         }
@@ -3150,7 +3189,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
               Object.entries(tokMap as Record<string, any>).forEach(([symKey, rawVal]) => {
                 const upperSym = String(symKey || '').toUpperCase().trim();
                 const num = parseFloat(String(rawVal ?? '0').replace(/,/g, ''));
-                if (!Number.isFinite(num) || num <= 0) return;
+                if (!Number.isFinite(num) || num < 0) return;
                 const walletMeta = metaMap?.[lower] || metaMap?.[rawAddr];
                 const meta =
                   walletMeta?.[normNet]?.[upperSym] ||
@@ -3351,9 +3390,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   };
 
   useEffect(() => {
-    if (isOpen && activeTab === 'manual_balance') {
+    if (!isOpen || activeTab !== 'manual_balance') return;
+    void loadRegisteredWallets();
+    let debounceTimer: number | null = null;
+    const onBalChange = () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => {
+        void loadRegisteredWallets();
+      }, 650);
+    };
+    window.addEventListener('baserocky_balances_updated', onBalChange);
+    const pollId = window.setInterval(() => {
       void loadRegisteredWallets();
-    }
+    }, 12000);
+    return () => {
+      window.removeEventListener('baserocky_balances_updated', onBalChange);
+      window.clearInterval(pollId);
+      if (debounceTimer) window.clearTimeout(debounceTimer);
+    };
   }, [isOpen, activeTab, offChainIdrVersion]);
 
   const INJECT_FALLBACK_USD_PRICES: Record<string, number> = {
@@ -13833,13 +13887,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                 </div>
               </div>
 
-              {/* All Registered User Wallets Directory (Audit & Delete Fake Balances) */}
+              {/* Active Real-Time User Wallets Directory (Only Non-Zero Current Balances) */}
               {(() => {
                 const searchQ = registeredWalletSearch.trim().toLowerCase();
-                const withBalCount = registeredWallets.filter(w => w.offChainIdr > 0 || w.assets.length > 0).length;
-                const withIdrCount = registeredWallets.filter(w => w.offChainIdr > 0).length;
-                const filteredWallets = registeredWallets.filter(w => {
-                  if (registeredWalletFilter === 'with_balance' && w.offChainIdr <= 0 && w.assets.length === 0) return false;
+                const activeBalanceWallets = registeredWallets.filter(w => {
+                  const hasRealIdr = w.offChainIdr > 0;
+                  const hasRealAssets = w.assets.some(a => a.amount > 0);
+                  return hasRealIdr || hasRealAssets;
+                });
+                const withBalCount = activeBalanceWallets.length;
+                const withIdrCount = activeBalanceWallets.filter(w => w.offChainIdr > 0).length;
+                // Strictly hide empty/spent/withdrawn wallets from real-time view unless admin explicitly searches an address
+                const filteredWallets = activeBalanceWallets.filter(w => {
                   if (registeredWalletFilter === 'with_idr' && w.offChainIdr <= 0) return false;
                   if (!searchQ) return true;
                   if (w.address.toLowerCase().includes(searchQ)) return true;
@@ -13855,13 +13914,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                       <div className="min-w-0">
                         <h3 className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
                           <User className="w-4 h-4 text-[#00f0ff] shrink-0" />
-                          <span>Semua Wallet User Terdaftar</span>
-                          <span className="text-[10px] font-mono font-bold text-slate-300 bg-[#0d121a] border border-[#263245] px-1.5 py-0.5 rounded-md">
-                            {registeredWallets.length} dompet
+                          <span>Saldo Real-Time User Aktif</span>
+                          <span className="text-[10px] font-mono font-bold text-emerald-300 bg-[#0d121a] border border-emerald-500/35 px-1.5 py-0.5 rounded-md">
+                            {withBalCount} bersaldo
                           </span>
                         </h3>
                         <p className="text-[11px] text-slate-400 mt-0.5">
-                          Audit semua saldo tersimpan (Server &amp; Cloud Firestore). Hapus token palsu satu per satu atau reset seluruh saldo user tertentu.
+                          Hanya menampilkan saldo terkini user secara real-time. Saldo kosong (terpakai trading, Game Hub, atau penarikan selesai) dan saldo simulasi otomatis disembunyikan/dibersihkan.
                         </p>
                         {registeredWalletSyncNote && (
                           <p className="text-[10px] font-mono text-slate-500 mt-1">{registeredWalletSyncNote}</p>
@@ -13892,8 +13951,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                       </div>
                       <div className="flex items-center gap-1.5 flex-wrap">
                         {([
-                          { id: 'all', label: `Semua (${registeredWallets.length})` },
-                          { id: 'with_balance', label: `Ada Saldo (${withBalCount})` },
+                          { id: 'with_balance', label: `Saldo Aktif (${withBalCount})` },
                           { id: 'with_idr', label: `Ada IDR (${withIdrCount})` }
                         ] as const).map(tab => (
                           <button

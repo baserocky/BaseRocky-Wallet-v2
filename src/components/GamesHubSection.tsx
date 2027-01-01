@@ -305,7 +305,7 @@ export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
               className="group flex flex-col items-stretch text-left focus-visible:outline-none cursor-pointer"
             >
               {/* 3:4 Vivid Poster Cover with Bold Condensed Bottom Typography */}
-              <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden shadow-lg transition-transform duration-200 group-hover:-translate-y-0.5 group-active:scale-[0.97] ring-1 ring-white/10 group-focus-visible:ring-2 group-focus-visible:ring-[#00f0ff]">
+              <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden shadow-lg transform-gpu transition-transform duration-200 group-hover:-translate-y-0.5 group-active:scale-[0.97] ring-1 ring-white/10 group-focus-visible:ring-2 group-focus-visible:ring-[#00f0ff]">
                 <div
                   className={`absolute inset-0 bg-gradient-to-b ${game.fallbackGradient} flex items-center justify-center`}
                 >
@@ -317,6 +317,7 @@ export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
                       alt={game.coverAlt}
                       referrerPolicy="no-referrer"
                       loading="lazy"
+                      decoding="async"
                       onError={() => setFailedImages(prev => ({ ...prev, [game.id]: true }))}
                       className="w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.05]"
                     />

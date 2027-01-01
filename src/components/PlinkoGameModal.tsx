@@ -578,8 +578,9 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
         NativeBridge.hapticFeedback('success');
         try {
           confetti({
-            particleCount: 45,
+            particleCount: 28,
             spread: 60,
+            disableForReducedMotion: true,
             origin: { y: 0.52 },
             colors: ['#00e701', '#38bdf8', '#ff4b72', '#ffffff']
           });
@@ -682,7 +683,7 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
       const rect = canvas.getBoundingClientRect();
       const cssW = Math.max(280, Math.floor(rect.width));
       const cssH = Math.max(240, Math.floor(rect.height));
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.35);
 
       if (canvas.width !== Math.floor(cssW * dpr) || canvas.height !== Math.floor(cssH * dpr)) {
         canvas.width = Math.floor(cssW * dpr);

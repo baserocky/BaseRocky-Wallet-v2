@@ -306,7 +306,8 @@ function isProtectedRealSource(src?: string): boolean {
     s === 'onchain' ||
     s === 'rpc_sync' ||
     s === 'solana_rpc' ||
-    s === 'withdraw_reject'
+    s === 'withdraw_reject' ||
+    s === 'gateway_withdraw'
   );
 }
 

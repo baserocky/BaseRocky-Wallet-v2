@@ -1119,6 +1119,11 @@ export interface WithdrawalOrderRecord {
   completedAt?: number;
   txHash?: string;
   adminNote?: string;
+  serverBalanceDeducted?: boolean;
+  serverRefunded?: boolean;
+  deductedNetworkId?: string;
+  refundedAt?: number;
+  refundedAmount?: number;
 }
 
 export interface GlobalKeystoreStatus {

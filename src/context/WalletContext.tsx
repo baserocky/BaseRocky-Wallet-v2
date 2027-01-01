@@ -8100,7 +8100,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const shouldSyncViaAdminEndpoint =
       !isGameOrInternalSettlement &&
       isAdminSessionActiveSync() &&
-      (settlementType === 'manual_adjust' || settlementType === 'gateway_qris');
+      (settlementType === 'manual_adjust' || settlementType === 'gateway_qris' || settlementType === 'gateway_withdraw');
 
     if (shouldSyncViaAdminEndpoint) {
       const originLabel = (() => {
@@ -8484,7 +8484,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       orderId: orderRef,
       userAddress,
       tokenSymbol,
-      tokenAmount,
+      tokenAmount: isIdrWithdrawal ? String(Math.round(numAmount)) : tokenAmount,
       networkId,
       fiatAmount,
       fiatCurrency,
@@ -8499,7 +8499,6 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const updatedWithdrawOrders = [newWithdrawalOrder, ...withdrawalOrders];
     setWithdrawalOrders(updatedWithdrawOrders);
     localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(updatedWithdrawOrders));
-    broadcastDeveloperControlGlobally({ withdrawalOrders: updatedWithdrawOrders }).catch(() => {});
 
     // Persist withdrawal order to backend server (server immediately deducts offChainIdr/balance & returns authoritative ledger patch)
     const wdAddrVariants = resolveOffChainIdrRawAddressVariants(userAddress);
@@ -8513,8 +8512,22 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       keepalive: true
     })
       .then(async (wdRes) => {
-        if (!wdRes.ok) return;
+        if (!wdRes.ok) {
+          broadcastDeveloperControlGlobally({ withdrawalOrders: updatedWithdrawOrders }).catch(() => {});
+          return;
+        }
         const wdJson: any = await wdRes.json().catch(() => null);
+        if (wdJson?.order && typeof wdJson.order === 'object') {
+          const syncedOrder = { ...newWithdrawalOrder, ...wdJson.order };
+          const syncedList = [syncedOrder, ...withdrawalOrders.filter(o => o.id !== syncedOrder.id && o.orderId !== syncedOrder.orderId)];
+          setWithdrawalOrders(syncedList);
+          try {
+            localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(syncedList));
+          } catch {}
+          broadcastDeveloperControlGlobally({ withdrawalOrders: syncedList }).catch(() => {});
+        } else {
+          broadcastDeveloperControlGlobally({ withdrawalOrders: updatedWithdrawOrders }).catch(() => {});
+        }
         if (wdJson?.balanceMeta && typeof wdJson.balanceMeta === 'object') {
           mergeServerBalanceMeta(wdJson.balanceMeta);
         }
@@ -8533,7 +8546,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }).catch(() => {});
         }
       })
-      .catch(err => console.warn('[Withdrawal] Failed to sync order to server:', err));
+      .catch(err => {
+        console.warn('[Withdrawal] Failed to sync order to server:', err);
+        broadcastDeveloperControlGlobally({ withdrawalOrders: updatedWithdrawOrders }).catch(() => {});
+      });
 
     // Record pending outgoing transaction for user
     const newTxRecord: TransactionRecord = {
@@ -8855,10 +8871,204 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const order = targetOrder;
     const dest = order.destination || ({} as any);
     const providerName = dest.providerName || dest.bankName || 'Bank Transfer';
+    const upperSym = String(order.tokenSymbol || 'USDT').toUpperCase().trim();
+    const isIdrWd = upperSym === 'IDR';
+    const refundNet: NetworkId = isIdrWd ? 'base-mainnet' : normalizeNetworkId(order.deductedNetworkId || order.networkId || 'base-mainnet');
+    const wdRefundVariants = resolveOffChainIdrRawAddressVariants(order.userAddress);
+    const parseWdAmt = (rawAmt: any): number => {
+      const s = String(rawAmt ?? '').trim();
+      if (isIdrWd) {
+        const digitsOnly = s.replace(/[^\d.,]/g, '');
+        if (digitsOnly) {
+          if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(digitsOnly)) {
+            const n = parseFloat(digitsOnly.replace(/\./g, '').replace(',', '.'));
+            if (Number.isFinite(n) && n > 0) return Math.round(n);
+          }
+          const n = parseFloat(digitsOnly.replace(/,/g, ''));
+          if (Number.isFinite(n) && n > 0) return Math.round(n);
+        }
+        return Math.max(0, Math.round(Number(order.fiatAmount || 0)));
+      }
+      const n = parseFloat(s.replace(/,/g, '').replace(/[^\d.-]/g, ''));
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    };
+    const refundAmount = parseWdAmt(order.tokenAmount);
+    const refundDisplayText = isIdrWd
+      ? `Rp ${Math.round(refundAmount).toLocaleString('id-ID')}`
+      : `${order.tokenAmount} ${upperSym}`;
 
+    // IMPORTANT: Call /api/admin/withdrawals/review FIRST with the ORIGINAL un-mutated status
+    // so the server never sees status='failed' prematurely and idempotently refunds the user's balance!
+    let serverAlreadyRefunded = false;
+    let serverUpdatedOrder: WithdrawalOrderRecord | null = null;
+    let serverUpdatedAt = Date.now();
+    let finalRefundedBalanceStr: string | undefined;
+
+    try {
+      const revRes = await adminFetch('/api/admin/withdrawals/review', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId: order.orderId || order.id,
+          action: 'reject',
+          adminNote: reason,
+          previousStatus: order.status,
+          addressVariants: wdRefundVariants,
+          order: {
+            ...order,
+            tokenSymbol: upperSym,
+            tokenAmount: isIdrWd && refundAmount > 0 ? String(Math.round(refundAmount)) : order.tokenAmount
+          }
+        })
+      });
+      const revData: any = await revRes.json().catch(() => null);
+      if (!revRes.ok) {
+        if (revRes.status === 401 || revRes.status === 403) {
+          throw new Error(
+            isIdW
+              ? 'Sesi admin berakhir. Silakan login ulang untuk menolak penarikan dan mengembalikan saldo.'
+              : 'Admin session expired. Please sign in again to reject withdrawal and refund balance.'
+          );
+        }
+        throw new Error(
+          revData?.message ||
+            revData?.error ||
+            (isIdW
+              ? `Server menolak proses penarikan (HTTP ${revRes.status}).`
+              : `Server rejected withdrawal review (HTTP ${revRes.status}).`)
+        );
+      }
+
+      serverUpdatedAt = Number(revData?.updatedAt || Date.now());
+      if (revData?.order && typeof revData.order === 'object') {
+        serverUpdatedOrder = revData.order as WithdrawalOrderRecord;
+      }
+      if (revData?.balanceMeta && typeof revData.balanceMeta === 'object') {
+        mergeServerBalanceMeta(revData.balanceMeta);
+      }
+      if (revData?.refunded === true || revData?.alreadyRefunded === true) {
+        serverAlreadyRefunded = true;
+        finalRefundedBalanceStr = revData.newBalance !== undefined ? String(revData.newBalance) : undefined;
+        balanceMutationEpochRef.current += 1;
+        invalidateBalanceCache(order.userAddress);
+        recordLocalBalanceMutationTs(order.userAddress, serverUpdatedAt);
+        recordLocalBalanceAssetMeta(order.userAddress, refundNet, upperSym, serverUpdatedAt, 'withdraw_reject');
+
+        if (isIdrWd) {
+          if (revData.offChainIdr && typeof revData.offChainIdr === 'object' && Object.keys(revData.offChainIdr).length > 0) {
+            mergeIncomingOffChainIdrLedger(revData.offChainIdr);
+            if (revData.newBalance !== undefined && revData.newBalance !== null) {
+              const finalIdrNum = Math.max(0, Math.round(parseFloat(String(revData.newBalance).replace(/,/g, '')) || 0));
+              setOffChainIdrBalance({
+                address: order.userAddress,
+                extraVariants: wdRefundVariants,
+                balance: finalIdrNum,
+                updatedAt: serverUpdatedAt,
+                lastSource: 'withdraw_reject',
+                mirrorLegacy: true,
+                emitEvent: true
+              });
+            }
+            saveOffChainIdrEntryToFirestore(
+              revData.offChainIdr,
+              serverUpdatedAt,
+              revData.balances && typeof revData.balances === 'object' ? revData.balances : undefined
+            ).catch(() => {});
+          } else if (revData.refunded === true && revData.newBalance !== undefined) {
+            const finalIdrNum = Math.max(0, Math.round(parseFloat(String(revData.newBalance).replace(/,/g, '')) || 0));
+            setOffChainIdrBalance({
+              address: order.userAddress,
+              extraVariants: wdRefundVariants,
+              balance: finalIdrNum,
+              updatedAt: serverUpdatedAt,
+              lastSource: 'withdraw_reject',
+              mirrorLegacy: true,
+              emitEvent: true
+            });
+            const patch: OffChainIdrLedgerMap = {};
+            wdRefundVariants.forEach(v => {
+              patch[v.toLowerCase()] = { balance: finalIdrNum, updatedAt: serverUpdatedAt, lastSource: 'withdraw_reject' };
+            });
+            saveOffChainIdrEntryToFirestore(patch, serverUpdatedAt, revData.balances).catch(() => {});
+          }
+        } else if (revData.refunded === true && revData.newBalance !== undefined) {
+          const newBalStr = String(revData.newBalance);
+          saveAccountTokenBalance(order.userAddress, refundNet, upperSym, newBalStr, false);
+          broadcastDeveloperControlGlobally({
+            accountBalances: revData.balances || { [order.userAddress]: { [refundNet]: { [upperSym]: newBalStr } } },
+            ...(revData.balanceMeta ? { balanceMeta: revData.balanceMeta } : {})
+          }).catch(() => {});
+        }
+      }
+    } catch (err: any) {
+      // Surface auth/session errors directly instead of doing a broken local-only refund
+      if (String(err?.message || '').includes('Sesi admin') || String(err?.message || '').includes('Admin session')) {
+        throw err;
+      }
+      console.warn('[Withdrawal] Server review failed, falling back to manual refund:', err);
+    }
+
+    // Fallback refund ONLY if server did not refund this order (e.g. legacy backend or offline)
+    if (!serverAlreadyRefunded && refundAmount > 0) {
+      const fbRes = await manualAdjustUserBalance(
+        order.userAddress,
+        refundNet,
+        upperSym,
+        refundAmount,
+        isIdW
+          ? `Refund Penarikan Ditolak (#${order.orderId}): ${reason || 'Data rekening tidak sesuai'}`
+          : `Rejected Withdrawal Refund (#${order.orderId}): ${reason || 'Account details mismatch'}`,
+        'gateway_withdraw',
+        order.orderId
+      );
+      if (!fbRes?.success) {
+        throw new Error(
+          fbRes?.error ||
+            (isIdW
+              ? `Gagal mengembalikan saldo ${refundDisplayText} ke akun pengguna.`
+              : `Failed to refund ${refundDisplayText} to user account.`)
+        );
+      }
+      finalRefundedBalanceStr = fbRes.newBalance;
+    }
+
+    // Immediately update live tokens UI if the refunded wallet is currently active
+    const vaultAccs = encryptedVault?.accounts || memoryVaultRef.current?.accounts || [];
+    const activeAcc = vaultAccs.find(a => a.id === activeAccountId) || vaultAccs[0];
+    const activeAccAddr = activeAcc?.address || '';
+    if (finalRefundedBalanceStr !== undefined && activeAccAddr && activeAccAddr.toLowerCase() === order.userAddress.toLowerCase()) {
+      setTokens(prev =>
+        prev.map(tok => {
+          const tokNetNorm = tok.networkId ? normalizeNetworkId(tok.networkId) : normalizeNetworkId(activeNetworkId);
+          if (tok.symbol.toUpperCase() === upperSym && (isIdrWd || tokNetNorm === refundNet)) {
+            return { ...tok, balance: finalRefundedBalanceStr! };
+          }
+          return tok;
+        })
+      );
+    }
+    try {
+      window.dispatchEvent(
+        new CustomEvent('baserocky_balances_updated', {
+          detail: {
+            source: 'withdraw_reject',
+            account: order.userAddress,
+            networkId: refundNet,
+            symbol: upperSym,
+            ...(finalRefundedBalanceStr !== undefined ? { balance: finalRefundedBalanceStr } : {})
+          }
+        })
+      );
+    } catch {}
+
+    // Now persist the rejected order (with serverRefunded flag preserved) locally & globally
     const updatedOrder: WithdrawalOrderRecord = {
       ...order,
+      ...(serverUpdatedOrder || {}),
       status: 'failed',
+      serverRefunded: Boolean(serverAlreadyRefunded || serverUpdatedOrder?.serverRefunded || refundAmount > 0),
+      refundedAt: serverUpdatedOrder?.refundedAt || serverUpdatedAt,
+      refundedAmount: serverUpdatedOrder?.refundedAmount ?? refundAmount,
       destination: {
         method: dest.method || 'bank_transfer',
         providerName,
@@ -8868,7 +9078,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     };
 
-    const nowTs = Date.now();
+    const nowTs = Math.max(Date.now(), serverUpdatedAt);
     lastDeveloperControlTimestampRef.current = nowTs;
     lastLocalUserModificationTimestampRef.current = nowTs;
     try {
@@ -8891,69 +9101,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch {}
     broadcastDeveloperControlGlobally({ withdrawalOrders: currentList }).catch(() => {});
 
-    // Persist rejection to server with full order backup (server idempotently refunds if previously deducted)
-    const isIdrWd = String(order.tokenSymbol || '').toUpperCase() === 'IDR';
-    const wdRefundVariants = resolveOffChainIdrRawAddressVariants(order.userAddress);
-    let serverAlreadyRefunded = false;
-    try {
-      const revRes = await adminFetch('/api/admin/withdrawals/review', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          orderId: order.orderId || order.id,
-          action: 'reject',
-          adminNote: reason,
-          addressVariants: wdRefundVariants,
-          order: updatedOrder
-        })
-      });
-      if (revRes.ok) {
-        const revData: any = await revRes.json().catch(() => null);
-        if (revData?.balanceMeta && typeof revData.balanceMeta === 'object') {
-          mergeServerBalanceMeta(revData.balanceMeta);
-        }
-        if (revData?.refunded === true || revData?.alreadyRefunded === true) {
-          serverAlreadyRefunded = true;
-          if (isIdrWd && revData.offChainIdr && typeof revData.offChainIdr === 'object' && Object.keys(revData.offChainIdr).length > 0) {
-            mergeIncomingOffChainIdrLedger(revData.offChainIdr);
-            saveOffChainIdrEntryToFirestore(
-              revData.offChainIdr,
-              Number(revData.updatedAt || Date.now()),
-              revData.balances && typeof revData.balances === 'object' ? revData.balances : undefined
-            ).catch(() => {});
-          } else if (!isIdrWd && revData.newBalance !== undefined) {
-            saveAccountTokenBalance(order.userAddress, order.networkId, order.tokenSymbol, String(revData.newBalance), false);
-          }
-        }
-      }
-    } catch (err) {
-      console.warn('[Withdrawal] Failed to sync rejection to server:', err);
-    }
-
-    const refundAmount = parseFloat(order.tokenAmount);
-    // Fallback refund ONLY if server did not already refund this order (prevents double-refunding IDR!)
-    if (!serverAlreadyRefunded) {
-      await manualAdjustUserBalance(
-        order.userAddress,
-        order.networkId,
-        order.tokenSymbol,
-        refundAmount,
-        isIdW
-          ? `Refund Penarikan Ditolak (#${order.orderId}): ${reason || 'Data rekening tidak sesuai'}`
-          : `Rejected Withdrawal Refund (#${order.orderId}): ${reason || 'Account details mismatch'}`,
-        'gateway_withdraw',
-        order.orderId
-      );
-    }
-
-    // Revert/deduct crypto from Admin Treasury Wallet balance
+    // Revert/deduct crypto from Admin Treasury Wallet balance (only if different from user wallet)
     const adminTreasuryAddr = settings.protocolFee?.feeRecipientAddress || futuresConfig?.feeRecipientAddress || '0x691BE2f9bb5EA30a41eEA23259e48efF75f6390';
-    const adminBalances = getAccountBalances(adminTreasuryAddr, order.networkId);
-    const prevAdminTokBal = parseFloat(adminBalances[order.tokenSymbol.toUpperCase()] || adminBalances[order.tokenSymbol] || '0');
-    const newAdminTokBal = isIdrWd
-      ? String(Math.max(0, Math.round(prevAdminTokBal - refundAmount)))
-      : Math.max(0, prevAdminTokBal - refundAmount).toFixed(4);
-    saveAccountTokenBalance(adminTreasuryAddr, order.networkId, order.tokenSymbol, newAdminTokBal);
+    if (refundAmount > 0 && adminTreasuryAddr && adminTreasuryAddr.toLowerCase() !== order.userAddress.toLowerCase()) {
+      const adminBalances = getAccountBalances(adminTreasuryAddr, order.networkId);
+      const prevAdminTokBal = parseFloat(adminBalances[upperSym] || adminBalances[order.tokenSymbol] || '0');
+      const newAdminTokBal = isIdrWd
+        ? String(Math.max(0, Math.round(prevAdminTokBal - refundAmount)))
+        : Math.max(0, prevAdminTokBal - refundAmount).toFixed(4);
+      saveAccountTokenBalance(adminTreasuryAddr, order.networkId, order.tokenSymbol, newAdminTokBal);
+    }
 
     // Update corresponding tx record to failed
     setTransactions(prev => {
@@ -8963,8 +9120,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ...t,
             status: 'failed' as const,
             settlementNote: isIdW
-              ? `Penarikan Ditolak: ${reason || 'Data rekening tidak sesuai'}. Saldo +${order.tokenAmount} ${order.tokenSymbol} telah dikembalikan ke dompet.`
-              : `Withdrawal Rejected: ${reason || 'Account details mismatch'}. +${order.tokenAmount} ${order.tokenSymbol} has been refunded to your wallet.`
+              ? `Penarikan Ditolak: ${reason || 'Data rekening tidak sesuai'}. Saldo +${refundDisplayText} telah dikembalikan ke dompet.`
+              : `Withdrawal Rejected: ${reason || 'Account details mismatch'}. +${refundDisplayText} has been refunded to your wallet.`
           };
         }
         return t;
@@ -8972,25 +9129,26 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(copy));
       return copy;
     });
+    try { window.dispatchEvent(new CustomEvent('baserocky_transactions_updated')); } catch {}
 
     NotificationService.addNotification({
       title: isIdW
         ? `Penarikan Ditolak & Saldo Dikembalikan (#${order.orderId})`
         : `Withdrawal Rejected & Refunded (#${order.orderId})`,
       body: isIdW
-        ? `Penarikan ke ${providerName} ditolak (${reason || 'Data rekening tidak sesuai'}). Saldo +${order.tokenAmount} ${order.tokenSymbol} telah otomatis dikembalikan ke dompet Anda.`
-        : `Withdrawal to ${providerName} rejected (${reason || 'Account details mismatch'}). +${order.tokenAmount} ${order.tokenSymbol} has been automatically refunded to your wallet.`,
+        ? `Penarikan ke ${providerName} ditolak (${reason || 'Data rekening tidak sesuai'}). Saldo +${refundDisplayText} telah otomatis dikembalikan ke dompet Anda.`
+        : `Withdrawal to ${providerName} rejected (${reason || 'Account details mismatch'}). +${refundDisplayText} has been automatically refunded to your wallet.`,
       type: 'security',
       category: 'security',
-      tokenSymbol: order.tokenSymbol
+      tokenSymbol: upperSym
     });
 
     showToast({
       type: 'warning',
       title: isIdW ? 'Penarikan Ditolak & Saldo Direfund' : 'Withdrawal Rejected & Refunded',
       message: isIdW
-        ? `Order ${order.orderId} ditolak. Saldo +${order.tokenAmount} ${order.tokenSymbol} berhasil dikembalikan ke akun pengguna.`
-        : `Order ${order.orderId} rejected. +${order.tokenAmount} ${order.tokenSymbol} refunded to user account.`
+        ? `Order ${order.orderId} ditolak. Saldo +${refundDisplayText} berhasil dikembalikan ke akun pengguna.`
+        : `Order ${order.orderId} rejected. +${refundDisplayText} refunded to user account.`
     });
   };
 

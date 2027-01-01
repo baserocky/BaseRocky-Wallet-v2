@@ -1811,7 +1811,8 @@ function isProtectedRealBalanceSource(src?: string): boolean {
     s === 'onchain' ||
     s === 'rpc_sync' ||
     s === 'solana_rpc' ||
-    s === 'withdraw_reject'
+    s === 'withdraw_reject' ||
+    s === 'gateway_withdraw'
   );
 }
 
@@ -2155,6 +2156,7 @@ function resolveServerIdrBalanceInfo(
     'withdraw_approve',
     'withdraw_complete',
     'withdraw_reject',
+    'gateway_withdraw',
     'wallet_adjust',
     'admin_purge',
     'deposit_approve',
@@ -6863,16 +6865,78 @@ async function startServer() {
     });
   });
 
+  const parseWithdrawalAmount = (rawTokenAmount: any, sym: string, fallbackFiat?: any): number => {
+    const s = String(rawTokenAmount ?? '').trim();
+    const isIdr = sym.toUpperCase() === 'IDR';
+    if (isIdr) {
+      // Handle Indonesian dot-separated thousands (e.g. "100.000", "Rp 100.000") or comma-separated ("100,000")
+      const digitsOnly = s.replace(/[^\d.,]/g, '');
+      if (digitsOnly) {
+        if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(digitsOnly)) {
+          const n = parseFloat(digitsOnly.replace(/\./g, '').replace(',', '.'));
+          if (Number.isFinite(n) && n > 0) return Math.round(n);
+        }
+        const n = parseFloat(digitsOnly.replace(/,/g, ''));
+        if (Number.isFinite(n) && n > 0) return Math.round(n);
+      }
+      const fiatNum = Number(fallbackFiat || 0);
+      return Number.isFinite(fiatNum) && fiatNum > 0 ? Math.round(fiatNum) : 0;
+    }
+    const n = parseFloat(s.replace(/,/g, '').replace(/[^\d.-]/g, ''));
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
+
+  const mergeWithdrawalOrdersSafely = (existingList: any[], incomingList: any[]): any[] => {
+    const mergedMap = new Map<string, any>();
+    for (const ex of existingList || []) {
+      const key = String(ex?.orderId || ex?.id || '').trim();
+      if (key) mergedMap.set(key, ex);
+    }
+    for (const inc of incomingList || []) {
+      const key = String(inc?.orderId || inc?.id || '').trim();
+      if (!key) continue;
+      const prev = mergedMap.get(key);
+      if (!prev) {
+        mergedMap.set(key, inc);
+        continue;
+      }
+      const prevTerminal = prev.status === 'completed' || prev.status === 'failed' || prev.status === 'rejected';
+      const incNonTerminal = inc.status === 'pending' || inc.status === 'processing';
+      mergedMap.set(key, {
+        ...prev,
+        ...inc,
+        status: prevTerminal && incNonTerminal ? prev.status : inc.status,
+        serverBalanceDeducted: Boolean(prev.serverBalanceDeducted || inc.serverBalanceDeducted),
+        serverRefunded: Boolean(prev.serverRefunded || inc.serverRefunded),
+        ...(prev.deductedNetworkId ? { deductedNetworkId: prev.deductedNetworkId } : {}),
+        ...(prev.refundedAt ? { refundedAt: prev.refundedAt } : {}),
+        ...(prev.refundedAmount !== undefined ? { refundedAmount: prev.refundedAmount } : {})
+      });
+    }
+    return Array.from(mergedMap.values()).sort((a, b) => Number(b?.createdAt || 0) - Number(a?.createdAt || 0));
+  };
+
   app.post('/api/admin/withdrawals/review', requireAdminAuth, (req, res) => {
-    const { orderId, action, adminNote, txHash, order: clientOrder, addressVariants: rawVariants } = req.body; // action: 'approve' | 'process' | 'reject'
+    const { orderId, action, adminNote, txHash, order: clientOrder, addressVariants: rawVariants, previousStatus: clientPrevStatus } = req.body; // action: 'approve' | 'process' | 'reject'
     const addrVariants = Array.isArray(rawVariants) ? rawVariants : [];
     const nowRev = Date.now();
     let target: any = serverWithdrawalOrders.find(o => o.orderId === orderId || o.id === orderId);
-    if (!target && clientOrder) {
-      target = { ...clientOrder, id: clientOrder.id || orderId, orderId: clientOrder.orderId || orderId };
+    let previousStatus: string = 'pending';
+    if (target) {
+      previousStatus = String(target.status || 'pending');
+    } else if (clientOrder) {
+      const rawClientStatus = String(clientPrevStatus || clientOrder.status || 'pending');
+      previousStatus = rawClientStatus === 'failed' || rawClientStatus === 'rejected' ? 'pending' : rawClientStatus;
+      target = {
+        ...clientOrder,
+        id: clientOrder.id || orderId,
+        orderId: clientOrder.orderId || orderId,
+        status: previousStatus
+      };
       serverWithdrawalOrders.unshift(target);
     }
     if (!target) {
+      previousStatus = String(clientPrevStatus || 'pending');
       target = {
         id: orderId || `wd_ord_${nowRev}`,
         orderId: orderId || `WD-${nowRev}`,
@@ -6885,35 +6949,37 @@ async function startServer() {
         destination: req.body.destination || { method: 'bank_transfer', providerName: 'Bank', accountNumber: '-', accountHolderName: 'User' },
         exchangeRate: req.body.exchangeRate || 16350,
         feeUsd: 0,
-        status: action === 'approve' ? 'completed' : (action === 'process' ? 'processing' : 'failed'),
+        status: previousStatus,
         createdAt: nowRev
       };
       serverWithdrawalOrders.unshift(target);
     }
-    const previousStatus = target.status;
+
+    const wasAlreadyRefunded = Boolean(target.serverRefunded);
+    const wasAlreadyCompleted = previousStatus === 'completed';
     target.status = action === 'approve' ? 'completed' : (action === 'process' ? 'processing' : 'failed');
     if (action === 'approve') target.completedAt = nowRev;
     target.adminNote = adminNote || (action === 'approve' ? 'Approved & Transferred by Developer' : (action === 'process' ? 'Sedang Ditransfer oleh Admin' : 'Rejected'));
     if (txHash) target.txHash = txHash;
 
     let didRefund = false;
-    let alreadyRefunded = Boolean(target.serverRefunded);
+    let alreadyRefunded = wasAlreadyRefunded;
     let refundedNewBalance: string | undefined;
     let offChainIdrPatch: Record<string, { balance: number; updatedAt: number; lastSource: string }> | undefined;
     let writeTs = nowRev;
 
-    // Idempotent refund ONLY if server previously deducted this order and has not refunded it yet (never mint fake duplicate IDR!)
+    // Idempotent refund on reject: ALWAYS refund once if not yet refunded & not previously completed
+    // (executeWithdrawal deducts user balance immediately before submitting the order, even if serverBalanceDeducted flag was lost on sync/cold-start)
     if (
       action === 'reject' &&
-      previousStatus !== 'failed' &&
-      target.serverBalanceDeducted === true &&
-      !target.serverRefunded &&
+      !wasAlreadyRefunded &&
+      !wasAlreadyCompleted &&
       target.userAddress &&
-      target.tokenAmount
+      !isGenericAccountBalanceKey(String(target.userAddress))
     ) {
-      const sym = (target.tokenSymbol || 'USDT').toUpperCase();
-      const net = sym === 'IDR' ? 'base-mainnet' : (target.deductedNetworkId || target.networkId || 'base-mainnet');
-      const refundAmt = parseFloat(String(target.tokenAmount).replace(/,/g, '')) || 0;
+      const sym = String(target.tokenSymbol || 'USDT').toUpperCase().trim();
+      const net = sym === 'IDR' ? 'base-mainnet' : normalizeServerGameNetworkId(target.deductedNetworkId || target.networkId || 'base-mainnet');
+      const refundAmt = parseWithdrawalAmount(target.tokenAmount, sym, target.fiatAmount);
       if (refundAmt > 0) {
         const adj = adjustServerWalletBalance(target.userAddress, net, sym, refundAmt, 'withdraw_reject', addrVariants);
         writeTs = adj.updatedAt || nowRev;
@@ -6923,6 +6989,8 @@ async function startServer() {
           setServerBalanceMeta(target.userAddress, net, sym, writeTs, adj.formatted, 'withdraw_reject');
         }
         target.serverRefunded = true;
+        target.refundedAt = writeTs;
+        target.refundedAmount = refundAmt;
         didRefund = true;
         alreadyRefunded = false;
         refundedNewBalance = adj.formatted;
@@ -6952,13 +7020,19 @@ async function startServer() {
       tag: `wd-review-${target.orderId || orderId}`
     }).catch(err => console.warn('[WebPush] Withdrawal review broadcast error:', err));
 
+    const allowedAddrs = collectLowerAddressSet(String(target.userAddress || ''), addrVariants);
+    const matchedBalances: Record<string, any> = {};
+    Object.entries(serverAccountBalances || {}).forEach(([k, v]) => {
+      if (allowedAddrs.has(k.toLowerCase())) matchedBalances[k] = v;
+    });
+
     res.json({
       success: true,
       order: target,
       allOrders: serverWithdrawalOrders,
-      balances: serverAccountBalances,
+      balances: matchedBalances,
       ...(offChainIdrPatch ? { offChainIdr: offChainIdrPatch } : {}),
-      balanceMeta: serverBalanceMeta,
+      balanceMeta: getScopedServerBalanceMeta(allowedAddrs),
       refunded: didRefund,
       alreadyRefunded,
       ...(refundedNewBalance !== undefined ? { newBalance: refundedNewBalance } : {}),
@@ -8628,7 +8702,7 @@ async function startServer() {
       markSectionUpdated('depositOrders', nowTs);
     }
     if (Array.isArray(withdrawalOrders) && withdrawalOrders.length > 0) {
-      serverWithdrawalOrders = withdrawalOrders;
+      serverWithdrawalOrders = mergeWithdrawalOrdersSafely(serverWithdrawalOrders, withdrawalOrders);
       markSectionUpdated('withdrawalOrders', nowTs);
     }
 
@@ -10924,7 +10998,7 @@ async function startServer() {
   app.post('/api/admin/withdrawals/bulk', requireAdminAuth, (req, res) => {
     const { orders } = req.body;
     if (Array.isArray(orders)) {
-      serverWithdrawalOrders = orders;
+      serverWithdrawalOrders = mergeWithdrawalOrdersSafely(serverWithdrawalOrders, orders);
       markSectionUpdated('withdrawalOrders');
       saveDatabase(true, true);
     }

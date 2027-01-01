@@ -1832,6 +1832,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [withdrawalStatusFilter, setWithdrawalStatusFilter] = useState<'all' | 'pending' | 'processing' | 'completed' | 'failed'>('all');
   const [rejectWithdrawModal, setRejectWithdrawModal] = useState<WithdrawalOrderRecord | null>(null);
   const [rejectWithdrawReason, setRejectWithdrawReason] = useState<string>('Nomor rekening / nomor e-wallet tidak valid');
+  const [isRejectingWithdraw, setIsRejectingWithdraw] = useState<boolean>(false);
   const [approveWithdrawModal, setApproveWithdrawModal] = useState<WithdrawalOrderRecord | null>(null);
   const [approveWithdrawTxRef, setApproveWithdrawTxRef] = useState<string>('');
 
@@ -3101,7 +3102,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
           s === 'onchain' ||
           s === 'rpc_sync' ||
           s === 'solana_rpc' ||
-          s === 'withdraw_reject'
+          s === 'withdraw_reject' ||
+          s === 'gateway_withdraw'
         );
       };
 
@@ -4748,12 +4750,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   };
 
   const handleRejectWithdrawal = async () => {
-    if (!rejectWithdrawModal) return;
+    if (!rejectWithdrawModal || isRejectingWithdraw) return;
+    setIsRejectingWithdraw(true);
     try {
       NativeBridge.hapticFeedback('light');
       await rejectWithdrawalOrder(rejectWithdrawModal.id || rejectWithdrawModal.orderId, rejectWithdrawReason);
       setRejectWithdrawModal(null);
       setRejectWithdrawReason('Nomor rekening / nomor e-wallet tidak valid');
+      void loadRegisteredWallets();
     } catch (err: any) {
       console.error('Failed to reject withdrawal:', err);
       showToast({
@@ -4761,6 +4765,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         title: 'Gagal Menolak Penarikan',
         message: err?.message || 'Terjadi kesalahan saat menolak penarikan.'
       });
+    } finally {
+      setIsRejectingWithdraw(false);
     }
   };
 
@@ -12358,7 +12364,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     <div className="p-3 bg-rose-500/10 border border-rose-500/20 rounded-xl text-xs text-slate-300 space-y-1">
                       <p className="font-bold text-rose-300">Otomatis Refund Saldo:</p>
                       <p className="text-[11px] text-slate-400">
-                        Saldo <span className="font-bold text-white font-mono">+{rejectWithdrawModal.tokenAmount} {rejectWithdrawModal.tokenSymbol}</span> akan langsung otomatis dikembalikan ke dompet pengguna.
+                        Saldo{' '}
+                        <span className="font-bold text-white font-mono">
+                          +{String(rejectWithdrawModal.tokenSymbol || '').toUpperCase() === 'IDR'
+                            ? `Rp ${Math.round(Number(rejectWithdrawModal.fiatAmount || parseFloat(String(rejectWithdrawModal.tokenAmount || '0').replace(/[^\d.]/g, '')) || 0)).toLocaleString('id-ID')}`
+                            : `${rejectWithdrawModal.tokenAmount} ${rejectWithdrawModal.tokenSymbol}`}
+                        </span>{' '}
+                        akan langsung otomatis dikembalikan ke dompet pengguna.
                       </p>
                     </div>
 
@@ -12400,13 +12412,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     <div className="flex gap-2">
                       <button
                         onClick={handleRejectWithdrawal}
-                        className="flex-1 py-3 bg-rose-500 hover:bg-rose-600 text-white font-bold text-xs rounded-xl shadow-lg shadow-rose-500/20 transition-all"
+                        disabled={isRejectingWithdraw}
+                        className="flex-1 py-3 bg-rose-500 hover:bg-rose-600 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs rounded-xl shadow-lg shadow-rose-500/20 transition-all"
                       >
-                        Konfirmasi Tolak & Refund Saldo
+                        {isRejectingWithdraw ? 'Memproses Refund...' : 'Konfirmasi Tolak & Refund Saldo'}
                       </button>
                       <button
                         onClick={() => setRejectWithdrawModal(null)}
-                        className="px-4 py-3 bg-[#1d2736] text-slate-300 text-xs font-semibold rounded-xl"
+                        disabled={isRejectingWithdraw}
+                        className="px-4 py-3 bg-[#1d2736] text-slate-300 text-xs font-semibold rounded-xl disabled:opacity-50"
                       >
                         Batal
                       </button>

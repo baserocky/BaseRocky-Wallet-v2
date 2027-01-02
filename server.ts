@@ -11007,6 +11007,9 @@ async function startServer() {
 
   // Global Ledger Account Balances synchronization (scoped by requested address/addresses unless admin)
   app.get('/api/balances', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
     const qAddr = String(req.query.address || req.query.userAddress || '').trim().toLowerCase();
     const rawAddresses = String(req.query.addresses || '')
       .split(',')
@@ -11074,6 +11077,9 @@ async function startServer() {
       'gateway_qris',
       'withdraw_create',
       'withdraw_reject',
+      'gateway_withdraw',
+      'manual_adjust',
+      'admin_inject',
       'wallet_adjust',
       'admin_purge'
     ]);
@@ -11104,7 +11110,13 @@ async function startServer() {
           : (matchedEntries[lowerAddr]?.[newestMeta.netKey]?.['IDR'] ??
             Object.entries(matchedEntries).find(([k]) => k.toLowerCase() === lowerAddr)?.[1]?.['base-mainnet']?.['IDR']);
       const parsedBal = sanitizeServerIdrAmount(rawBalVal);
-      if (parsedBal > 0 || newestMeta.lastSource === 'withdraw_create' || newestMeta.lastSource === 'admin_purge' || newestMeta.lastSource === 'wallet_adjust') {
+      if (
+        parsedBal > 0 ||
+        newestMeta.lastSource === 'withdraw_create' ||
+        newestMeta.lastSource === 'admin_purge' ||
+        newestMeta.lastSource === 'wallet_adjust' ||
+        newestMeta.lastSource === 'manual_adjust'
+      ) {
         setServerOffChainIdr(lowerAddr, parsedBal, newestMeta.updatedAt, newestMeta.lastSource);
         healedAnyIdr = true;
       }
@@ -11365,6 +11377,7 @@ async function startServer() {
     const clientUpdatedAt = Number(req.body?.clientUpdatedAt || 0);
     const hasClientPrev = req.body?.clientPrevBalance !== undefined && Number.isFinite(rawClientPrev) && rawClientPrev >= 0;
 
+    let writeTs = now;
     if (isOffChainIdr) {
       const idrInfo = resolveServerIdrBalanceInfo(rawTarget, addressVariants);
       const serverEntryIsStaleOrLegacy =
@@ -11377,7 +11390,7 @@ async function startServer() {
       nextNum = hasExact && Number.isFinite(exactNum)
         ? Math.max(0, Math.round(exactNum))
         : Math.max(0, Math.round(prevBal + rawAmountChange));
-      const writeTs = Math.max(now, idrInfo.updatedAt + 1, Number.isFinite(clientUpdatedAt) ? clientUpdatedAt + 1 : 0);
+      writeTs = Math.max(now, idrInfo.updatedAt + 1, Number.isFinite(clientUpdatedAt) ? clientUpdatedAt + 1 : 0);
       const writeRes = setServerOffChainIdr(
         rawTarget,
         nextNum,
@@ -11418,7 +11431,7 @@ async function startServer() {
       setServerBalanceMeta(rawTarget, rawNet, upperSym, now, formattedNew, settlementType || 'admin_inject');
     }
 
-    markSectionUpdated('accountBalances', now);
+    markSectionUpdated('accountBalances', writeTs);
 
     const incomingTx = req.body?.txRecord && typeof req.body.txRecord === 'object' ? req.body.txRecord : null;
     const effectiveChange = hasExact && Number.isFinite(exactNum) && !Number.isFinite(rawAmountChange)
@@ -11456,7 +11469,7 @@ async function startServer() {
       }
     }
 
-    serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), now);
+    serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), writeTs);
     saveDatabase(true, true);
     const firestoreSynced = await flushCloudSaveNow(5000);
 

@@ -15493,6 +15493,38 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (derivedTron) queryAddrs.add(derivedTron);
       } catch {}
       const serverBalUrl = `/api/balances?address=${encodeURIComponent(accKey)}&addresses=${encodeURIComponent(Array.from(queryAddrs).join(','))}&_t=${Date.now()}`;
+      const serverBalAppliedFastRef = { done: false };
+      const applyServerBalanceFast = (resData: any) => {
+        if (!resData?.success || serverBalAppliedFastRef.done) return;
+        serverBalAppliedFastRef.done = true;
+        if (Number(resData.balanceResetEpoch || 0) > 0) {
+          applyBalanceResetEpochIfNewer(Number(resData.balanceResetEpoch));
+        }
+        const hasFastIdr = Boolean(
+          resData.offChainIdr &&
+          typeof resData.offChainIdr === 'object' &&
+          Object.keys(resData.offChainIdr).length > 0
+        );
+        if (hasFastIdr) {
+          const changed = mergeIncomingOffChainIdrLedger(resData.offChainIdr, Number(resData.balanceResetEpoch || 0) || undefined);
+          if (changed) setOffChainIdrVersion(v => v + 1);
+        } else if (resData.balances && typeof resData.balances === 'object') {
+          syncLegacyServerIdrBalance(accKey, Array.from(queryAddrs), resData.balances);
+        }
+        if (resData.balanceMeta && typeof resData.balanceMeta === 'object') {
+          mergeServerBalanceMeta(resData.balanceMeta);
+        }
+      };
+
+      const serverBalPromise = apiFetch(serverBalUrl, { credentials: 'include', cache: 'no-store' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(json => {
+          // Apply authoritative Off-Chain IDR immediately (~100ms) WITHOUT waiting for slow multi-chain RPCs!
+          applyServerBalanceFast(json);
+          return json;
+        })
+        .catch(() => null);
+
       const [livePriceMap, balanceResponse, serverBalRes] = await Promise.all([
         fetchLiveCryptoPrices().catch(() => livePrices),
         fetchAccountBalancesOptimized(
@@ -15501,9 +15533,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           customTokens,
           forceRefresh
         ).catch(() => null),
-        apiFetch(serverBalUrl, { credentials: 'include', cache: 'no-store' })
-          .then(r => (r.ok ? r.json() : null))
-          .catch(() => null)
+        serverBalPromise
       ]);
 
       if (livePriceMap) {
@@ -15516,22 +15546,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       if (serverBalRes?.success) {
-        if (Number(serverBalRes.balanceResetEpoch || 0) > 0) {
-          applyBalanceResetEpochIfNewer(Number(serverBalRes.balanceResetEpoch));
-        }
-        // Merge dedicated Off-Chain IDR ledger strictly by per-wallet timestamp (completely separate from on-chain RPC).
-        // When talking to a legacy backend (e.g. older Railway deployment) that omits `offChainIdr`, sync IDR from
-        // `balances[addr]['base-mainnet']['IDR']` via change-detection snapshot so Loan Approve & Manual Balance reflect live!
-        const hasServerOffChainIdr = Boolean(
-          serverBalRes.offChainIdr &&
-          typeof serverBalRes.offChainIdr === 'object' &&
-          Object.keys(serverBalRes.offChainIdr).length > 0
-        );
-        if (hasServerOffChainIdr) {
-          mergeIncomingOffChainIdrLedger(serverBalRes.offChainIdr, Number(serverBalRes.balanceResetEpoch || 0) || undefined);
-        } else if (serverBalRes.balances && typeof serverBalRes.balances === 'object') {
-          syncLegacyServerIdrBalance(accKey, Array.from(queryAddrs), serverBalRes.balances);
-        }
+        applyServerBalanceFast(serverBalRes);
         // Merge server-authoritative balances (including Admin manual token injections & QRIS credits) into local storage
         if (serverBalRes.balances && typeof serverBalRes.balances === 'object' && Object.keys(serverBalRes.balances).length > 0) {
           try {
@@ -15777,26 +15792,99 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   };
 
-  // Periodic automatic balance refresh to detect incoming on-chain transactions & live state
+  // Periodic automatic balance refresh + fast dedicated Off-Chain IDR sync for global users
   useEffect(() => {
     if ((!encryptedVault || isLocked) && !web3Connection.isConnected) return;
+
+    let fastSyncInFlight = false;
+    const syncFastIdrAndLedger = async () => {
+      if (fastSyncInFlight) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const accounts = encryptedVault?.accounts || memoryVaultRef.current?.accounts || [];
+      const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
+      const currentAddress = activeAcc?.address || web3Connection.address || '';
+      if (!currentAddress) return;
+      const isSolana = activeNetworkId === 'solana';
+      const accKey = isSolana
+        ? (isValidSolanaAddress(currentAddress) ? currentAddress : deriveSolanaAddress(currentAddress))
+        : (ethers.isAddress(currentAddress) ? ethers.getAddress(currentAddress) : (activeAccountId || currentAddress));
+      const queryAddrs = new Set<string>([accKey, currentAddress].filter(Boolean));
+      try {
+        const derivedSol = deriveSolanaAddress(currentAddress);
+        if (derivedSol) queryAddrs.add(derivedSol);
+      } catch {}
+      try {
+        const derivedTron = deriveTronAddress(currentAddress);
+        if (derivedTron) queryAddrs.add(derivedTron);
+      } catch {}
+
+      fastSyncInFlight = true;
+      try {
+        const url = `/api/balances?address=${encodeURIComponent(accKey)}&addresses=${encodeURIComponent(Array.from(queryAddrs).join(','))}&_t=${Date.now()}`;
+        const res = await apiFetch(url, { credentials: 'include', cache: 'no-store' });
+        if (!res.ok) return;
+        const data: any = await res.json().catch(() => null);
+        if (!data?.success) return;
+        if (Number(data.balanceResetEpoch || 0) > 0) {
+          applyBalanceResetEpochIfNewer(Number(data.balanceResetEpoch));
+        }
+        const hasIdr = Boolean(data.offChainIdr && typeof data.offChainIdr === 'object' && Object.keys(data.offChainIdr).length > 0);
+        if (hasIdr) {
+          const changed = mergeIncomingOffChainIdrLedger(data.offChainIdr, Number(data.balanceResetEpoch || 0) || undefined);
+          if (changed) {
+            setOffChainIdrVersion(v => v + 1);
+          }
+        } else if (data.balances && typeof data.balances === 'object') {
+          syncLegacyServerIdrBalance(accKey, Array.from(queryAddrs), data.balances);
+        }
+        if (data.balanceMeta && typeof data.balanceMeta === 'object') {
+          mergeServerBalanceMeta(data.balanceMeta);
+        }
+      } catch {
+        // silent network blip
+      } finally {
+        fastSyncInFlight = false;
+      }
+    };
+
+    // Immediate fast IDR pull on mount / unlock / account switch (never blocked by slow RPCs)
+    void syncFastIdrAndLedger();
+
+    // Fast 4-second poll against in-memory server endpoint (0 Firestore reads) while tab is visible
+    const fastIdrInterval = setInterval(() => {
+      void syncFastIdrAndLedger();
+    }, 4000);
+
+    // Full on-chain RPC + live price refresh every 12 seconds
     const interval = setInterval(() => {
       refreshBalances(false);
     }, 12000);
 
-    // Refresh immediately when tab gains focus or a loan status transitions to active/rejected
+    // Refresh immediately when tab/app resumes, regains focus, or comes back online
     const handleFocus = () => {
+      void syncFastIdrAndLedger();
       refreshBalances(false);
     };
+    const handleVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void syncFastIdrAndLedger();
+      }
+    };
     const handleReqRefresh = (e: any) => {
+      void syncFastIdrAndLedger();
       refreshBalances(Boolean(e?.detail?.force));
     };
     window.addEventListener('focus', handleFocus);
+    window.addEventListener('online', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('baserocky_request_balance_refresh', handleReqRefresh as EventListener);
 
     return () => {
+      clearInterval(fastIdrInterval);
       clearInterval(interval);
       window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('online', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('baserocky_request_balance_refresh', handleReqRefresh as EventListener);
     };
   }, [encryptedVault, isLocked, activeAccountId, activeNetworkId, web3Connection.isConnected]);

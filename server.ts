@@ -1735,10 +1735,16 @@ function normalizeUserRtpOverrideServer(walletAddress: string, raw: any) {
     label: typeof src.label === 'string' && src.label.trim() ? src.label.trim().slice(0, 48) : undefined,
     controlMode: normMode(src.controlMode, 'follow_global'),
     rtpPercent: clampNum(src.rtpPercent, 5, 110, 94.0),
-    slotControlMode: src.slotControlMode ? normMode(src.slotControlMode, 'follow_global') : undefined,
-    slotRtpPercent: src.slotRtpPercent !== undefined && src.slotRtpPercent !== null
-      ? clampNum(src.slotRtpPercent, 5, 110, 95.0)
-      : undefined,
+    slotControlMode:
+      src.slotControlMode === null
+        ? undefined
+        : src.slotControlMode
+        ? normMode(src.slotControlMode, 'follow_global')
+        : undefined,
+    slotRtpPercent:
+      src.slotRtpPercent !== undefined && src.slotRtpPercent !== null
+        ? clampNum(src.slotRtpPercent, 5, 110, 95.0)
+        : undefined,
     isBlocked: Boolean(src.isBlocked),
     note: typeof src.note === 'string' && src.note.trim() ? src.note.trim().slice(0, 140) : undefined,
     updatedAt: sanitizeServerTimestamp(src.updatedAt, Date.now())
@@ -9082,8 +9088,31 @@ async function startServer() {
           if (oldest) serverProcessedGameRoundIds.delete(oldest);
         }
 
-        const volIdr = Math.max(0, Number(settledRound.volumeIdr ?? 0) || 0);
-        const payIdr = Math.max(0, Number(settledRound.payoutIdr ?? 0) || 0);
+        const roundCurrency = String(settledRound.currency || 'IDR').toUpperCase().trim();
+        const serverIdrRate =
+          Number(serverConfig.qrisConfig?.exchangeRateIdrPerUsd) > 1000
+            ? Number(serverConfig.qrisConfig.exchangeRateIdrPerUsd)
+            : 16350;
+        const fallbackToIdr = (amtRaw: any): number => {
+          const amt = Math.max(0, Number(amtRaw) || 0);
+          if (amt <= 0 || roundCurrency === 'DEMO' || roundCurrency === 'FREE') return 0;
+          if (roundCurrency === 'IDR') return amt;
+          if (roundCurrency === 'USDT' || roundCurrency === 'USDC' || roundCurrency === 'USD') {
+            return amt * serverIdrRate;
+          }
+          if (roundCurrency === 'EUR') return amt * serverIdrRate * 1.09;
+          return 0;
+        };
+        const rawVolIdr = settledRound.volumeIdr;
+        const rawPayIdr = settledRound.payoutIdr;
+        const volIdr =
+          rawVolIdr !== undefined && rawVolIdr !== null && Number(rawVolIdr) > 0
+            ? Math.max(0, Number(rawVolIdr) || 0)
+            : fallbackToIdr(settledRound.betAmount);
+        const payIdr =
+          rawPayIdr !== undefined && rawPayIdr !== null && Number(rawPayIdr) > 0
+            ? Math.max(0, Number(rawPayIdr) || 0)
+            : fallbackToIdr(settledRound.payout);
         const isWin =
           settledRound.outcome === 'win' ||
           settledRound.outcome === 'cashout' ||

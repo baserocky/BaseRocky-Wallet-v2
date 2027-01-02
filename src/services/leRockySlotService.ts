@@ -611,14 +611,25 @@ export const leRockySlotService = {
 
     const ensureNoClusters = (targetGrid: LeRockySymbolId[][]) => {
       const lowCycle: LeRockySymbolId[] = ['10', 'J', 'Q', 'K', 'A', 'WORM_HOOK', 'BLUE_FISH'];
-      for (let pass = 0; pass < 4; pass++) {
+      for (let pass = 0; pass < 16; pass++) {
         const clusters = findConnectedClusters(targetGrid);
         if (clusters.length === 0) break;
         for (const cl of clusters) {
           for (let i = 0; i < cl.coords.length; i += 2) {
             const { col, row } = cl.coords[i];
-            const alt = lowCycle[(col * 3 + row + pass) % lowCycle.length];
+            const alt = lowCycle[(col * 3 + row * 2 + pass) % lowCycle.length];
             if (alt !== cl.symbolId) targetGrid[col][row] = alt;
+          }
+        }
+      }
+      // Deterministic anti-cluster checkerboard fallback if any cluster still exists
+      if (findConnectedClusters(targetGrid).length > 0) {
+        const safeCycle: LeRockySymbolId[] = ['10', 'J', 'Q', 'K', 'A'];
+        for (let c = 0; c < LE_ROCKY_COLS; c++) {
+          for (let r = 0; r < LE_ROCKY_ROWS; r++) {
+            if (targetGrid[c][r] !== 'FS') {
+              targetGrid[c][r] = safeCycle[(c * 2 + r) % safeCycle.length];
+            }
           }
         }
       }
@@ -627,11 +638,11 @@ export const leRockySlotService = {
       for (let c = 0; c < LE_ROCKY_COLS; c++) {
         for (let r = 0; r < LE_ROCKY_ROWS; r++) {
           if (targetGrid[c][r] === 'RAINBOW_HOOK') {
-            targetGrid[c][r] = lowCycle[(c + r) % 4];
+            targetGrid[c][r] = lowCycle[(c + r) % 5];
           } else if (targetGrid[c][r] === 'FS') {
             fsCount++;
             if (fsCount >= 3) {
-              targetGrid[c][r] = lowCycle[(c + r + 1) % 4];
+              targetGrid[c][r] = lowCycle[(c + r + 1) % 5];
             }
           }
         }
@@ -696,7 +707,9 @@ export const leRockySlotService = {
     let currentGrid = cloneGrid(grid);
     const cascades: LeRockyCascadeStep[] = [];
     let clusterWinMult = 0;
-    const maxSteps = resolvedMode === 'force_lose' ? 1 : 12;
+    const isBonusBuyTrigger =
+      inBonusMode === 'none' && (featureMode === 'bonus_bounty' || featureMode === 'hidden_epic');
+    const maxSteps = resolvedMode === 'force_lose' && !isBonusBuyTrigger ? 0 : 12;
 
     for (let step = 1; step <= maxSteps; step++) {
       const clusters = findConnectedClusters(currentGrid);
@@ -765,8 +778,8 @@ export const leRockySlotService = {
       }
     }
 
-    // In Golden Catch FeatureSpins or Bonus modes, if clusters happened and rainbow didn't appear naturally, check boost
-    const rainbowTriggered = hasRainbow && markedCount > 0;
+    // In Golden Catch FeatureSpins or Bonus modes, block rainbow coin reveals during force_lose
+    const rainbowTriggered = resolvedMode !== 'force_lose' && hasRainbow && markedCount > 0;
     const goldenReveals: GoldenSquareRevealItem[] = [];
     let goldenRevealWinMult = 0;
 

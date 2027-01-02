@@ -387,23 +387,35 @@ export const mahjongSlotService = {
     );
 
     const ensureNoWins = (targetGrid: MahjongTileCell[][]) => {
-      for (let pass = 0; pass < 5; pass++) {
+      const reel0Symbols = new Set(targetGrid[0].map(cell => cell.symbol));
+      const safeSymbol =
+        REGULAR_SYMBOLS.find(sym => !reel0Symbols.has(sym)) || REGULAR_SYMBOLS[0];
+      for (let pass = 0; pass < 8; pass++) {
         const wins = evaluateWaysWins(targetGrid);
         if (wins.length === 0) break;
-        // Replace winning symbols on reel 2 to cleanly break left-to-right ways
         for (const w of wins) {
           for (const c of w.coords) {
             if (c.reel === 2) {
-              const alt = REGULAR_SYMBOLS[(c.row + pass + 3) % REGULAR_SYMBOLS.length];
-              if (alt !== w.symbol) {
-                targetGrid[c.reel][c.row] = {
-                  ...targetGrid[c.reel][c.row],
-                  symbol: alt,
-                  goldPlated: inFreeSpins ? true : targetGrid[c.reel][c.row].goldPlated
-                };
-              }
+              const alt =
+                REGULAR_SYMBOLS.find(sym => !reel0Symbols.has(sym) && sym !== w.symbol) ||
+                safeSymbol;
+              targetGrid[c.reel][c.row] = {
+                ...targetGrid[c.reel][c.row],
+                symbol: alt,
+                goldPlated: inFreeSpins ? true : targetGrid[c.reel][c.row].goldPlated
+              };
             }
           }
+        }
+      }
+      // Absolute guarantee: if any way still survives (e.g. reel 0 covers all regular symbols), clear reel 1 & 2 match
+      if (evaluateWaysWins(targetGrid).length > 0) {
+        for (let row = 0; row < targetGrid[2].length; row++) {
+          targetGrid[2][row] = {
+            ...targetGrid[2][row],
+            symbol: safeSymbol,
+            goldPlated: false
+          };
         }
       }
       // Cap scatters below 3 when losing
@@ -415,7 +427,7 @@ export const mahjongSlotService = {
             if (sc >= 3) {
               targetGrid[r][row] = {
                 ...targetGrid[r][row],
-                symbol: REGULAR_SYMBOLS[(r + row) % REGULAR_SYMBOLS.length]
+                symbol: safeSymbol
               };
             }
           }

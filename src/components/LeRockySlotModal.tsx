@@ -182,6 +182,7 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
       if (!cancelled && res) {
         if (res.userOverride !== undefined) setUserOverride(res.userOverride);
         if (res.userStats) userStatsRef.current = res.userStats;
+        if (res.slotEngineConfig) setSlotEngineConfig(res.slotEngineConfig);
       }
     };
     void ping();
@@ -1043,6 +1044,7 @@ export const LeRockySlotModal: React.FC<LeRockySlotModalProps> = ({
             if (mountedRef.current && res) {
               if (res.userOverride !== undefined) setUserOverride(res.userOverride);
               if (res.userStats) userStatsRef.current = res.userStats;
+              if (res.slotEngineConfig) setSlotEngineConfig(res.slotEngineConfig);
             }
           });
       }

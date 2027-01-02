@@ -857,10 +857,11 @@ export const subscribeToDeveloperControl = (
         localTs = sanitizeSyncTimestamp(parsedLocal?.updatedAt || 0);
       }
     } catch {}
-    if (localTs > 0 && incomingTs > 0 && incomingTs < localTs) {
+    const isClockSkewedLocal = localTs > Date.now() + 60_000;
+    if (!isClockSkewedLocal && localTs > 0 && incomingTs > 0 && incomingTs < localTs) {
       return false;
     }
-    if (localTs > 0 && incomingTs === 0) {
+    if (!isClockSkewedLocal && localTs > 0 && incomingTs === 0) {
       return false;
     }
     if (setJsonIfChanged(storageKey, normalized)) {

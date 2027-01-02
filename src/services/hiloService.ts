@@ -286,3 +286,58 @@ export async function drawProvablyFairHiLoCard(
     hash
   };
 }
+
+export async function drawControlledHiLoCard(params: {
+  seeds: HiLoSeeds;
+  cursor: number;
+  currentCard: HiLoCard;
+  choice: HiLoChoice;
+  controlMode?: 'auto_rtp' | 'force_win' | 'force_lose';
+  rtpPercent?: number;
+}): Promise<{ card: HiLoCard; hash: string }> {
+  const {
+    seeds,
+    cursor,
+    currentCard,
+    choice,
+    controlMode = 'auto_rtp',
+    rtpPercent = 96.5
+  } = params;
+
+  const base = await drawProvablyFairHiLoCard(seeds, cursor);
+  const baseWins = evaluateHiLoGuess(currentCard, base.card, choice);
+
+  const pickMatchingCard = (shouldWin: boolean): HiLoCard => {
+    const candidates: number[] = [];
+    for (let rank = 1; rank <= 13; rank++) {
+      const ok = evaluateHiLoGuess(currentCard, { rank, suit: base.card.suit }, choice);
+      if (ok === shouldWin) candidates.push(rank);
+    }
+    if (candidates.length === 0) return base.card;
+    const pickedIdx = parseInt(base.hash.slice(8, 16), 16) % candidates.length;
+    return {
+      rank: candidates[Number.isFinite(pickedIdx) ? Math.abs(pickedIdx) : 0],
+      suit: base.card.suit
+    };
+  };
+
+  if (controlMode === 'force_lose') {
+    return baseWins ? { card: pickMatchingCard(false), hash: base.hash } : base;
+  }
+
+  if (controlMode === 'force_win') {
+    return !baseWins ? { card: pickMatchingCard(true), hash: base.hash } : base;
+  }
+
+  // Calibrated auto RTP: compare desired hit prob against natural hit prob
+  const odds = getCardOdds(currentCard.rank);
+  const naturalProb = Math.max(0.01, Math.min(0.99, odds[choice].probability));
+  const clampedRtp = Math.max(5, Math.min(110, Number(rtpPercent) || 96.5));
+  const targetProb = Math.max(0.01, Math.min(0.98, naturalProb * (clampedRtp / 99)));
+  const roll = (parseInt(base.hash.slice(16, 24), 16) % 10000) / 10000;
+  const shouldWin = roll < targetProb;
+
+  if (baseWins === shouldWin) return base;
+  return { card: pickMatchingCard(shouldWin), hash: base.hash };
+}
+

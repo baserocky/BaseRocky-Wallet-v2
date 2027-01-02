@@ -2,7 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import confetti from 'canvas-confetti';
 import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
-import { pulseIndexService } from '../services/pulseIndexService';
+import {
+  pulseIndexService,
+  USER_RTP_OVERRIDES_UPDATED_EVENT
+} from '../services/pulseIndexService';
+import {
+  slotEngineService,
+  SLOT_ENGINE_CONFIG_UPDATED_EVENT
+} from '../services/slotEngineService';
 import {
   AppliedAssetDeltaItem,
   AppliedAssetTarget,
@@ -34,6 +41,7 @@ import {
   HiLoSeeds,
   HiLoTrailEntry,
   createRandomCardSync,
+  drawControlledHiLoCard,
   drawProvablyFairHiLoCard,
   evaluateHiLoGuess,
   generateNewHiLoSeeds,
@@ -47,7 +55,7 @@ import {
   saveHiLoSeeds
 } from '../services/hiloService';
 import { ArcadeGameTarget } from './KenoGameModal';
-import { NetworkId } from '../types';
+import { NetworkId, SlotEngineConfig, UserGameRtpOverride } from '../types';
 import {
   ArrowDown,
   ArrowUp,
@@ -164,6 +172,61 @@ export const HiLoGameModal: React.FC<HiLoGameModalProps> = ({
       window.removeEventListener(ONCHAIN_GAME_OFFSETS_UPDATED_EVENT, bump);
     };
   }, []);
+
+  // Unified global RTP & per-user override sync
+  const [slotEngineConfig, setSlotEngineConfig] = useState<SlotEngineConfig>(() =>
+    slotEngineService.getConfig()
+  );
+  const [userOverride, setUserOverride] = useState<UserGameRtpOverride | null>(() =>
+    pulseIndexService.getUserRtpOverride(activeAccount?.address)
+  );
+  const userOverrideRef = useRef<UserGameRtpOverride | null>(userOverride);
+  userOverrideRef.current = userOverride;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setSlotEngineConfig(slotEngineService.getConfig());
+    setUserOverride(pulseIndexService.getUserRtpOverride(activeAccount?.address));
+    const onSlotUpdate = () => setSlotEngineConfig(slotEngineService.getConfig());
+    const onOvUpdate = () =>
+      setUserOverride(pulseIndexService.getUserRtpOverride(activeAccount?.address));
+    window.addEventListener(SLOT_ENGINE_CONFIG_UPDATED_EVENT, onSlotUpdate);
+    window.addEventListener(USER_RTP_OVERRIDES_UPDATED_EVENT, onOvUpdate);
+    return () => {
+      window.removeEventListener(SLOT_ENGINE_CONFIG_UPDATED_EVENT, onSlotUpdate);
+      window.removeEventListener(USER_RTP_OVERRIDES_UPDATED_EVENT, onOvUpdate);
+    };
+  }, [isOpen, activeAccount?.address]);
+
+  useEffect(() => {
+    const addr = activeAccount?.address;
+    if (!isOpen || !addr) return;
+    let cancelled = false;
+    const ping = async () => {
+      const res = await pulseIndexService.reportGameActivity({
+        userAddress: addr,
+        gameType: 'hilo',
+        event: 'heartbeat'
+      });
+      if (cancelled || !res) return;
+      if (res.userOverride !== undefined) setUserOverride(res.userOverride);
+      if (res.slotEngineConfig) setSlotEngineConfig(res.slotEngineConfig);
+    };
+    void ping();
+    const timer = window.setInterval(() => {
+      void ping();
+    }, 8000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      void pulseIndexService.reportGameActivity({
+        userAddress: addr,
+        gameType: 'hilo',
+        event: 'idle',
+        activeBet: null
+      });
+    };
+  }, [isOpen, activeAccount?.address]);
 
   const [currencyMode, setCurrencyMode] = useState<GameBetCurrency>(() =>
     loadSavedGameCurrency('IDR')
@@ -631,6 +694,21 @@ export const HiLoGameModal: React.FC<HiLoGameModalProps> = ({
   // Start a new HiLo round (debits stake upfront)
   const handleStartRound = async () => {
     if (isRoundActive || isBusy) return;
+    const livePolicy = slotEngineService.resolveEffectiveSlotPolicy({
+      userAddress: activeAccount?.address,
+      gameId: 'hilo',
+      userOverride: userOverrideRef.current
+    });
+    if (livePolicy.isBlocked) {
+      showToast({
+        type: 'warning',
+        title: isId ? 'Akses Game Dibatasi' : 'Game Access Restricted',
+        message: isId
+          ? 'Akun Anda dibatasi sementara oleh admin.'
+          : 'Your account is temporarily restricted by admin.'
+      });
+      return;
+    }
     const meta = getGameCurrencyMeta(currencyMode);
     if (!Number.isFinite(parsedBet) || parsedBet < meta.minBet) {
       showToast({
@@ -766,6 +844,21 @@ export const HiLoGameModal: React.FC<HiLoGameModalProps> = ({
 
     // Auto-start round if user taps Higher/Same/Lower directly
     if (!isRoundActive) {
+      const startPolicy = slotEngineService.resolveEffectiveSlotPolicy({
+        userAddress: activeAccount?.address,
+        gameId: 'hilo',
+        userOverride: userOverrideRef.current
+      });
+      if (startPolicy.isBlocked) {
+        showToast({
+          type: 'warning',
+          title: isId ? 'Akses Game Dibatasi' : 'Game Access Restricted',
+          message: isId
+            ? 'Akun Anda dibatasi sementara oleh admin.'
+            : 'Your account is temporarily restricted by admin.'
+        });
+        return;
+      }
       const meta = getGameCurrencyMeta(currencyMode);
       if (!Number.isFinite(parsedBet) || parsedBet < meta.minBet) {
         showToast({
@@ -841,8 +934,20 @@ export const HiLoGameModal: React.FC<HiLoGameModalProps> = ({
       setIsBusy(true);
     }
 
+    const livePolicy = slotEngineService.resolveEffectiveSlotPolicy({
+      userAddress: activeAccount?.address,
+      gameId: 'hilo',
+      userOverride: userOverrideRef.current
+    });
     const opt = getCardOdds(prevCard.rank)[choice];
-    const { card: drawn } = await drawProvablyFairHiLoCard(seeds, cursorToUse);
+    const { card: drawn } = await drawControlledHiLoCard({
+      seeds,
+      cursor: cursorToUse,
+      currentCard: prevCard,
+      choice,
+      controlMode: livePolicy.controlMode,
+      rtpPercent: livePolicy.rtpPercent
+    });
     const isWin = evaluateHiLoGuess(prevCard, drawn, choice);
 
     playSound('flip');

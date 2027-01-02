@@ -234,6 +234,7 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
       if (!cancelled && res) {
         if (res.userOverride !== undefined) setUserOverride(res.userOverride);
         if (res.userStats) userStatsRef.current = res.userStats;
+        if (res.slotEngineConfig) setSlotEngineConfig(res.slotEngineConfig);
       }
     };
     void ping();
@@ -905,12 +906,16 @@ export const MahjongGameModal: React.FC<MahjongGameModalProps> = ({
               networkId: netLog,
               outcome: outcome.payoutAmount > 0 ? 'win' : 'loss',
               lostAssets,
-              timestamp: outcome.timestamp
+              timestamp: outcome.timestamp,
+              volumeIdr: betIdr,
+              payoutIdr: payIdr
             }
           })
           .then(res => {
-            if (res?.userOverride !== undefined) setUserOverride(res.userOverride);
-            if (res?.userStats) userStatsRef.current = res.userStats;
+            if (!res) return;
+            if (res.userOverride !== undefined) setUserOverride(res.userOverride);
+            if (res.userStats) userStatsRef.current = res.userStats;
+            if (res.slotEngineConfig) setSlotEngineConfig(res.slotEngineConfig);
           });
       }
 

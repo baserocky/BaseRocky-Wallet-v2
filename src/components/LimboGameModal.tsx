@@ -222,7 +222,7 @@ export const LimboGameModal: React.FC<LimboGameModalProps> = ({
         event: 'heartbeat'
       });
       if (cancelled || !res) return;
-      if (res.userOverride) setUserOverride(res.userOverride);
+      if (res.userOverride !== undefined) setUserOverride(res.userOverride);
       if (res.limboConfig) setLimboConfig(res.limboConfig);
     };
     void ping();

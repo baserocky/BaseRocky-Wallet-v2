@@ -582,18 +582,23 @@ export const pulseIndexService = {
       ) => {
         if (!rawCfg || typeof rawCfg !== 'object') return;
         const normalized = normalizeFn(rawCfg);
+        let prevRaw: string | null = null;
         let localTs = 0;
         try {
-          const prevRaw = localStorage.getItem(storageKey);
+          prevRaw = localStorage.getItem(storageKey);
           if (prevRaw) {
             const parsedPrev = JSON.parse(prevRaw);
             localTs = Number(parsedPrev?.updatedAt || 0) || 0;
           }
         } catch {}
         const incomingTs = Number(normalized.updatedAt || 0) || 0;
-        if (localTs > 0 && incomingTs > 0 && incomingTs < localTs) return;
-        localStorage.setItem(storageKey, JSON.stringify(normalized));
-        window.dispatchEvent(new CustomEvent(eventName, { detail: normalized }));
+        const isClockSkewedLocal = localTs > Date.now() + 60_000;
+        if (!isClockSkewedLocal && localTs > 0 && incomingTs > 0 && incomingTs < localTs) return;
+        const nextJson = JSON.stringify(normalized);
+        if (prevRaw !== nextJson) {
+          localStorage.setItem(storageKey, nextJson);
+          window.dispatchEvent(new CustomEvent(eventName, { detail: normalized }));
+        }
       };
       applyServerGameConfig(PULSE_INDEX_CONFIG_STORAGE_KEY, PULSE_INDEX_CONFIG_UPDATED_EVENT, normalizePulseIndexConfig, data.pulseIndexConfig);
       applyServerGameConfig(LIMBO_CONFIG_STORAGE_KEY, LIMBO_CONFIG_UPDATED_EVENT, normalizeLimboConfig, data.limboConfig);

@@ -351,8 +351,8 @@ export const AdminUserRtpPanel: React.FC<AdminUserRtpPanelProps> = ({
         label: draft.label.trim() || undefined,
         controlMode: draft.controlMode,
         rtpPercent: draft.rtpPercent,
-        slotControlMode: draft.hasSeparateSlotOverride ? draft.slotControlMode : undefined,
-        slotRtpPercent: draft.hasSeparateSlotOverride ? draft.slotRtpPercent : undefined,
+        slotControlMode: draft.hasSeparateSlotOverride ? draft.slotControlMode : (null as any),
+        slotRtpPercent: draft.hasSeparateSlotOverride ? draft.slotRtpPercent : (null as any),
         isBlocked: draft.isBlocked,
         note: draft.note.trim() || undefined
       };
@@ -1371,6 +1371,8 @@ export const AdminUserRtpPanel: React.FC<AdminUserRtpPanelProps> = ({
                                     ? 'LIMBO'
                                     : round.gameType === 'chicken'
                                     ? 'CHICKEN'
+                                    : round.gameType === 'hilo'
+                                    ? 'HILO'
                                     : 'PULSE'}
                                 </span>
                                 {round.direction && (

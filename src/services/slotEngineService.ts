@@ -754,14 +754,19 @@ export const slotEngineService = {
     isWin: boolean;
   }): SlotEngineConfig {
     const config = this.getConfig();
-    return this.saveConfig({
-      totalSpinsAllTime: (config.totalSpinsAllTime || 0) + 1,
-      totalWins: (config.totalWins || 0) + (params.isWin ? 1 : 0),
-      totalLosses: (config.totalLosses || 0) + (params.isWin ? 0 : 1),
-      totalVolumeUsdAllTime: (config.totalVolumeUsdAllTime || 0) + Math.max(0, Number(params.betUsd) || 0),
-      totalPayoutUsdAllTime: (config.totalPayoutUsdAllTime || 0) + Math.max(0, Number(params.payoutUsd) || 0),
-      totalBurnedBrockAllTime: (config.totalBurnedBrockAllTime || 0) + Math.max(0, Number(params.burnedBrock) || 0)
-    });
+    // Preserve server updatedAt so local spin stats never make localStorage look newer than admin RTP edits
+    return this.saveConfig(
+      {
+        totalSpinsAllTime: (config.totalSpinsAllTime || 0) + 1,
+        totalWins: (config.totalWins || 0) + (params.isWin ? 1 : 0),
+        totalLosses: (config.totalLosses || 0) + (params.isWin ? 0 : 1),
+        totalVolumeUsdAllTime: (config.totalVolumeUsdAllTime || 0) + Math.max(0, Number(params.betUsd) || 0),
+        totalPayoutUsdAllTime: (config.totalPayoutUsdAllTime || 0) + Math.max(0, Number(params.payoutUsd) || 0),
+        totalBurnedBrockAllTime: (config.totalBurnedBrockAllTime || 0) + Math.max(0, Number(params.burnedBrock) || 0),
+        updatedAt: config.updatedAt
+      },
+      { preserveTimestamp: true }
+    );
   },
 
   getStats() {
@@ -995,18 +1000,35 @@ export const slotEngineService = {
     // Helper: flatten grid so no natural winning cluster (>=8) or scatter trigger (>=4 unless bonus buy) exists
     const flattenGridToLoss = (targetGrid: string[][]) => {
       const fillerPool = ['BLUE_GEM', 'PURPLE_GEM', 'RED_GEM', 'ROCKY_BADGE', 'ROCKY_BELT', 'CROWN', 'RUBBLE', 'SKYE', 'MARSHALL', 'CHASE'];
-      for (let pass = 0; pass < 3; pass++) {
+      for (let pass = 0; pass < 6; pass++) {
         const counts = countGridSymbols(targetGrid);
+        let changed = false;
         for (const [sym, coords] of Object.entries(counts)) {
-          const limit = sym === 'SCATTER' ? (isBonusBuy ? 6 : 3) : 7;
+          const limit = sym === 'SCATTER' ? (isBonusBuy ? 6 : 3) : 6;
           if (coords.length > limit) {
+            changed = true;
             const excess = coords.length - limit;
             for (let i = 0; i < excess; i++) {
               const pos = coords[i];
-              const replacement = fillerPool.find(cand => (counts[cand]?.length || 0) < 6) || fillerPool[(pos.col + pos.row + pass) % fillerPool.length];
+              const replacement =
+                fillerPool.find(cand => cand !== sym && (counts[cand]?.length || 0) < 5) ||
+                fillerPool.find(cand => cand !== sym && (counts[cand]?.length || 0) < 6) ||
+                fillerPool[(pos.col + pos.row + pass) % fillerPool.length];
               targetGrid[pos.col][pos.row] = replacement;
               if (!counts[replacement]) counts[replacement] = [];
               counts[replacement].push(pos);
+            }
+          }
+        }
+        if (!changed) break;
+      }
+      // Deterministic safety net if any regular symbol somehow stays >= 8
+      const finalCounts = countGridSymbols(targetGrid);
+      if (Object.entries(finalCounts).some(([id, list]) => id !== 'SCATTER' && list.length >= 8)) {
+        for (let c = 0; c < COLS; c++) {
+          for (let r = 0; r < ROWS; r++) {
+            if (targetGrid[c][r] !== 'SCATTER') {
+              targetGrid[c][r] = fillerPool[(c * ROWS + r) % fillerPool.length];
             }
           }
         }
@@ -1084,7 +1106,7 @@ export const slotEngineService = {
     const allMultipliers: MultiplierOrb[] = [];
     let cumulativeBaseWin = 0;
     let stepCount = 0;
-    const maxTumbles = resolvedSlotMode === 'force_lose' ? 1 : 15;
+    const maxTumbles = resolvedSlotMode === 'force_lose' && !isBonusBuy ? 0 : 15;
 
     // Scale multiplier bomb chance strictly with effectiveRtp so low admin RTP is never overshot
     const rtpScaleFactor = Math.max(0.15, Math.min(1.25, effectiveRtp / 96.5));
